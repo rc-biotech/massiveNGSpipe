@@ -234,6 +234,9 @@ sra_to_fastq <- function(accession, outdir, compress = TRUE,
     file.remove(rm_files[file.exists(rm_files)])
     stop("Fasterq dump failed!")
   }
+  if (isTRUE(PAIRED_END)) {
+    remove_unpaired_fastqs(out_file_temp, paste0(temp_path, ".fastq"))
+  }
   if (using_temp_dir) {
     message("- Copying file back to main drive..")
     stopifnot(all(file.exists(out_file_temp)))
@@ -254,6 +257,32 @@ sra_to_fastq <- function(accession, outdir, compress = TRUE,
     }
   }
   return(ret == 0)
+}
+
+remove_unpaired_fastqs <- function(mates, candidates) {
+  if (!all(file_test("-f", mates))) return(character())
+
+  unpaired <- candidates[file_test("-f", candidates)]
+  for (path in unpaired) {
+    reads <- count_unpaired_fastq_reads(path)
+    if (!file.remove(path)) stop("Could not remove extra FASTQ: ", path)
+    message("Removed extra FASTQ ", basename(path), " (",
+            format(reads, scientific = FALSE, trim = TRUE), " reads)")
+  }
+  invisible(unpaired)
+}
+
+count_unpaired_fastq_reads <- function(path) {
+  con <- gzfile(path, "rt") # Reads both plain and gzip files.
+  on.exit(close(con))
+  lines <- 0
+  repeat {
+    chunk <- readLines(con, n = 40000L, warn = FALSE)
+    lines <- lines + length(chunk)
+    if (length(chunk) < 40000L) break
+  }
+  if (lines %% 4 != 0) stop("Incomplete FASTQ record in ", path)
+  lines / 4
 }
 
 #'
@@ -349,7 +378,24 @@ validate_fastq_download <- function(filenames, accession, PAIRED_END, is_compres
   }
   # SRA sometimes labels a run SINGLE although every spot holds two reads (e.g. PRJNA1029246: 2 x 150 nt, read 1 =
   # insert + adapter). Use read 1 as the single-end file, as for SINGLE runs in general, and drop read 2.
-  two_reads <- setequal(filenames, paste0(accession, c("_1", "_2"), suffix))
+  mates <- paste0(accession, c("_1", "_2"), suffix)
+  if (isTRUE(PAIRED_END)) {
+    # A bare FASTQ can also be left over from an earlier SINGLE download.
+    unpaired <- paste0(accession, c(suffix, suffix_old))
+    if (all(mates %in% filenames) && all(filenames %in% c(mates, unpaired))) {
+      removed <- remove_unpaired_fastqs(file.path(outdir, mates),
+                                        file.path(outdir, unpaired))
+      filenames <- setdiff(filenames, basename(removed))
+    }
+  }
+  if (!isTRUE(PAIRED_END) && setequal(filenames, c(mates, paste0(accession, suffix)))) {
+    # SINGLE run with two reads per spot, re-extracted next to the read-1 file a previous attempt already renamed to
+    # the bare name (PRJNA1007379/SRR25702608, 2026-11-29). The fresh mates win; the stale bare file is replaced below.
+    message(accession, ": removing bare FASTQ left by an earlier extraction; using the fresh read 1")
+    file.remove(file.path(outdir, paste0(accession, suffix)))
+    filenames <- mates
+  }
+  two_reads <- setequal(filenames, mates)
   if (!PAIRED_END && two_reads) {
     message(accession, ": LibraryLayout is SINGLE but SRA returned two reads per spot; using read 1, removing read 2")
     file.remove(file.path(outdir, paste0(accession, "_2", suffix)))
@@ -361,9 +407,7 @@ validate_fastq_download <- function(filenames, accession, PAIRED_END, is_compres
       "extracted one fastq, but LibraryLayout is not SINGLE" =
         !PAIRED_END
     )
-  } else if (setequal(filenames, sapply(
-    paste0(c("_1", "_2"), suffix), function(ext) paste0(accession, ext)
-  ))) {
+  } else if (setequal(filenames, mates)) {
     stopifnot(
       "extracted two fastqs, but LibraryLayout is not PAIRED" =
         PAIRED_END
