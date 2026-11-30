@@ -106,10 +106,12 @@ parallel_wrap <- function(function_call, pipelines, config, steps, wait = 10,
     # Per-study errors are caught inside function_call (report_failed_pipe()); anything that escapes is a stage
     # crash. Record it from inside this (forked) worker, whose console output may never reach the parent, then
     # let it propagate as before.
+    stage_heartbeat_write(config, stage_name, "round", n_iter + 1L, steps_done, exps)
     withCallingHandlers(function_call(pipelines, config),
       error = function(e) pipeline_crash_record(config, stage_name %||% steps_merged, e, sys.calls()))
     steps_done <- all_substeps_done_all(config, steps, exps)
     n_iter <- n_iter + 1L
+    stage_heartbeat_write(config, stage_name, "idle", n_iter, steps_done, exps)
     # Diagnostics for the 2026-11-25 "C stack usage ... too close to the limit" crash (37 h, ~6,600 rounds): one line
     # per 50 rounds with C stack use, R frame depth and memory, so a per-round growth is visible long before the crash.
     if (n_iter %% 50L == 1L) try(cat(format(Sys.time(), "%F %T"), stage_name %||% steps_merged, "round", n_iter,
@@ -133,11 +135,53 @@ parallel_wrap <- function(function_call, pipelines, config, steps, wait = 10,
   # doc for why "only mark on stop" would leave abort_session_when_next_study_done_per_step()
   # waiting forever on stages that simply finished before any stop was requested.
   mark_stage_exited(config, stage_name, stopped = !all(steps_done))
+  stage_heartbeat_write(config, stage_name, "exited", n_iter, steps_done, exps)
   if (!all(steps_done)) {
     message("Stopped (graceful shutdown requested) for step pipeline:\n", steps_merged)
   } else {
     message("Done for step pipeline:\n", steps_merged)
   }
+}
+
+#' Write this stage loop's heartbeat file
+#'
+#' One small JSON file per stage-group, \code{<session_dir>/stage_heartbeat/<stage>.json}, rewritten
+#' atomically at the start of every round (phase "round"), after it (phase "idle") and when the loop
+#' exits (phase "exited"). It holds the stage name, the pid of this (forked) stage worker, the round,
+#' the first pending study, done/total studies and the epoch time. External watchers
+#' (agent_sync progress_watch.py) map stage -> pid -> process-subtree CPU with it, so a stage that hangs
+#' inside a round (0 CPU, waiting on a dead child's pipe) is told apart from a long busy round.
+#' Never fails the pipeline; off with \code{options(massiveNGSpipe.stage_heartbeat = FALSE)}.
+#' @param config the mNGSp config object
+#' @param stage_name character, stage-group name (NULL: nothing is written)
+#' @param phase one of "round", "idle", "exited"
+#' @param round integer, round number
+#' @param steps_done logical, one per (study, step) as returned by all_substeps_done_all()
+#' @param exps character, study names
+#' @return invisible path of the file, or NULL
+#' @noRd
+stage_heartbeat_write <- function(config, stage_name, phase, round, steps_done, exps) {
+  if (is.null(stage_name) || !isTRUE(getOption("massiveNGSpipe.stage_heartbeat", TRUE))) return(invisible(NULL))
+  suppressWarnings(try({
+    d <- file.path(pipeline_log_base(config), "stage_heartbeat")
+    dir.create(d, showWarnings = FALSE, recursive = TRUE)
+    # steps_done comes from all_substeps_done_all(): one value per (study, step), studies in blocks
+    k <- if (length(exps) && length(steps_done) %% length(exps) == 0) length(steps_done) %/% length(exps) else 0L
+    exp_done <- if (k > 0) colSums(matrix(as.logical(steps_done), nrow = k)) == k else logical()
+    pending <- exps[!exp_done]
+    study <- if (k > 0 && length(pending)) pending[1] else ""
+    txt <- sprintf(paste0('{"stage": "%s", "pid": %d, "phase": "%s", "round": %d, "study": "%s", ',
+                          '"done": %d, "total": %d, "time": %.3f, "time_utc": "%s"}'),
+                   stage_name, Sys.getpid(), phase, as.integer(round), gsub('["\\\\]', "", study),
+                   sum(exp_done), length(exp_done), as.numeric(Sys.time()),
+                   format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"))
+    f <- file.path(d, paste0(stage_name, ".json"))
+    tmp <- paste0(f, ".tmp", Sys.getpid())
+    writeLines(txt, tmp)
+    file.rename(tmp, f)
+    return(invisible(f))
+  }, silent = TRUE))
+  invisible(NULL)
 }
 
 #' Validate inputs and initialize a run_pipeline() session

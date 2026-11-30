@@ -134,3 +134,39 @@ test_that("run_pipeline() writes '(aborted after N hours)' and still re-throws o
   expect_true(any(file.exists(file.path(sess, "crash_run_pipeline.rds"))))
   expect_true("crash" %in% pipeline_error_events(list(project = project))$event)
 })
+
+test_that("parallel_wrap writes a per-stage heartbeat file (round/idle/exited) with pid, study and done count", {
+  config <- fake_config(session_dir = tempfile("session_"))
+  pipelines <- fake_pipelines()
+  exp <- pipelines_names(pipelines)
+  steps <- config$flag_steps$pipe_align_clean
+  f <- file.path(config$session_dir, "stage_heartbeat", "pipe_align_clean.json")
+  seen <- NULL
+  stub <- function(pipelines, config) {
+    seen <<- jsonlite::fromJSON(f)
+    for (s in steps) set_flag(config, s, exp)
+  }
+  expect_message(parallel_wrap(stub, pipelines, config, steps, wait = 0, stage_name = "pipe_align_clean"),
+                 "Done for step pipeline")
+  expect_equal(seen$phase, "round")
+  expect_equal(seen$pid, Sys.getpid())
+  expect_equal(seen$study, exp)
+  expect_equal(seen$done, 0)
+  expect_equal(seen$round, 1)
+  hb <- jsonlite::fromJSON(f)
+  expect_equal(hb$phase, "exited")
+  expect_equal(hb$done, 1)
+  expect_equal(hb$total, 1)
+  expect_lt(abs(hb$time - as.numeric(Sys.time())), 60)
+  expect_false(any(grepl("\\.tmp", list.files(dirname(f)))))
+})
+
+test_that("stage heartbeat can be switched off and never fails the loop", {
+  config <- fake_config(session_dir = tempfile("session_"))
+  old <- options(massiveNGSpipe.stage_heartbeat = FALSE); on.exit(options(old))
+  expect_null(stage_heartbeat_write(config, "pipe_counts", "round", 1L, FALSE, "a"))
+  expect_false(dir.exists(file.path(config$session_dir, "stage_heartbeat")))
+  options(massiveNGSpipe.stage_heartbeat = TRUE)
+  config$session_dir <- "/proc/forbidden_dir"   # unwritable: silently skipped
+  expect_silent(stage_heartbeat_write(config, "pipe_counts", "round", 1L, FALSE, "a"))
+})
