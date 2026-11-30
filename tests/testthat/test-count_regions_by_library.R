@@ -58,3 +58,16 @@ test_that("per-sample cache invalidates changed inputs, corruption and regions",
     replace_binding("loadRegionCustom", original_region); replace_binding("filepath", original_path)
   }
 })
+
+test_that("count fast path (ORFik .cov_regions_counts) is identical to countOverlapsW per library", {
+  e <- "PRJEB46746-homo_sapiens"
+  skip_if_not(file.exists(file.path(ORFik::config()["exp"], paste0(e, ".csv"))), "real test study not available")
+  skip_if_not(exists(".cov_regions_counts", asNamespace("ORFik"), inherits = FALSE), "ORFik without the fast count path")
+  for (um in c(FALSE, TRUE)) {
+    df <- ORFik::read.experiment(e, validate = FALSE, output.env = new.env()); ORFik::uniqueMappers(df) <- um
+    fast <- count_regions_by_library(df, out.dir = withr::local_tempdir(), BPPARAM = BiocParallel::SerialParam())
+    withr::with_options(list(massiveNGSpipe.count_fast_path = FALSE),
+      slow <- count_regions_by_library(df, out.dir = withr::local_tempdir(), BPPARAM = BiocParallel::SerialParam()))
+    expect_identical(fast, slow)
+  }
+})

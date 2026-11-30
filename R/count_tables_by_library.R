@@ -5,7 +5,8 @@
 #' way (Håkon 2026-11-17; codex_tasks/count_step_20261117): the region ranges are loaded ONCE in the parent and shared with
 #' forked workers; each worker imports one library and counts it against every region; the parent binds the per-library
 #' vectors into the study tables. ORFik instead loads all libraries, then counts them serially per region (at most 4 useful
-#' workers). Measured 48-sample study: 61 s -> 34 s (8 workers), 48 s -> 23 s (16 workers).
+#' workers). Measured 48-sample study: 61 s -> 34 s (8 workers), 48 s -> 23 s (16 workers). Per library the counts use
+#' ORFik's run-length range sums when available (identical output, about 3x less CPU; speed_20261130).
 #' @param df an ORFik experiment at the wanted \code{uniqueMappers()} setting
 #' @param out.dir,regions,library.names as in \code{ORFik::countTable_regions()}
 #' @param BPPARAM BiocParallel backend (forking keeps the shared ranges copy-on-write)
@@ -29,6 +30,12 @@ count_regions_by_library <- function(df, out.dir = ORFik::libFolder(df), regions
     dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
     region_hash <- digest::digest(ranges, algo = "xxhash64")
   }
+  # Range sums over the coverage runs (ORFik >= 1.29.18 .cov_regions_counts(), one C++ sweep per chromosome strand):
+  # identical vectors to countOverlapsW() (it falls back to it per region where the fast path does not apply), ~3x less
+  # CPU per library (speed_20261130). options(massiveNGSpipe.count_fast_path = FALSE) keeps countOverlapsW().
+  fast <- isTRUE(getOption("massiveNGSpipe.count_fast_path", TRUE)) && exists(".cov_regions_counts", o, inherits = FALSE)
+  count_lib <- if (fast) function(lib) get(".cov_regions_counts", o)(ranges, lib) else
+    function(lib) lapply(ranges, function(x) ORFik::countOverlapsW(x, lib, weight = NULL))
   per_lib <- BiocParallel::bplapply(seq_along(paths), function(i) {
     if (count_cache) {
       info <- file.info(paths[i])
@@ -51,7 +58,7 @@ count_regions_by_library <- function(df, out.dir = ORFik::libFolder(df), regions
       if (valid) return(entry$counts)
     }
     lib <- ORFik::fimport(paths[i], chrStyle = style, only_unique_mappers = um)
-    counts <- lapply(ranges, function(x) ORFik::countOverlapsW(x, lib, weight = NULL))
+    counts <- count_lib(lib)
     if (count_cache) {
       tmp <- tempfile(tmpdir = cache_dir)
       on.exit(unlink(tmp), add = TRUE)
