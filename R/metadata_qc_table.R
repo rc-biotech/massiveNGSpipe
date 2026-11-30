@@ -115,7 +115,9 @@ qc_frame_usage <- function(fr) {
   shares[, p := 100 * score / sum(score), by = Run]
   fb <- dcast(shares, Run ~ frame, value.var = "p", fill = 0)
   setnames(fb, setdiff(names(fb), "Run"), paste0("Frame_usage_", setdiff(names(fb), "Run")))
-  merge(fb, fr[, .(top_readlength = length[which.max(score)]), by = Run], by = "Run")
+  # Mode over read lengths: sum the frames of a length first (a single frame cell is not the length's read count)
+  by_length <- fr[, .(score = sum(score)), by = .(Run, length)]
+  merge(fb, by_length[, .(top_readlength = length[which.max(score)]), by = Run], by = "Run")
 }
 
 #' Cheap per-study features + per-run file paths for the heavy part
@@ -173,7 +175,7 @@ qc_study_features <- function(study, runs) {
 
 #' Bump when qc_study_features() changes, to invalidate the per-study cache
 #' @noRd
-QC_STUDY_CACHE_VERSION <- "study_v2"
+QC_STUDY_CACHE_VERSION <- "study_v3"
 
 #' Files qc_study_features() reads for a study (also the ones that do not exist yet: their appearance invalidates)
 #' @noRd

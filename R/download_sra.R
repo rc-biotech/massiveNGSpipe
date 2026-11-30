@@ -264,10 +264,13 @@ remove_unpaired_fastqs <- function(mates, candidates) {
 
   unpaired <- candidates[file_test("-f", candidates)]
   for (path in unpaired) {
-    reads <- count_unpaired_fastq_reads(path)
+    # The count is for the log only: a leftover truncated by an interrupted earlier attempt must still be removed,
+    # or every retry stops here again.
+    reads <- tryCatch(count_unpaired_fastq_reads(path), error = function(e) NA_real_)
     if (!file.remove(path)) stop("Could not remove extra FASTQ: ", path)
     message("Removed extra FASTQ ", basename(path), " (",
-            format(reads, scientific = FALSE, trim = TRUE), " reads)")
+            if (is.na(reads)) "truncated or unreadable" else
+              paste(format(reads, scientific = FALSE, trim = TRUE), "reads"), ")")
   }
   invisible(unpaired)
 }

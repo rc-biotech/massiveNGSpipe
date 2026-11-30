@@ -65,3 +65,14 @@ test_that("SINGLE run re-extracted as two mates next to a stale bare read-1 file
     expect_identical(x[2], "CCCC")
   }
 })
+
+test_that("a truncated leftover bare FASTQ next to both mates is still removed", {
+  d <- withr::local_tempdir()
+  rec <- c("@r1", "ACGT", "+", "IIII")
+  writeLines(rec, file.path(d, "SRR001_1.fastq")); writeLines(rec, file.path(d, "SRR001_2.fastq"))
+  writeLines(c(rec, "@r2", "AC"), file.path(d, "SRR001.fastq"))   # cut mid-record
+  expect_message(res <- cleanup_and_validate_fastq_download("SRR001", d, TRUE, FALSE),
+                 "truncated or unreadable", fixed = TRUE)
+  expect_identical(res, c("SRR001_1.fastq", "SRR001_2.fastq"))
+  expect_setequal(list.files(d), c("SRR001_1.fastq", "SRR001_2.fastq"))
+})

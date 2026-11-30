@@ -66,3 +66,9 @@ test_that("frame usage is normalised per Run: libraries sharing a label suffix a
   expect_equal(rowSums(u[, .(Frame_usage_0, Frame_usage_1, Frame_usage_2)]), c(100, 100))
   expect_equal(u[Run == "SRRA", Frame_usage_0], 100 * 81 / 200)
 })
+
+test_that("qc_frame_usage() top_readlength is the length with most reads over all frames", {
+  fr <- data.table::data.table(Run = "A", length = rep(c(28, 29), each = 3), frame = rep(0:2, 2),
+                               score = c(50, 30, 20, 60, 5, 5))
+  expect_equal(qc_frame_usage(fr)$top_readlength, 28)
+})
