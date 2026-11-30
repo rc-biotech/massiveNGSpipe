@@ -24,11 +24,16 @@
 #' @param fastq_out character or NULL, write trimmed reads here instead of collapsing
 #' @param json character, report path
 #' @param threads integer, worker threads (default: option \code{massiveNGSpipe.trimcollapse_threads}, else up to 16)
+#' @param cuts character or NULL, calls TSV of \code{\link{find_read_inserts}} for this file (one line per read, same
+#' order): each read is cut to its insert coordinates instead of front/tail/adapter trimming; \code{adapter} then
+#' only labels the report
+#' @param cuts_keep_unresolved logical, with \code{cuts}: keep \code{right_unknown} reads (no 3' end seen) from their
+#' start to the raw end, as fastp keeps a read without adapter. FALSE drops them
 #' @return path of the collapsed fasta (or of \code{fastq_out}), invisibly
 #' @export
 trimcollapse_run <- function(file, output.dir, adapter, trim.front = 0, trim.tail = 0, tail_after_adapter = 0,
                              min.length = 20, quality_filtering = FALSE, reads_to_process = NULL, fastq_out = NULL,
-                             json = NULL,
+                             json = NULL, cuts = NULL, cuts_keep_unresolved = TRUE,
                              threads = resource_threads("trimcollapse", getOption("massiveNGSpipe.trimcollapse_threads", min(16L, parallel::detectCores())))) {
   file <- path.expand(file); output.dir <- path.expand(output.dir)
   stopifnot(length(file) == 1, file.exists(file), is.character(adapter), length(adapter) == 1, adapter != "auto")
@@ -42,6 +47,7 @@ trimcollapse_run <- function(file, output.dir, adapter, trim.front = 0, trim.tai
             "-j", shQuote(json), "-a", adapter, "-f", trim.front, "-t", trim.tail, "--tail-after-adapter", tail_after_adapter,
             "-l", min.length, "-w", max(1L, as.integer(threads)),
             if (!quality_filtering) "-Q",
+            if (!is.null(cuts)) c("--cuts", shQuote(path.expand(cuts)), if (isTRUE(cuts_keep_unresolved)) "--cuts-keep-unresolved"),
             if (!is.null(reads_to_process)) c("-r", format(reads_to_process, scientific = FALSE)))
   message("trimcollapse (fastp-compatible trim + collapse): ", id)
   log <- system2(trimcollapse_binary(), args, stdout = TRUE, stderr = TRUE)

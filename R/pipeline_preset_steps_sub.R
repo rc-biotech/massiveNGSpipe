@@ -117,16 +117,29 @@ pipeline_trim <- function(pipeline, config, pipelines = list(pipeline)) {
         runs <- runs_full[not_done]
         all_files <- if (nrow(runs) > 0) run_files_organizer(runs, source_dir) else list()
 
+        # Insert finder and genome-match gate (pipeline_config(insert_finder, genome_match_gate, ...), R/insert_trim.R):
+        # the compact reference is built once per organism here, before any parallel trim job needs it
+        insert_settings <- insert_trim_settings(config)
+        insert_reference <- NULL
+        if (nrow(runs) > 0 && insert_reference_needed(insert_settings)) {
+          insert_reference <- tryCatch(insert_reference_build(pipeline$organisms[[organism]]$annotation, index),
+            error = function(e) { message("insert reference for ", organism, " failed: ", conditionMessage(e)); NULL })
+        }
+
         if (nrow(runs) > 0) {
           run_experiment_subprocess(
             func = function(all_files, runs, mode, target_dir, trimmed_dir, source_dir, config, experiment,
-                            barcode_detector = "guarded", trim_method = "serial", trim_workers = NULL) {
+                            barcode_detector = "guarded", trim_method = "serial", trim_workers = NULL,
+                            insert_settings = NULL, insert_reference = NULL) {
               # fast single-pass trim + collapse for single-end data (pipeline_config(fast_trim), R/trimcollapse.R)
               options(massiveNGSpipe.fast_trim = !isFALSE(config$fast_trim),
                       massiveNGSpipe.adapter_detection = if (is.null(config$adapter_detection)) "scan" else config$adapter_detection,
                       # barcode detector ("guarded"/"legacy") and the lengths its post-trim guard accepts
                       massiveNGSpipe.barcode_detector = barcode_detector,
-                      massiveNGSpipe.accepted_lengths_rpf = config$accepted_lengths_rpf)
+                      massiveNGSpipe.accepted_lengths_rpf = config$accepted_lengths_rpf,
+                      # insert finder / genome-match gate settings and the organism's compact reference
+                      massiveNGSpipe.insert_trim = insert_settings,
+                      massiveNGSpipe.insert_reference = insert_reference)
               ctx <- list(all_files = all_files, runs = runs, mode = mode, target_dir = target_dir,
                           trimmed_dir = trimmed_dir, source_dir = source_dir, config = config, experiment = experiment)
               # serial (default) or several libraries at once (R/pipeline_trim_parallel.R); same files either way
@@ -138,7 +151,8 @@ pipeline_trim <- function(pipeline, config, pipelines = list(pipeline)) {
                         # the subprocess does not see this session's options: pass the detector choice on
                         barcode_detector = if (is.null(config$barcode_detector)) barcode_detector_mode() else config$barcode_detector,
                         # libraries trimmed at once: pipeline_config(trim_parallel, trim_workers) or the options of the same name
-                        trim_method = trim_parallel_method(config), trim_workers = trim_workers_fixed(config)),
+                        trim_method = trim_parallel_method(config), trim_workers = trim_workers_fixed(config),
+                        insert_settings = insert_settings, insert_reference = insert_reference),
             logfile_out = file.path(pipeline_log_base(config), "console", "trim", paste0(experiment, ".out.log")),
             logfile_err = file.path(pipeline_log_base(config), "console", "trim", paste0(experiment, ".err.log")),
             on_poll = function() pipeline_checklist(pipelines, config)

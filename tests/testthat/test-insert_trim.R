@@ -1,0 +1,171 @@
+library(data.table)
+
+it_random <- function(n, width) replicate(n, paste0(sample(c("A", "C", "G", "T"), width, replace = TRUE), collapse = ""))
+it_write_fastq <- function(seqs, file) {
+  con <- if (grepl("\\.gz$", file)) gzfile(file, "wt") else file(file, "wt")
+  writeLines(as.vector(rbind(paste0("@r", seq_along(seqs)), seqs, "+", strrep("I", nchar(seqs)))), con)
+  close(con)
+  file
+}
+it_collapsed <- function(path) {
+  x <- Biostrings::readDNAStringSet(path)
+  counts <- as.integer(sub(".*_x", "", names(x)))
+  setNames(counts, as.character(x))
+}
+
+test_that("insert_trim_settings has the it07 defaults and validates", {
+  s <- insert_trim_settings(list())
+  expect_identical(s$insert_finder, "it07")
+  expect_false(s$insert_refine); expect_false(s$insert_pool)
+  expect_identical(s$insert_min_length, 19L)
+  expect_true(s$insert_keep_unresolved); expect_true(s$genome_match_gate)
+  expect_equal(s$genome_match_max_rate, 0.5)
+  expect_true(insert_reference_needed(s))
+  expect_false(insert_reference_needed(insert_trim_settings(list(genome_match_gate = FALSE))))
+  expect_error(insert_trim_settings(list(insert_finder = "it11")), "it07")
+  expect_error(insert_trim_settings(list(genome_match_max_rate = 0)), "genome_match_max_rate")
+  expect_error(insert_trim_settings(list(insert_min_length = 0)), "insert_min_length")
+  expect_true(all(c("insert_finder", "insert_refine", "insert_pool", "insert_refine_amb5", "insert_pool_median_drop",
+                    "insert_min_length", "insert_keep_unresolved", "insert_sample_reads", "genome_match_gate",
+                    "genome_match_max_rate", "genome_match_reads") %in% names(formals(pipeline_config))))
+  expect_identical(eval(formals(pipeline_config)$insert_finder), "it07")
+})
+
+test_that("genome_gate_widths counts genomic positions from the insert outward", {
+  rates <- data.table(side = c(rep("5p", 4), rep("3p", 2)), distance = c(1:4, 1:2),
+                      tested = c(500, 500, 500, 50, 500, 500), matched = 0,
+                      rate = c(0.95, 0.9, 0.24, 0.99, 0.27, 0.8))
+  expect_equal(genome_gate_widths(rates, 0.5), c("5p" = 2L, "3p" = 0L))
+  # too few tested reads stop the run (position 4 is not reached anyway)
+  rates$rate[3] <- 0.9
+  expect_equal(genome_gate_widths(rates, 0.5)[["5p"]], 3L)
+  expect_equal(genome_gate_widths(rates[0], 0.5), c("5p" = 0L, "3p" = 0L))
+})
+
+test_that("trimcollapse --cuts applies per-read insert coordinates and counts rejections", {
+  skip_if(Sys.which("cc") == "", "no C compiler")
+  d <- withr::local_tempdir()
+  reads <- c("AAAACCCCGGGGTTTTACGTACGTAC",   # keep [4, 20)
+             "TTTTTTTTTTTTTTTTTTTTTTTTTT",   # dimer
+             "GGGGGGGGGGCCCCCCCCCCAAAAAA",   # right_unknown from 2: kept to the end with keep_unresolved
+             "CCCCCCCCCCCCCCCCCCCCCCCCCC")   # abstain: dropped
+  f <- it_write_fastq(reads, file.path(d, "SRRCUT.fastq"))
+  calls <- file.path(d, "calls.tsv")
+  writeLines(c("id\tstart\tend\tend_lo\tend_hi\tanchor\tstatus\tstart_hi\tstart_lo\traw_length\tkeep",
+               "r1\t4\t20\t20\t20\t0\tcalled\t4\t4\t26\t1",
+               "r2\t0\t-1\t-1\t-1\t0\tdimer\t0\t0\t26\t0",
+               "r3\t2\t-1\t-1\t-1\t0\tright_unknown\t2\t2\t26\t0",
+               "r4\t-1\t-1\t-1\t-1\t0\tabstain\t-1\t-1\t26\t0"), calls)
+  out <- trimcollapse_run(f, file.path(d, "a"), "disable", min.length = 10, cuts = calls, threads = 2)
+  got <- it_collapsed(out)
+  expect_equal(got[["CCCCGGGGTTTTACGT"]], 1L)
+  expect_equal(got[["GGGGGGGGCCCCCCCCCCAAAAAA"]], 1L)
+  expect_length(got, 2L)
+  js <- jsonlite::fromJSON(file.path(d, "a", "trim", "report_SRRCUT.json"))
+  expect_equal(js$summary$before_filtering$total_reads, 4)
+  expect_equal(js$summary$after_filtering$total_reads, 2)
+  expect_equal(js$filtering_result$adapter_dimer_reads, 1)
+  expect_equal(js$filtering_result$insert_rejected_reads, 1)
+  expect_equal(js$filtering_result$insert_unresolved_kept_reads, 1)
+  out2 <- trimcollapse_run(f, file.path(d, "b"), "disable", min.length = 10, cuts = calls, cuts_keep_unresolved = FALSE,
+                           threads = 2)
+  expect_length(it_collapsed(out2), 1L)
+  # a calls file that does not match the reads fails loudly
+  writeLines(readLines(calls)[1:3], calls)
+  expect_error(suppressWarnings(trimcollapse_run(f, file.path(d, "c"), "disable", cuts = calls, threads = 2)), "fewer lines")
+})
+
+test_that("manual tables and paired input keep the classic trim; Ribo-seq single-end runs use the insert finder", {
+  skip_if(Sys.which("cc") == "", "no C compiler")
+  d <- withr::local_tempdir()
+  f <- it_write_fastq(it_random(10, 30), file.path(d, "SRRX.fastq"))
+  ss <- data.table(Run = "SRRX", LIBRARYTYPE = "RFP")
+  s <- insert_trim_settings(list())
+  expect_true(insert_trim_eligible(ss, d, f, NULL, s))
+  expect_false(insert_trim_eligible(ss, d, f, file.path(d, "SRRX_2.fastq"), s))
+  expect_false(insert_trim_eligible(copy(ss)[, LIBRARYTYPE := "RNA"], d, f, NULL, s))
+  expect_false(insert_trim_eligible(ss, d, f, NULL, insert_trim_settings(list(insert_finder = "off"))))
+  fwrite(data.table(Run = "SRRX", barcode5p_size = 3, barcode3p_size = 0), file.path(d, "barcodes_manual.csv"))
+  expect_false(insert_trim_eligible(ss, d, f, NULL, s))
+  unlink(file.path(d, "barcodes_manual.csv"))
+  fwrite(data.table(Run = "SRRX", adapter = "TGGAATTCTCGG"), file.path(d, "adapters_manual.csv"))
+  expect_false(insert_trim_eligible(ss, d, f, NULL, s))
+  # a manual row for another run does not block this one
+  fwrite(data.table(Run = "SRRY", adapter = "TGGAATTCTCGG"), file.path(d, "adapters_manual.csv"))
+  expect_true(insert_trim_eligible(ss, d, f, NULL, s))
+})
+
+test_that("insert_trim_pass trims a fixed 5' barcode and 3' adapter per read without a reference", {
+  skip_if(Sys.which("cc") == "" || Sys.which("g++") == "", "no compilers")
+  set.seed(71)
+  d <- withr::local_tempdir()
+  ins <- rep(it_random(400, 30), 3)
+  adapter <- "TGGAATTCTCGGGTGCCAAGGAACTCCAGTCAC"
+  reads <- substr(paste0("GATCAGT", ins, adapter, strrep("A", 20)), 1, 50)
+  f <- it_write_fastq(reads, file.path(d, "SRRIT.fastq.gz"))
+  trimmed <- file.path(d, "trim"); dir.create(trimmed)
+  bdt <- data.table(id = "SRRIT", adapter = "passed", barcode_detected = FALSE, barcode5p_size = 0, barcode3p_size = 0)
+  withr::local_options(massiveNGSpipe.insert_trim = insert_trim_settings(list()),
+                       massiveNGSpipe.insert_reference = NULL)
+  out <- insert_trim_pass(bdt, data.table(Run = "SRRIT", LIBRARYTYPE = "RFP"), d, trimmed, f)
+  got <- it_collapsed(file.path(trimmed, "SINGLE", "collapsed_trimmed_SRRIT.fasta.gz"))
+  expect_setequal(names(got), unique(ins))
+  expect_equal(sum(got), length(ins))
+  expect_equal(out$trim_engine, "insert_finder_it07")
+  expect_equal(out$barcode5p_size, 7L)
+  expect_equal(out$classic_barcode5p_size, 0)
+  expect_equal(out$genome_gate, "no_reference")
+  expect_true(file.exists(file.path(trimmed, "insert_finder", "SRRIT_layout.tsv")))
+  expect_length(list.files(file.path(trimmed, "insert_finder"), pattern = "calls"), 0L)
+})
+
+test_that("genome-match gate gives genomic 'barcode' bases back and keeps a random barcode cut", {
+  skip_if(Sys.which("cc") == "" || Sys.which("g++") == "", "no compilers")
+  star <- tryCatch(suppressMessages(STAR.install()), error = function(e) "")
+  skip_if(!nzchar(star) || !file.exists(star), "STAR not available")
+  set.seed(72)
+  d <- withr::local_tempdir()
+  genome <- Biostrings::DNAStringSet(c(chr1 = paste(sample(c("A", "C", "G", "T"), 2e5, TRUE), collapse = "")))
+  dir.create(file.path(d, "ref"))
+  Biostrings::writeXStringSet(genome, file.path(d, "ref", "genome.fa"))
+  ref <- insert_reference_build(c(genome = file.path(d, "ref", "genome.fa"), gtf = NA),
+                                file.path(d, "ref", "STAR_index"), out_dir = file.path(d, "ref", "insert_reference"),
+                                star = star)
+  expect_true(file.exists(file.path(d, "ref", "insert_reference", "ready.json")))
+  g <- as.character(genome[[1]])
+  starts <- sample(100:(2e5 - 200), 3000)
+  ins <- substring(g, starts, starts + 29L)
+  up <- substring(g, starts - 6L, starts - 1L)            # 6 genomic bases before each insert
+  adapter <- "TGGAATTCTCGGGTGCCAAGG"
+  # (a) a spurious 6-nt 5' "barcode" that is really genome: the classic gate must give it back
+  reads_genomic <- substr(paste0(up, ins, adapter, strrep("C", 20)), 1, 50)
+  f <- it_write_fastq(reads_genomic, file.path(d, "SRRGEN.fastq"))
+  bdt <- data.table(id = "SRRGEN", adapter = adapter, barcode_detected = TRUE, barcode5p_size = 6, barcode3p_size = 0)
+  s <- insert_trim_settings(list(genome_match_reads = 3000))
+  dir.create(file.path(d, "trim"))
+  gated <- classic_genome_gate(bdt, f, adapter, file.path(d, "trim"), s, ref)
+  expect_equal(gated$barcode5p_size, 0L)
+  expect_equal(gated$genome_gate, "shrunk")
+  expect_equal(gated$genome_gate_5p_genomic, 6L)
+  # (b) a random 6-nt barcode: the cut stays
+  reads_random <- substr(paste0(it_random(3000, 6), ins, adapter, strrep("C", 20)), 1, 50)
+  f2 <- it_write_fastq(reads_random, file.path(d, "SRRRND.fastq"))
+  kept <- classic_genome_gate(copy(bdt)[, id := "SRRRND"], f2, adapter, file.path(d, "trim"), s, ref)
+  expect_equal(kept$barcode5p_size, 6L)
+  expect_equal(kept$genome_gate, "pass")
+  # (c) 4 random + 2 genomic bases: the cut shrinks to the random part
+  mixed <- substr(paste0(it_random(3000, 4), substr(up, 5, 6), ins, adapter, strrep("C", 20)), 1, 50)
+  f3 <- it_write_fastq(mixed, file.path(d, "SRRMIX.fastq"))
+  part <- classic_genome_gate(copy(bdt)[, id := "SRRMIX"], f3, adapter, file.path(d, "trim"), s, ref)
+  expect_equal(part$barcode5p_size, 4L)
+  # (d) the insert-finder path runs the gate on its own cuts: a fixed 7-nt barcode passes and stays cut
+  withr::local_options(massiveNGSpipe.insert_trim = s, massiveNGSpipe.insert_reference = ref)
+  f4 <- it_write_fastq(substr(paste0("GATCAGT", ins, adapter, strrep("C", 20)), 1, 50), file.path(d, "SRRFIX.fastq"))
+  out <- insert_trim_pass(copy(bdt)[, id := "SRRFIX"], data.table(Run = "SRRFIX", LIBRARYTYPE = "RFP"), d,
+                          file.path(d, "trim"), f4)
+  expect_equal(out$genome_gate, "pass")
+  expect_equal(out$barcode5p_size, 7L)
+  expect_true(file.exists(file.path(d, "trim", "insert_finder", "SRRFIX_genome_gate.csv")))
+  got <- it_collapsed(file.path(d, "trim", "SINGLE", "collapsed_trimmed_SRRFIX.fasta.gz"))
+  expect_true(mean(names(got) %in% ins) > 0.95)
+})

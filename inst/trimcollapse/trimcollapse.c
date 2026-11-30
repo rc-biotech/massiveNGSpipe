@@ -12,6 +12,12 @@
  * read1_before/after_filtering with quality/content curves, command). An optional FASTQ of trimmed reads
  * (e.g. the first N reads, for barcode detection) can be written instead of / besides the collapsed fasta.
  *
+ * --cuts FILE: per-read insert coordinates from the massiveNGSpipe insert finder (calls TSV of find_read_inserts(),
+ * one line per input read, same order) replace steps 1-4: a read with keep = 1 becomes raw[start, end); dimer calls
+ * count as adapter dimers, other keep = 0 calls are dropped (counted in insert_rejected_reads), except that with
+ * --cuts-keep-unresolved a right_unknown call with a known start keeps raw[start, raw end) (no 3' end seen, as fastp
+ * keeps a read without adapter). Step 5 (length / optional quality filter) still applies. -a only labels the report.
+ *
  * Threads: one reader (decompression with ISA-L igzip when built with -DHAVE_ISAL, else zlib) cuts record-aligned blocks;
  * -w workers parse, compute statistics, trim and filter; the main thread collapses. Results do not depend on -w.
  *
@@ -36,7 +42,8 @@ static void *xmalloc(size_t n) { void *p = malloc(n); if (!p) die("out of memory
 
 /* ---------------- options ---------------- */
 typedef struct {
-  const char *in, *collapsed, *json, *fastq_out, *adapter;
+  const char *in, *collapsed, *json, *fastq_out, *adapter, *cuts;
+  int cuts_keep_unresolved;
   int front, tail, tail_after_adapter, dimer_max, qf, minlen, qual_phred, unqual_pct, n_limit, polyg, polyg_minlen;
   long long max_reads;
   int workers;
@@ -203,7 +210,7 @@ static void json_summary(FILE *f, const char *name, stats_t *s, int last) {
 static int cmp_ac(const void *a, const void *b) { const acount *x = a, *y = b; return (x->n < y->n) - (x->n > y->n); }
 
 /* ---------------- block queue ---------------- */
-typedef struct block { char *buf; size_t len; uint64_t seq; struct block *next; } block;   /* seq: input order */
+typedef struct block { char *buf; size_t len; uint64_t seq; struct block *next; int32_t *cs, *ce; uint8_t *ck; } block;   /* seq: input order; cs/ce/ck: --cuts */
 typedef struct { block *head, *tail; int n, max, closed; pthread_mutex_t m; pthread_cond_t c_put, c_get; } queue;
 static void q_init(queue *q, int max) { memset(q, 0, sizeof *q); q->max = max; pthread_mutex_init(&q->m, NULL); pthread_cond_init(&q->c_put, NULL); pthread_cond_init(&q->c_get, NULL); }
 static void q_put(queue *q, block *b) {
@@ -257,8 +264,26 @@ static size_t src_read(src_t *r, char *out, size_t cap) {      /* returns bytes 
   }
   return got;
 }
+/* --cuts: one calls-TSV line per read: id start end end_lo end_hi anchor status start_hi start_lo raw_length keep.
+   ck: 0 drop, 1 keep [start, end), 2 dimer, 3 right_unknown with a start (kept to the raw end with --cuts-keep-unresolved) */
+static FILE *CUTS; static char *cuts_line; static size_t cuts_cap;
+static void cuts_parse(block *b, long long rec) {
+  b->cs = xmalloc((rec ? rec : 1) * sizeof(int32_t)); b->ce = xmalloc((rec ? rec : 1) * sizeof(int32_t)); b->ck = xmalloc(rec ? rec : 1);
+  for (long long i = 0; i < rec; i++) {
+    if (getline(&cuts_line, &cuts_cap, CUTS) < 0) die("--cuts file has fewer lines than the FASTQ has reads");
+    char *f[11]; int nf = 0; char *p = cuts_line;
+    while (nf < 11) { f[nf++] = p; char *t = strchr(p, '\t'); if (!t) break; *t = 0; p = t + 1; }
+    if (nf != 11) die("--cuts line does not have 11 columns");
+    int st = atoi(f[1]), en = atoi(f[2]), keep = atoi(f[10]);
+    b->cs[i] = st; b->ce[i] = en; b->ck[i] = keep == 1 && st >= 0 && en > st ? 1 :
+      !strcmp(f[6], "dimer") ? 2 : (!strcmp(f[6], "right_unknown") && st >= 0) ? 3 : 0;
+    b->ce[i] = b->ck[i] == 3 ? atoi(f[9]) : b->ce[i];
+  }
+}
 static void *reader(void *arg) {
   (void)arg; src_t r = {0}; r.f = fopen(O.in, "rb"); if (!r.f) die("cannot open input");
+  if (O.cuts) { CUTS = fopen(O.cuts, "r"); if (!CUTS) die("cannot open --cuts file");
+    if (getline(&cuts_line, &cuts_cap, CUTS) < 0 || strncmp(cuts_line, "id\tstart\tend", 12)) die("--cuts file has no calls header"); }
   size_t n = strlen(O.in); r.gz = n > 3 && !strcmp(O.in + n - 3, ".gz");
   if (r.gz) { r.ib = xmalloc(1 << 22);
 #ifdef HAVE_ISAL
@@ -285,13 +310,17 @@ static void *reader(void *arg) {
     reads += rec;
     if (!first_header[0] && cut) { size_t e = 0; while (e < cut && buf[e] != '\n' && e < MAXLEN - 1) e++; memcpy(first_header, buf, e); first_header[e] = 0; }
     if (!cut) { free(buf); continue; }
-    block *b = xmalloc(sizeof(block)); b->buf = buf; b->len = cut; b->seq = nblock++; q_put(&QIN, b);
+    block *b = xmalloc(sizeof(block)); b->buf = buf; b->len = cut; b->seq = nblock++; b->cs = b->ce = NULL; b->ck = NULL;
+    if (CUTS) cuts_parse(b, rec);
+    q_put(&QIN, b);
   }
+  if (CUTS && O.max_reads < 0 && getline(&cuts_line, &cuts_cap, CUTS) >= 0) die("--cuts file has more lines than the FASTQ has reads");
+  if (CUTS) fclose(CUTS);
   free(carry); fclose(r.f); q_close(&QIN); return NULL;
 }
 
 /* ---------------- workers ---------------- */
-typedef struct { stats_t before, after; uint64_t lowq, nn, shortr, dimer, ad_reads, ad_bases; acount *ac; size_t acn, accap; } wstate;
+typedef struct { stats_t before, after; uint64_t lowq, nn, shortr, dimer, ad_reads, ad_bases, rejected, unresolved; acount *ac; size_t acn, accap; } wstate;
 static void w_adapter_seen(wstate *w, const char *s, int len) {
   if (len > 48) len = 48; if (len < 1) return;
   for (size_t i = 0; i < w->acn && i < 64; i++) if ((int)strlen(w->ac[i].s) == len && !memcmp(w->ac[i].s, s, len)) { w->ac[i].n++; return; }
@@ -304,7 +333,7 @@ static void *worker(void *arg) {
   while ((b = q_get(&QIN))) {
     /* output: [uint16 len][seq] for collapse, or fastq records when --fastq-out */
     char *out = NULL; size_t olen = 0; char *p = b->buf, *end = b->buf + b->len;
-    char **sb = NULL; size_t *sl = NULL, *sc = NULL;
+    char **sb = NULL; size_t *sl = NULL, *sc = NULL; long long ri = -1;
     if (O.fastq_out) out = xmalloc(b->len + 16);
     else { sb = xmalloc(NSHARD * sizeof(char *)); sl = calloc(NSHARD, sizeof(size_t)); sc = xmalloc(NSHARD * sizeof(size_t));
            for (int k = 0; k < NSHARD; k++) { sc[k] = b->len / NSHARD * 2 + 65536; sb[k] = xmalloc(sc[k]); } }
@@ -315,14 +344,27 @@ static void *worker(void *arg) {
       int ql = nx - q - 1; if (ql && q[ql - 1] == '\r') ql--;
       if (ql != len) die("sequence and quality lengths differ");
       if (len >= MAXLEN) die("read longer than 4095 nt");
-      p = nx;
+      p = nx; ri++;
       stats_add(&w->before, s, q, len);
+      const char *rs, *rq; int rl;
+      if (b->ck) {                                  /* --cuts: the insert finder's per-read coordinates */
+        int k = b->ck[ri], st = b->cs[ri], en = b->ce[ri];
+        if (k == 2) { w->dimer++; continue; }
+        if (k == 3 && !O.cuts_keep_unresolved) k = 0;
+        if (k == 0) { w->rejected++; continue; }
+        if (k == 3) w->unresolved++;
+        if (en > len) en = len;
+        if (st >= en) { w->rejected++; continue; }
+        if (en < len) { w->ad_reads++; w->ad_bases += len - en; }
+        rs = s + st; rq = q + st; rl = en - st;
+      } else {
       int st = O.front, en = len - O.tail; if (en < st) en = st;
-      const char *rs = s + st, *rq = q + st; int rl = en - st;
+      rs = s + st; rq = q + st; rl = en - st;
       if (polyg_on && rl > 0) rl = trim_polyg(rs, rl, O.polyg_minlen);
       int cut = 0;
       if (use_adapter && rl > 0) { int nl = trim_adapter(rs, rl, O.adapter, alen); if (nl >= 0) { w->ad_reads++; w->ad_bases += rl - nl; w_adapter_seen(w, rs + nl, rl - nl); rl = nl; cut = 1; } }
       if (cut && rl <= O.dimer_max) { w->dimer++; continue; }
+      }
       if (rl <= 0) { w->shortr++; continue; }
       if (O.qf) {                                   /* fastp quality filter (off with -Q, as in the pipeline's main pass) */
         int lowq = 0, nn = 0;
@@ -331,7 +373,7 @@ static void *worker(void *arg) {
         if (nn > O.n_limit) { w->nn++; continue; }
       }
       if (rl < O.minlen) { w->shortr++; continue; }
-      if (O.tail_after_adapter > 0) {               /* second fastp stage of fastp_post_adapter_tail(): tail cut, length. That stage
+      if (O.tail_after_adapter > 0 && !b->ck) {               /* second fastp stage of fastp_post_adapter_tail(): tail cut, length. That stage
                                                        reads stdin, so fastp cannot detect the instrument and polyG trimming is off */
         rl = rl > O.tail_after_adapter ? rl - O.tail_after_adapter : 0;
         if (rl <= 0 || rl < O.minlen) { w->shortr++; continue; }
@@ -346,7 +388,7 @@ static void *worker(void *arg) {
         memcpy(d, &hh, 8); memcpy(d + 8, &l16, 2); memcpy(d + 10, rs, rl); sl[k] += 10 + rl;
       }
     }
-    free(b->buf);
+    free(b->buf); free(b->cs); free(b->ce); free(b->ck); b->cs = b->ce = NULL; b->ck = NULL;
     if (O.fastq_out) { b->buf = out; b->len = olen; q_put(&QOUT, b); }
     else { for (int k = 0; k < NSHARD; k++) { block *x = xmalloc(sizeof(block)); x->buf = sb[k]; x->len = sl[k]; q_put(&QS[k], x); } free(sb); free(sl); free(sc); free(b); }
   }
@@ -391,6 +433,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--dimer-max-len")) o.dimer_max = atoi(argv[++i]);
     else if (!strcmp(a, "-w")) o.workers = atoi(argv[++i]);
     else if (!strcmp(a, "-Q")) o.qf = 0;
+    else if (!strcmp(a, "--cuts")) o.cuts = argv[++i];
+    else if (!strcmp(a, "--cuts-keep-unresolved")) o.cuts_keep_unresolved = 1;
     else die("unknown argument");
   }
   if (!o.in || (!o.collapsed && !o.fastq_out)) die("usage: trimcollapse -i in.fastq[.gz] (-o collapsed.fasta.gz | --fastq-out trimmed.fastq) [-j report.json] [-a ADAPTER|disable] [-f N] [-t N] [--tail-after-adapter N] [-l MIN] [-r N] [-w workers]");
@@ -427,10 +471,10 @@ int main(int argc, char **argv) {
   if (!o.fastq_out) for (int k = 0; k < NSHARD; k++) pthread_join(ct[k], NULL);
   size_t tn = 0; for (int k = 0; k < NSHARD; k++) tn += TS[k].n;
   stats_t before, after; stats_init(&before); stats_init(&after);
-  uint64_t f_lowq = 0, f_n = 0, f_short = 0, f_dimer = 0, ad_reads = 0, ad_bases = 0;
+  uint64_t f_lowq = 0, f_n = 0, f_short = 0, f_dimer = 0, ad_reads = 0, ad_bases = 0, f_rejected = 0, f_unresolved = 0;
   for (int i = 0; i < o.workers; i++) {
     stats_merge(&before, &W[i].before); stats_merge(&after, &W[i].after);
-    f_lowq += W[i].lowq; f_n += W[i].nn; f_short += W[i].shortr; f_dimer += W[i].dimer; ad_reads += W[i].ad_reads; ad_bases += W[i].ad_bases;
+    f_lowq += W[i].lowq; f_n += W[i].nn; f_short += W[i].shortr; f_dimer += W[i].dimer; f_rejected += W[i].rejected; f_unresolved += W[i].unresolved; ad_reads += W[i].ad_reads; ad_bases += W[i].ad_bases;
     for (size_t k = 0; k < W[i].acn; k++) for (uint64_t r = 0; r < 1; r++) {
       int found = 0; for (size_t j = 0; j < acn; j++) if (!strcmp(AC[j].s, W[i].ac[k].s)) { AC[j].n += W[i].ac[k].n; found = 1; break; }
       if (!found) { if (acn == accap) { accap = accap ? accap * 2 : 1024; AC = realloc(AC, accap * sizeof(acount)); } AC[acn].s = W[i].ac[k].s; AC[acn].n = W[i].ac[k].n; acn++; }
@@ -462,7 +506,9 @@ int main(int argc, char **argv) {
     json_summary(f, "before_filtering", &before, 0); json_summary(f, "after_filtering", &after, 1);
     fprintf(f, "\t},\n\t\"filtering_result\": {\n\t\t\"passed_filter_reads\": %llu,\n\t\t\"low_quality_reads\": %llu,\n\t\t\"too_many_N_reads\": %llu,\n",
             (unsigned long long)after.reads, (unsigned long long)f_lowq, (unsigned long long)f_n);
-    if (use_adapter) fprintf(f, "\t\t\"adapter_dimer_reads\": %llu,\n", (unsigned long long)f_dimer);   /* fastp omits it without adapter trimming */
+    if (use_adapter || o.cuts) fprintf(f, "\t\t\"adapter_dimer_reads\": %llu,\n", (unsigned long long)f_dimer);   /* fastp omits it without adapter trimming */
+    if (o.cuts) fprintf(f, "\t\t\"insert_rejected_reads\": %llu,\n\t\t\"insert_unresolved_kept_reads\": %llu,\n",
+                        (unsigned long long)f_rejected, (unsigned long long)f_unresolved);
     fprintf(f, "\t\t\"too_short_reads\": %llu,\n\t\t\"too_long_reads\": 0\n\t},\n", (unsigned long long)f_short);
     fprintf(f, "\t\"duplication\": {\n\t\t\"rate\": %g\n\t},\n", (o.collapsed && after.reads) ? 1.0 - (double)tn / after.reads : 0.0);
     if (use_adapter) {                    /* fastp writes adapter_cutting only when adapter trimming is on */

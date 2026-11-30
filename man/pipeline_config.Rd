@@ -29,6 +29,17 @@ pipeline_config(
   skip_failed_sessions = 0,
   auto_footprint_mate = TRUE,
   adapter_detection = c("scan", "fastqc")[1],
+  insert_finder = c("it07", "off")[1],
+  insert_refine = FALSE,
+  insert_pool = FALSE,
+  insert_refine_amb5 = 0.3,
+  insert_pool_median_drop = 1,
+  insert_min_length = 19L,
+  insert_keep_unresolved = TRUE,
+  insert_sample_reads = 18000L,
+  genome_match_gate = TRUE,
+  genome_match_max_rate = 0.5,
+  genome_match_reads = 2e+05,
   pshift_per_library = FALSE,
   delete_raw_files = mode == "online",
   delete_trimmed_files = mode == "online",
@@ -195,6 +206,42 @@ FALSE restores the previous paired processing.}
 (known adapters, the upstream-most junction, poly(A)-tailing protocols, de novo 12-mer; 3-7x faster than FastQC and
 correct on linker designs where FastQC picks the downstream adapter). "fastqc" = the previous FastQC-based detection
 (falls back to the scan if FastQC fails). adapters_manual.csv rows always win.}
+
+\item{insert_finder}{character, default "it07": Ribo-seq (RFP) single-end runs are trimmed per read at the insert
+boundaries of \code{\link{find_read_inserts}} (it07 sequence-only layout, 19-nt minimum, dimer filter) and collapsed
+in one pass; "off" = the classic adapter + barcode/UMI detector. Rows in \code{trim/barcodes_manual.csv} or
+\code{trim/adapters_manual.csv}, mate overrides and anchored-front tables always win (classic trim with those
+values). Applies to new trims only; done runs are not re-trimmed.}
+
+\item{insert_refine}{logical, default FALSE. Gated STAR refinement of ambiguous 5' starts and poly(A) ends against the
+organism's compact reference (\code{find_read_inserts(reference =)}, triggered when the ambiguous 5' share reaches
+\code{insert_refine_amb5}). Needs Python >= 3.10.}
+
+\item{insert_pool}{logical, default FALSE. it11 pooled layout fit, accepted only when the median insert width drops
+by at least \code{insert_pool_median_drop} with the same adapter.}
+
+\item{insert_refine_amb5}{numeric, default 0.3, see \code{find_read_inserts()}.}
+
+\item{insert_pool_median_drop}{numeric, default 1, see \code{find_read_inserts()}.}
+
+\item{insert_min_length}{integer, default 19. Shortest insert kept by the insert finder (also the trim length filter).}
+
+\item{insert_keep_unresolved}{logical, default TRUE. Reads whose 3' end the insert finder cannot see (no adapter in
+the read, status right_unknown) are kept from their 5' cut to the read end, as fastp keeps a read without adapter;
+FALSE drops them (36-nt reads of short-adapter libraries are almost all right_unknown).}
+
+\item{insert_sample_reads}{integer, default 18000. Reads the insert finder learns the layout from.}
+
+\item{genome_match_gate}{logical, default TRUE. Before any automatic 5'/3' cut is applied (insert finder or classic
+detector, never manual values), the removed bases of the first \code{genome_match_reads} reads are compared with the
+reference just outside the insert (end-to-end unique alignment to a compact reference built once per organism in
+\code{<reference dir>/insert_reference}). Removed positions next to the insert matching at a rate of at least
+\code{genome_match_max_rate} are genomic and are given back to the insert (random barcode/UMI bases match ~25\\%,
+genomic bases 75-100\\%).}
+
+\item{genome_match_max_rate}{numeric, default 0.5, see \code{genome_match_gate}.}
+
+\item{genome_match_reads}{numeric, default 2e5. Raw reads (file prefix) used by the gate.}
 
 \item{pshift_per_library}{logical, default FALSE. When the study-wide strict P-shift pass fails, detect offsets
 per library (strict, then weak only for that library) instead of a study-wide weak pass; a study with libraries

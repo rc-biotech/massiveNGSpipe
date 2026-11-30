@@ -1279,6 +1279,16 @@ barcode_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir,
     }
   }
 
+  # Insert finder (pipeline_config(insert_finder = "it07"), R/insert_trim.R): per-read insert boundaries for Ribo-seq
+  # single-end runs without manual rows; manual tables, mate overrides and anchored fronts keep the classic trim.
+  if (insert_trim_eligible(study_sample, trimmed_dir, file, file2)) {
+    return(insert_trim_pass(barcode_dt, study_sample, target_dir, trimmed_dir, file))
+  }
+  # Classic trim: detector cuts (never manual ones) pass the genome-match gate first
+  if (!trim_manually_specified(trimmed_dir, study_sample$Run) && (is.null(file2) || all(is.na(file2)))) {
+    barcode_dt <- classic_genome_gate(barcode_dt, file, adapter_for_real_pass, trimmed_dir)
+  }
+
   anchored_pre <- anchored_front_settings(trimmed_dir, study_sample$Run,
     paired = !is.null(file2) && length(file2) > 0L && !is.na(file2))
   if (is.null(anchored_pre) && fast_trim_enabled(file, file2, adapter_for_real_pass)) {
