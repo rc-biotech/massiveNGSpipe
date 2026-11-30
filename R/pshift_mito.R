@@ -25,8 +25,11 @@ mito_fraction_terms <- function() c("mito", "mitochondrial", "mitochondria", "mi
 is_mito_sample <- function(df) {
   fr <- if ("fraction" %in% colnames(df)) as.character(df$fraction) else rep("", nrow(df))
   fr[is.na(fr)] <- ""
-  # ORFik joins varying columns into fraction (e.g. "Mitochondria__chl"): test the first token
-  tolower(sub("__.*$", "", fr)) %in% mito_fraction_terms()
+  # The experiment's fraction column joins FRACTION with other varying columns by "_" ("mito_12h_chx_chloram",
+  # "mito_2d"; "mito__chl" when the middle column is empty), and curated FRACTION values can carry a uniqueness tag
+  # ("mito_auto_1"). Test the first "_" token: splitting only at "__" missed 18 PRJNA924679, 4 PRJNA725118 and
+  # 2 PRJNA701262 mitoribosome libraries (P-shifted in cytosolic mode, 2026-11-30).
+  tolower(sub("_.*$", "", fr)) %in% mito_fraction_terms()
 }
 
 #' Mitochondrial CDSs of an experiment's annotation (>= 150 nt)

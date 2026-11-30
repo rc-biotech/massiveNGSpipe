@@ -4,6 +4,10 @@ test_that("is_mito_sample recognises mito FRACTION terms, also when ORFik joins 
   df <- data.frame(fraction = c("mito", "Mitochondria__chl", "mitoribosomes", "MitoticArrest", "cyto", NA))
   expect_identical(is_mito_sample(df), c(TRUE, TRUE, TRUE, FALSE, FALSE, FALSE))
   expect_identical(is_mito_sample(data.frame(condition = "WT")), FALSE)
+  # single "_" joins (FRACTION + timepoint/inhibitor) and auto-numbered FRACTION values
+  df2 <- data.frame(fraction = c("mito_12h_chx_chloram", "mito_2d", "mito_auto_1", "mito__2_chl",
+                                 "mitosis_enrichment", "MitoticCycling", "cyto_4h_chl", "auto_1"))
+  expect_identical(is_mito_sample(df2), c(TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE))
 })
 
 test_that("offsets come from the preferred frame, within 11..13 nt", {
