@@ -8,6 +8,10 @@ test_that("is_mito_sample recognises mito FRACTION terms, also when ORFik joins 
   df2 <- data.frame(fraction = c("mito_12h_chx_chloram", "mito_2d", "mito_auto_1", "mito__2_chl",
                                  "mitosis_enrichment", "MitoticCycling", "cyto_4h_chl", "auto_1"))
   expect_identical(is_mito_sample(df2), c(TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE))
+  # token-based: any "_"-token is a mito term (tags before or after mito, e.g. gradient fraction), no partial words
+  df3 <- data.frame(fraction = c("mito_f5", "f5_mito", "Mito_F9__chx", "MitoRPF_1", "cyto__mitoribosome", "mito-ip",
+                                 "mitotic_arrest", "nonmito", "mitochondrion_located", ""))
+  expect_identical(is_mito_sample(df3), c(rep(TRUE, 6), rep(FALSE, 4)))
 })
 
 test_that("offsets come from the preferred frame, within 11..13 nt", {

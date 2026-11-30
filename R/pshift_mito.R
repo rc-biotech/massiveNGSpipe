@@ -16,7 +16,8 @@
 
 #' FRACTION values that mark mitoribosome profiling (case-insensitive)
 #' @noRd
-mito_fraction_terms <- function() c("mito", "mitochondrial", "mitochondria", "mitoribosome", "mitoribosomes", "mitoriboseq")
+mito_fraction_terms <- function() c("mito", "mitochondrial", "mitochondria", "mitoribosome", "mitoribosomes", "mitoriboseq",
+                                    "mitoribo", "mitorp", "mitorpf", "mitorpfs", "mitoip", "mitoriboip", "mtribo", "mitoribosomal")
 
 #' Which rows of an experiment are mitoribosome profiling
 #' @param df an ORFik experiment
@@ -26,10 +27,11 @@ is_mito_sample <- function(df) {
   fr <- if ("fraction" %in% colnames(df)) as.character(df$fraction) else rep("", nrow(df))
   fr[is.na(fr)] <- ""
   # The experiment's fraction column joins FRACTION with other varying columns by "_" ("mito_12h_chx_chloram",
-  # "mito_2d"; "mito__chl" when the middle column is empty), and curated FRACTION values can carry a uniqueness tag
-  # ("mito_auto_1"). Test the first "_" token: splitting only at "__" missed 18 PRJNA924679, 4 PRJNA725118 and
-  # 2 PRJNA701262 mitoribosome libraries (P-shifted in cytosolic mode, 2026-11-30).
-  tolower(sub("_.*$", "", fr)) %in% mito_fraction_terms()
+  # "mito__chl" when a middle column is empty), and FRACTION itself can carry extra tags ("mito_f5" gradient fraction,
+  # "mito_auto_1"). A sample is mito when ANY "_"-separated token (case-insensitive, also "-"/"." separated) is a
+  # whole-word mito term; partial words (mitotic, mitosis, mitoticarrest) never match (Håkon 2026-11-30).
+  terms <- mito_fraction_terms()
+  vapply(strsplit(tolower(fr), "[_.-]+"), function(tok) any(tok %in% terms), logical(1))
 }
 
 #' Mitochondrial CDSs of an experiment's annotation (>= 150 nt)
