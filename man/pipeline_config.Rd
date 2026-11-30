@@ -38,6 +38,7 @@ pipeline_config(
   insert_keep_unresolved = TRUE,
   insert_sample_reads = 18000L,
   genome_match_gate = TRUE,
+  genome_match_gate_manual = TRUE,
   genome_match_max_rate = 0.5,
   genome_match_reads = 2e+05,
   pshift_per_library = FALSE,
@@ -232,12 +233,17 @@ FALSE drops them (36-nt reads of short-adapter libraries are almost all right_un
 
 \item{insert_sample_reads}{integer, default 18000. Reads the insert finder learns the layout from.}
 
-\item{genome_match_gate}{logical, default TRUE. Before any automatic 5'/3' cut is applied (insert finder or classic
-detector, never manual values), the removed bases of the first \code{genome_match_reads} reads are compared with the
+\item{genome_match_gate}{logical, default TRUE. Before any 5'/3' cut is applied (insert finder, classic detector or,
+with \code{genome_match_gate_manual}, a \code{barcodes_manual.csv} row), the removed bases of the first \code{genome_match_reads} reads are compared with the
 reference just outside the insert (end-to-end unique alignment to a compact reference built once per organism in
 \code{<reference dir>/insert_reference}). Removed positions next to the insert matching at a rate of at least
 \code{genome_match_max_rate} are genomic and are given back to the insert (random barcode/UMI bases match ~25\\%,
-genomic bases 75-100\\%).}
+genomic bases 75-100\\%). A de novo adapter (\code{adapter_denovo()}) whose sequence continues the reference after
+the insert is an abundant fragment and is rejected (adapter detection goes on as if none was found).}
+
+\item{genome_match_gate_manual}{logical, default TRUE. Gate the cuts of \code{barcodes_manual.csv} rows too (the row
+is not rewritten; the applied widths and gate rates are in the barcode table and
+\code{trim/insert_finder/<run>_genome_gate.csv}). FALSE applies manual rows unchecked.}
 
 \item{genome_match_max_rate}{numeric, default 0.5, see \code{genome_match_gate}.}
 

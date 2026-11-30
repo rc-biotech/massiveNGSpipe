@@ -1205,6 +1205,15 @@ polyA_tail_fraction <- function(seqs, min_run = 8L, min_insert = 18L) {
   mean(tail)
 }
 
+#' Does barcodes_manual.csv hold a row for this run?
+#' @noRd
+barcode_manually_specified <- function(trimmed_dir, run) {
+  f <- file.path(trimmed_dir, "barcodes_manual.csv")
+  if (!file.exists(f)) return(FALSE)
+  m <- data.table::fread(f)
+  "Run" %in% names(m) && run %in% m$Run
+}
+
 #' Does adapters_manual.csv hold an adapter for this run?
 #' @noRd
 adapter_manually_specified <- function(trimmed_dir, run) {
@@ -1284,9 +1293,12 @@ barcode_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir,
   if (insert_trim_eligible(study_sample, trimmed_dir, file, file2)) {
     return(insert_trim_pass(barcode_dt, study_sample, target_dir, trimmed_dir, file))
   }
-  # Classic trim: detector cuts (never manual ones) pass the genome-match gate first
-  if (!trim_manually_specified(trimmed_dir, study_sample$Run) && (is.null(file2) || all(is.na(file2)))) {
-    barcode_dt <- classic_genome_gate(barcode_dt, file, adapter_for_real_pass, trimmed_dir)
+  # Classic trim: every cut passes the genome-match gate first, detector calls and barcodes_manual.csv rows alike
+  # (pipeline_config(genome_match_gate, genome_match_gate_manual); trim_shift_audit_20261130: 21 of 71 manual groups
+  # cut genomic bases). A manual row is never rewritten; the gated widths are applied and recorded in barcode_dt.
+  if (is.null(file2) || all(is.na(file2))) {
+    gate_source <- if (barcode_manually_specified(trimmed_dir, study_sample$Run)) "manual" else "detector"
+    barcode_dt <- classic_genome_gate(barcode_dt, file, adapter_for_real_pass, trimmed_dir, source = gate_source)
   }
 
   anchored_pre <- anchored_front_settings(trimmed_dir, study_sample$Run,
@@ -1769,7 +1781,14 @@ adapter_scan_reads <- function(file, n = 2e5, min_frac = 0.05, min_frac_poly = 0
   }
   if (frac[["polyN"]] >= min_frac_poly) return(setNames(cand$value[cand$name == "polyN"], "polyN"))
   novo <- adapter_denovo(s)
-  if (!is.null(novo)) return(novo)
+  if (!is.null(novo)) {
+    # Genome-match gate (R/insert_trim.R): a de novo "adapter" that continues the genome is an abundant fragment
+    gate <- denovo_adapter_genome_gate(s, novo, getOption("massiveNGSpipe.insert_reference", NULL),
+                                       file.path(dirname(file), paste0(".adapter_gate_", Sys.getpid())))
+    unlink(file.path(dirname(file), paste0(".adapter_gate_", Sys.getpid())), recursive = TRUE)
+    message("- De novo adapter genome-match gate: ", gate$reason)
+    if (gate$accept) return(novo)
+  }
   pf <- frac[cand$name %in% c("polyA", "polyT")]; bp <- which.max(pf)
   if (length(bp) && pf[bp] >= min_frac_poly) return(setNames(cand$value[cand$name == names(pf)[bp]], names(pf)[bp]))
   "disable"

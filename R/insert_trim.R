@@ -9,12 +9,15 @@
 #'  \item \code{insert_finder = "it07"} (default for new trims): the insert finder, with the genome-match gate;
 #'  \item \code{insert_finder = "off"}: the classic adapter + barcode detector, with the genome-match gate on its cuts.
 #' }
-#' Genome-match gate (2026-11-30, w05_t1_and_mito_20261130/REPORT.md): bases removed at a read end are compared with the
+#' Genome-match gate (2026-11-30, w05_t1_and_mito_20261130/REPORT.md; manual rows and de novo adapters since
+#' trim_shift_audit_20261130/REPORT.md, where 21 of 71 barcodes_manual groups and 122 of 461 detector groups cut
+#' genomic bases, and adapter_denovo() took rRNA fragments for adapters): bases removed at a read end are compared with the
 #' reference just outside the aligned insert (inserts aligned end-to-end, unique, to a compact reference). Random
 #' barcode/UMI bases match about 25\% (positive control GSE76117 SRR3029402: 21-32\%), genomic bases 75-100\%. Starting
 #' at the base next to the insert, every removed position with a match rate of at least \code{genome_match_max_rate}
 #' is genomic and is given back to the insert: the cut on that side shrinks by that many bases (to 0 when all removed
-#' bases are genomic).
+#' bases are genomic). The same gate checks the cuts of \code{barcodes_manual.csv} rows (\code{genome_match_gate_manual})
+#' and every de novo adapter (\code{\link{denovo_adapter_genome_gate}}).
 #' @name insert_trim
 #' @noRd
 NULL
@@ -39,13 +42,14 @@ insert_trim_settings <- function(config = list()) {
             insert_keep_unresolved = get("insert_keep_unresolved", TRUE),
             insert_sample_reads = get("insert_sample_reads", 18000L),
             genome_match_gate = get("genome_match_gate", TRUE),
+            genome_match_gate_manual = get("genome_match_gate_manual", TRUE),
             genome_match_max_rate = get("genome_match_max_rate", 0.5),
             genome_match_reads = get("genome_match_reads", 2e5))
   flag <- function(x) is.logical(x) && length(x) == 1L && !is.na(x)
   count <- function(x) is.numeric(x) && length(x) == 1L && is.finite(x) && x >= 1 && x == trunc(x)
   if (!(is.character(s$insert_finder) && length(s$insert_finder) == 1L && s$insert_finder %in% c("it07", "off")))
     stop("insert_finder must be \"it07\" or \"off\"")
-  for (k in c("insert_refine", "insert_pool", "insert_keep_unresolved", "genome_match_gate"))
+  for (k in c("insert_refine", "insert_pool", "insert_keep_unresolved", "genome_match_gate", "genome_match_gate_manual"))
     if (!flag(s[[k]])) stop(k, " must be TRUE or FALSE")
   for (k in c("insert_min_length", "insert_sample_reads", "genome_match_reads"))
     if (!count(s[[k]])) stop(k, " must be a positive integer")
@@ -180,10 +184,12 @@ reference_sequences <- function(fasta) {
 #' @param max_reads reads aligned at most (the first ones with removed bases)
 #' @param threads STAR threads
 #' @param star STAR executable
+#' @param max_multimap inserts aligning to more places are dropped; 1 (default) = unique alignments only. With more,
+#'   the primary alignment is used (rRNA fragments of multi-copy operons for the de novo adapter gate).
 #' @return data.table(side = "5p"/"3p", distance (1 = next to the insert), tested, matched, rate)
 #' @noRd
 genome_match_rates <- function(removed5, insert, removed3, reference, work_dir, max_reads = 50000L, threads = 2L,
-                               star = STAR.install()) {
+                               star = STAR.install(), max_multimap = 1L) {
   empty <- data.table(side = character(), distance = integer(), tested = integer(), matched = integer(),
                       rate = numeric())
   stopifnot(length(removed5) == length(insert), length(removed3) == length(insert))
@@ -197,7 +203,8 @@ genome_match_rates <- function(removed5, insert, removed3, reference, work_dir, 
   log <- suppressWarnings(system2(star, c("--runThreadN", threads, "--genomeDir", shQuote(reference$star),
     "--readFilesIn", shQuote(reads_fa), "--outFileNamePrefix", shQuote(paste0(td, "/")), "--outSAMtype", "SAM",
     "--outSAMunmapped", "None", "--outSAMattributes", "None", "--alignEndsType", "EndToEnd",
-    "--outFilterMultimapNmax", 1, "--outFilterMismatchNmax", 1, "--alignIntronMax", 1, "--outSAMmode", "NoQS"),
+    "--outFilterMultimapNmax", max_multimap, "--outSAMprimaryFlag", "OneBestScore",
+    "--outFilterMismatchNmax", 1, "--alignIntronMax", 1, "--outSAMmode", "NoQS"),
     stdout = TRUE, stderr = TRUE))
   sam_file <- file.path(td, "Aligned.out.sam")
   if (!is.null(attr(log, "status")) || !file.exists(sam_file)) stop("genome gate: STAR failed: ", paste(log, collapse = "\n"))
@@ -209,6 +216,7 @@ genome_match_rates <- function(removed5, insert, removed3, reference, work_dir, 
                     rname = vapply(f, `[`, "", 3L), pos = as.integer(vapply(f, `[`, "", 4L)),
                     cigar = vapply(f, `[`, "", 6L))
   sam <- sam[flag %in% c(0L, 16L) & cigar == paste0(nchar(insert[id]), "M")]
+  sam <- sam[!duplicated(id)]                      # several equally good primaries (OneBestScore ties): keep one
   if (!nrow(sam)) return(empty)
   ref <- reference_sequences(reference$fasta)
   ri <- match(sam$rname, names(ref))
@@ -216,10 +224,11 @@ genome_match_rates <- function(removed5, insert, removed3, reference, work_dir, 
   minus <- sam$flag == 16L
   w <- nchar(insert[sam$id])
   comp <- function(x) chartr("ACGT", "TGCA", x)
-  ref_base <- function(p, flip) {
-    ok <- p >= 1L & p <= rlen
+  # sel: the alignments (rows of sam) p belongs to; ri/rlen must be subset the same way as p
+  ref_base <- function(p, flip, sel) {
+    ok <- p >= 1L & p <= rlen[sel]
     out <- rep(NA_character_, length(p))
-    if (any(ok)) out[ok] <- as.character(Biostrings::subseq(ref[ri[ok]], start = p[ok], width = 1L))
+    if (any(ok)) out[ok] <- as.character(Biostrings::subseq(ref[ri[sel][ok]], start = p[ok], width = 1L))
     ifelse(flip, comp(out), out)
   }
   side_rates <- function(removed, five) {
@@ -230,7 +239,7 @@ genome_match_rates <- function(removed5, insert, removed3, reference, work_dir, 
       # 5': d-th base before the insert; 3': d-th base after it. A minus-strand alignment is the reverse complement.
       read_base <- if (five) substr(r, L - d + 1L, L - d + 1L) else substr(r, d, d)
       p <- if (five) ifelse(minus, sam$pos + w - 1L + d, sam$pos - d) else ifelse(minus, sam$pos - d, sam$pos + w - 1L + d)
-      g <- rep(NA_character_, length(p)); g[has] <- ref_base(p[has], minus[has])
+      g <- rep(NA_character_, length(p)); g[has] <- ref_base(p[has], minus[has], which(has))
       ok <- has & !is.na(g) & read_base != "N"
       data.table(side = if (five) "5p" else "3p", distance = d, tested = sum(ok),
                  matched = sum(ok & read_base == g), rate = if (sum(ok)) sum(ok & read_base == g) / sum(ok) else NA_real_)
@@ -273,12 +282,7 @@ genome_gate_summary <- function(rates) {
 #' Is the run listed in a manual trim table (barcodes_manual.csv or adapters_manual.csv)?
 #' @noRd
 trim_manually_specified <- function(trimmed_dir, run) {
-  f <- file.path(trimmed_dir, "barcodes_manual.csv")
-  manual_barcode <- file.exists(f) && {
-    m <- data.table::fread(f)
-    "Run" %in% names(m) && run %in% m$Run
-  }
-  manual_barcode || adapter_manually_specified(trimmed_dir, run)
+  barcode_manually_specified(trimmed_dir, run) || adapter_manually_specified(trimmed_dir, run)
 }
 
 #' Should this run be trimmed by the insert finder?
@@ -406,17 +410,27 @@ insert_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir, 
   out
 }
 
-#' Genome-match gate on the classic detector's cuts (insert_finder = "off", or runs it does not handle)
+#' Genome-match gate on the classic trim's cuts: detector calls and barcodes_manual.csv rows
 #'
-#' Adapter-trims a prefix of the raw file with the trim adapter, removes the detected 5'/3' widths and compares the
-#' removed bases with the reference. Returns barcode_dt with the widths shrunk by the genomic bases.
+#' Adapter-trims a prefix of the raw file with the trim adapter, removes the 5'/3' widths and compares the removed
+#' bases with the reference. Returns barcode_dt with the widths shrunk by the genomic bases. One implementation for
+#' every cut source: the detector (insert_finder = "off" or runs it does not handle) and manual rows (since
+#' 2026-11-30, \code{genome_match_gate_manual}); the insert finder uses the same rates and widths on its own calls.
+#' @param source "detector" or "manual": recorded in column genome_gate_source; manual rows are gated only when
+#'   \code{settings$genome_match_gate_manual} is TRUE
+#' @param min_tested reads needed at a position for it to count (fewer at every position: genome_gate "untestable",
+#'   cut kept)
 #' @noRd
 classic_genome_gate <- function(barcode_dt, file, adapter, trimmed_dir, settings = insert_trim_options(),
-                                reference = getOption("massiveNGSpipe.insert_reference", NULL)) {
+                                reference = getOption("massiveNGSpipe.insert_reference", NULL),
+                                source = c("detector", "manual"), min_tested = 200L) {
+  source <- match.arg(source)
   b5 <- as.integer(barcode_dt$barcode5p_size); b3 <- as.integer(barcode_dt$barcode3p_size)
   out <- data.table::copy(barcode_dt)
-  if (!settings$genome_match_gate || (b5 == 0L && b3 == 0L) || !grepl("\\.(fastq|fq)(\\.gz)?$", file) ||
+  enabled <- settings$genome_match_gate && (source == "detector" || !isFALSE(settings$genome_match_gate_manual))
+  if (!enabled || (b5 == 0L && b3 == 0L) || !grepl("\\.(fastq|fq)(\\.gz)?$", file) ||
       !(adapter == "disable" || grepl("^[ACGT]+$", adapter))) return(out)
+  out[, genome_gate_source := source]
   if (is.null(reference)) {
     message("Genome-match gate: no compact reference for this organism, gate skipped")
     out[, genome_gate := "no_reference"]
@@ -435,15 +449,65 @@ classic_genome_gate <- function(barcode_dt, file, adapter, trimmed_dir, settings
   removed5 <- substr(reads, 1L, b5)
   removed3 <- ifelse(full | b3 == 0L, "", substr(reads, w - b3 + 1L, w))
   rates <- genome_match_rates(removed5, insert, removed3, reference, tmp)
-  g <- genome_gate_widths(rates, settings$genome_match_max_rate)
+  g <- genome_gate_widths(rates, settings$genome_match_max_rate, min_tested)
   txt <- genome_gate_summary(rates)
   data.table::fwrite(rates, file.path(work, paste0(trimcollapse_id(file), "_genome_gate.csv")))
-  message("Genome-match gate on detector cuts ", b5, "/", b3, " (% matching the reference): ", txt)
-  if (any(g > 0L)) message("Genome-match gate: cuts set to 5' ", max(0L, b5 - g[["5p"]]), " / 3' ", max(0L, b3 - g[["3p"]]))
+  testable <- nrow(rates) > 0L && any(rates$distance == 1L & rates$tested >= min_tested)
+  message("Genome-match gate on ", source, " cuts ", b5, "/", b3, " (% matching the reference): ", txt)
+  if (!testable) message("Genome-match gate: too few reads placed next to the insert; ", source, " cut kept (review)")
+  if (any(g > 0L)) message("Genome-match gate: ", source, " cuts set to 5' ", max(0L, b5 - g[["5p"]]), " / 3' ",
+                           max(0L, b3 - g[["3p"]]), if (source == "manual") " (barcodes_manual.csv row not changed)")
   out[, `:=`(classic_barcode5p_size = b5, classic_barcode3p_size = b3,
              barcode5p_size = max(0L, b5 - g[["5p"]]), barcode3p_size = max(0L, b3 - g[["3p"]]),
-             genome_gate = if (any(g > 0L)) "shrunk" else "pass",
+             genome_gate = if (any(g > 0L)) "shrunk" else if (testable) "pass" else "untestable",
              genome_gate_5p_genomic = g[["5p"]], genome_gate_3p_genomic = g[["3p"]], genome_gate_rates = txt)]
   out[, barcode_detected := barcode5p_size > 0 | barcode3p_size > 0]
   out
+}
+
+#' Genome-match gate on a de novo adapter: the constant sequence of a real adapter is not in the genome
+#'
+#' \code{adapter_denovo()} takes the most frequent 12-mer of the read 3' parts. In pre-trimmed submissions that is an
+#' abundant RNA fragment (trim_shift_audit_20261130: SRR23176618 CGCGACCTCAGA, SRR057521 CTTTGGTGACTC, SRR12651183
+#' ATGTACACGGAG). Reads holding the candidate at position p are tested with \code{genome_match_rates()} (multi-mapping
+#' alignments allowed: fragments of multi-copy rRNA) in one of two ways:
+#' \itemize{
+#'  \item p > 18: the part before the candidate is the insert, the candidate and the next bases are the removed 3'
+#'   bases. A real adapter matches the reference next to the insert ~25\% from its first base, a fragment continues
+#'   it: rejected when the first \code{min_genomic} removed positions are genomic.
+#'  \item 1 < p <= 18 and at least 18 nt from p to the read end: the candidate segment is the "insert" and the bases
+#'   before it the removed 5' bases. A real adapter segment does not align to the reference at all; a fragment
+#'   aligns and the bases before it continue the reference: rejected when the 3 bases before it are genomic.
+#' }
+#' @param reads character, raw read sequences (the scan sample)
+#' @param adapter the de novo adapter
+#' @return list(accept, genomic3, genomic5, rates, reason)
+#' @noRd
+denovo_adapter_genome_gate <- function(reads, adapter, reference, work_dir, settings = insert_trim_options(),
+                                       ext = 20L, min_genomic = 6L, min_genomic_before = 3L, min_tested = 200L) {
+  keep <- function(reason, rates = data.table())
+    list(accept = TRUE, genomic3 = NA_integer_, genomic5 = NA_integer_, rates = rates, reason = reason)
+  if (!isTRUE(settings$genome_match_gate)) return(keep("gate off"))
+  if (is.null(reference)) return(keep("no compact reference: not tested"))
+  pos <- regexpr(adapter, reads, fixed = TRUE)
+  after <- pos > 18L                                               # insert before the candidate
+  within <- pos > 1L & pos <= 18L & nchar(reads) - pos + 1L >= 18L # candidate segment long enough to align
+  if (sum(after) + sum(within) < min_tested) return(keep("too few reads with the adapter: not tested"))
+  r <- reads[after | within]; p <- pos[after | within]; a <- after[after | within]
+  insert <- ifelse(a, substr(r, 1L, p - 1L), substr(r, p, nchar(r)))
+  removed3 <- ifelse(a, substr(r, p, p + ext - 1L), "")
+  removed5 <- ifelse(a, "", substr(r, 1L, p - 1L))
+  dir.create(work_dir, showWarnings = FALSE, recursive = TRUE)
+  rates <- genome_match_rates(removed5, insert, removed3, reference, work_dir, max_multimap = 20L)
+  g <- genome_gate_widths(rates, settings$genome_match_max_rate, min_tested)
+  txt <- genome_gate_summary(rates)
+  if (!nrow(rates) || !any(rates$distance == 1L & rates$tested >= min_tested)) {
+    # no adapter segment aligned and too few inserts before it: what a real adapter of a pre-trimmed library gives
+    return(keep(paste("too few reads placed in the reference: not tested", txt), rates))
+  }
+  if (g[["3p"]] >= min(min_genomic, nchar(adapter)) || g[["5p"]] >= min_genomic_before)
+    return(list(accept = FALSE, genomic3 = g[["3p"]], genomic5 = g[["5p"]], rates = rates,
+                reason = paste0("de novo adapter ", adapter, " is in the reference, continuous with the read (", txt,
+                                "): an abundant fragment, not an adapter: rejected")))
+  list(accept = TRUE, genomic3 = g[["3p"]], genomic5 = g[["5p"]], rates = rates, reason = paste0("not genomic (", txt, ")"))
 }

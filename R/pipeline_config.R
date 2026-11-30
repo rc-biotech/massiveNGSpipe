@@ -115,12 +115,16 @@
 #' the read, status right_unknown) are kept from their 5' cut to the read end, as fastp keeps a read without adapter;
 #' FALSE drops them (36-nt reads of short-adapter libraries are almost all right_unknown).
 #' @param insert_sample_reads integer, default 18000. Reads the insert finder learns the layout from.
-#' @param genome_match_gate logical, default TRUE. Before any automatic 5'/3' cut is applied (insert finder or classic
-#' detector, never manual values), the removed bases of the first \code{genome_match_reads} reads are compared with the
+#' @param genome_match_gate logical, default TRUE. Before any 5'/3' cut is applied (insert finder, classic detector or,
+#' with \code{genome_match_gate_manual}, a \code{barcodes_manual.csv} row), the removed bases of the first \code{genome_match_reads} reads are compared with the
 #' reference just outside the insert (end-to-end unique alignment to a compact reference built once per organism in
 #' \code{<reference dir>/insert_reference}). Removed positions next to the insert matching at a rate of at least
 #' \code{genome_match_max_rate} are genomic and are given back to the insert (random barcode/UMI bases match ~25\%,
-#' genomic bases 75-100\%).
+#' genomic bases 75-100\%). A de novo adapter (\code{adapter_denovo()}) whose sequence continues the reference after
+#' the insert is an abundant fragment and is rejected (adapter detection goes on as if none was found).
+#' @param genome_match_gate_manual logical, default TRUE. Gate the cuts of \code{barcodes_manual.csv} rows too (the row
+#' is not rewritten; the applied widths and gate rates are in the barcode table and
+#' \code{trim/insert_finder/<run>_genome_gate.csv}). FALSE applies manual rows unchecked.
 #' @param genome_match_max_rate numeric, default 0.5, see \code{genome_match_gate}.
 #' @param genome_match_reads numeric, default 2e5. Raw reads (file prefix) used by the gate.
 #' @param auto_footprint_mate logical, default TRUE. Paired-end footprint libraries (RFP, disome, SSU) are processed from
@@ -275,6 +279,7 @@ pipeline_config <- function(project_dir = file.path(dirname(config)[1], "NGS_pip
                             insert_keep_unresolved = TRUE,
                             insert_sample_reads = 18000L,
                             genome_match_gate = TRUE,
+                            genome_match_gate_manual = TRUE,
                             genome_match_max_rate = 0.5,
                             genome_match_reads = 2e5,
                             pshift_per_library = FALSE,
@@ -382,6 +387,7 @@ pipeline_config <- function(project_dir = file.path(dirname(config)[1], "NGS_pip
               insert_refine_amb5 = insert_refine_amb5, insert_pool_median_drop = insert_pool_median_drop,
               insert_min_length = insert_min_length, insert_keep_unresolved = insert_keep_unresolved,
               insert_sample_reads = insert_sample_reads, genome_match_gate = genome_match_gate,
+              genome_match_gate_manual = genome_match_gate_manual,
               genome_match_max_rate = genome_match_max_rate, genome_match_reads = genome_match_reads,
               pshift_per_library = pshift_per_library,
               compress_raw_data = compress_raw_data,
