@@ -536,3 +536,43 @@ read_primary_isoform_table <- function(x, references_dir = ORFik::config()["ref"
   setattr(tab, "provenance", prov)
   tab[]
 }
+
+#' Primary isoform per gene of one species, from the tier table with a fallback
+#'
+#' The set used to subset isoform-level outputs (translon tables, tracks) to one transcript per gene. Reads the
+#' tier table \code{<references_dir>/<organism>/primary_isoform_tiers.csv} (\code{\link{read_primary_isoform_table}},
+#' primary rows only) and, when a species has no tier table yet and \code{fallback = TRUE}, the older
+#' \code{primary_isoforms.csv} next to it (\code{\link{primary_isoforms}} cache format).
+#' @param organism reference folder name (e.g. "mus_musculus")
+#' @inheritParams primary_isoform_sources
+#' @param fallback logical, use \code{primary_isoforms.csv} when there is no tier table (default TRUE)
+#' @return data.table, one row per gene: gene_id, tx_name, method (evidence that decided the gene), source
+#' ("tiers" or "primary_isoforms_csv"); attribute "file" is the table read, "provenance" the tier table header.
+#' @export
+#' @examples
+#' \dontrun{
+#' prim <- primary_isoform_set("mus_musculus")
+#' s <- subset_primary_isoforms(translons, prim, grl)
+#' }
+primary_isoform_set <- function(organism, references_dir = ORFik::config()["ref"], fallback = TRUE) {
+  tiers <- primary_isoform_table_path(organism, references_dir)
+  if (file.exists(tiers)) {
+    tab <- read_primary_isoform_table(tiers, primary_only = TRUE)
+    res <- tab[, .(gene_id, tx_name, method = primary_method, source = "tiers")]
+    prov <- attr(tab, "provenance")
+    file <- tiers
+  } else {
+    old <- file.path(references_dir, organism, "primary_isoforms.csv")
+    if (!fallback || !file.exists(old)) stop("No primary-isoform table for ", organism, ": ", tiers,
+                                             if (fallback) paste0(" or ", old))
+    tab <- fread(old, colClasses = list(character = c("gene_id", "tx_name")))
+    stopifnot(all(c("gene_id", "tx_name", "method") %in% names(tab)))
+    res <- tab[, .(gene_id, tx_name, method, source = "primary_isoforms_csv")]
+    prov <- NULL
+    file <- old
+  }
+  stopifnot(!anyDuplicated(res$gene_id))
+  setattr(res, "file", file)
+  if (!is.null(prov)) setattr(res, "provenance", prov)
+  res[]
+}

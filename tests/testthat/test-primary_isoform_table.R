@@ -143,3 +143,27 @@ test_that("register_primary_isoform_species upserts the user registry", {
   expect_error(register_primary_isoform_species("x", "../../etc", references_dir = td))
   expect_error(register_primary_isoform_species("x", use_appris = TRUE, references_dir = td))
 })
+
+test_that("primary_isoform_set: tier table first, primary_isoforms.csv fallback, subset works", {
+  skip_if_not_installed("txdbmaker")
+  r <- pit_reference()
+  dir.create(file.path(r$dir, "oldorg"))
+  fwrite(data.table(gene_id = c("A", "B"), tx_name = c("t1", "t4"), method = c("longest_cds", "ensembl_canonical"),
+                    coding = TRUE, tx_len = 1, cds_len = 1, n_tx = 2), file.path(r$dir, "oldorg", "primary_isoforms.csv"))
+  old <- primary_isoform_set("oldorg", references_dir = r$dir)
+  expect_equal(old$tx_name, c("t1", "t4"))
+  expect_equal(unique(old$source), "primary_isoforms_csv")
+  expect_error(primary_isoform_set("oldorg", references_dir = r$dir, fallback = FALSE), "No primary-isoform table")
+  expect_error(primary_isoform_set("none", references_dir = r$dir), "No primary-isoform table")
+  primary_isoform_table("testorg", r$gtf, appris = r$appris, expression_tracks = NULL, references_dir = r$dir)
+  # a stale primary_isoforms.csv next to the tier table is ignored
+  fwrite(data.table(gene_id = "A", tx_name = "t1", method = "x"), file.path(r$dir, "testorg", "primary_isoforms.csv"))
+  p <- primary_isoform_set("testorg", references_dir = r$dir)
+  expect_equal(p$tx_name, c("t2", "t5", "t7", "t8"))
+  expect_equal(p$method, c("mane", "appris_principal", "longest_tx", "longest_cds"))
+  expect_equal(unique(p$source), "tiers")
+  expect_equal(unname(attr(p, "provenance")["organism"]), "testorg")
+  tr <- data.table(ensembl_tx_name = c("t1", "t2", "t5", "t4"), type = c("uORF", "uORF", "dORF", "NTE"))
+  s <- subset_primary_isoforms(tr, p)
+  expect_equal(s$table$ensembl_tx_name, c("t2", "t5"))
+})
