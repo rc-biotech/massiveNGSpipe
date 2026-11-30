@@ -7,8 +7,8 @@
 read_appris_principal(file)
 }
 \arguments{
-\item{file}{path to \code{appris_data.principal.txt} (no header; columns gene name, gene id, transcript id, CCDS,
-label). The file is validated strictly; anything else is an error.}
+\item{file}{path to \code{appris_data.principal.txt} (columns gene name, gene id, transcript id, CCDS, label;
+newer human releases add a header line and a MANE column). The file is validated strictly; anything else is an error.}
 }
 \value{
 data.table: id (transcript id as in the file), appris_label (PRINCIPAL:n / ALTERNATIVE:n / MINOR; best per

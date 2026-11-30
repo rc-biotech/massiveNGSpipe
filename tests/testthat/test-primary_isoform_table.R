@@ -38,6 +38,9 @@ test_that("read_appris_principal parses labels and rejects other files", {
   expect_equal(a$id, c("T1.2", "T2"))
   expect_equal(a$appris_label, c("PRINCIPAL:3", "ALTERNATIVE:1"))
   expect_equal(a$appris_principal, c(3L, NA))
+  h <- tempfile(); writeLines(c("Gene name\tGene ID\tTranscript ID\tCCDS ID\tAPPRIS Annotation\tMANE",
+                                "g\tG1\tT5\tCCDS1\tPRINCIPAL:4\tMANE_Select", "g\tG1\tT6\t\tALTERNATIVE:1\t"), h)
+  expect_equal(read_appris_principal(h)$appris_principal, c(4L, NA))
   bad <- tempfile(); writeLines(c("<html>", "<body>not found</body>"), bad)
   expect_error(read_appris_principal(bad))
   bad2 <- tempfile(); writeLines("g\tG1\tT1\t-\tPRINCIPAL:9", bad2)

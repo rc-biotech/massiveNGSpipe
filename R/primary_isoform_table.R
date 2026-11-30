@@ -144,15 +144,20 @@ download_appris_principal <- function(organism, release, appris_species = organi
 
 #' Read an APPRIS principal-isoform table
 #'
-#' @param file path to \code{appris_data.principal.txt} (no header; columns gene name, gene id, transcript id, CCDS,
-#' label). The file is validated strictly; anything else is an error.
+#' @param file path to \code{appris_data.principal.txt} (columns gene name, gene id, transcript id, CCDS, label;
+#' newer human releases add a header line and a MANE column). The file is validated strictly; anything else is an error.
 #' @return data.table: id (transcript id as in the file), appris_label (PRINCIPAL:n / ALTERNATIVE:n / MINOR; best per
 #' transcript), appris_principal (integer 1-5, NA if not principal)
 #' @export
 read_appris_principal <- function(file) {
   stopifnot(file.exists(file))
-  a <- fread(file, sep = "\t", header = FALSE, colClasses = "character", fill = FALSE, quote = "")
-  if (ncol(a) != 5) stop("Not an APPRIS principal table (expected 5 columns): ", file)
+  first <- readLines(file, n = 1)
+  header <- length(first) == 1 && startsWith(first, "Gene name\t")
+  a <- fread(file, sep = "\t", header = FALSE, skip = as.integer(header), colClasses = "character", fill = TRUE,
+             quote = "")
+  # human / mouse releases add a 6th column (MANE) and a header line
+  if (!ncol(a) %in% 5:6) stop("Not an APPRIS principal table (expected 5 or 6 columns): ", file)
+  a <- a[, 1:5]
   setnames(a, c("gene_name", "gene_id", "id", "ccds", "label"))
   if (!all(grepl("^(PRINCIPAL:[1-5]|ALTERNATIVE:[1-2]|MINOR)$", a$label)))
     stop("Unexpected APPRIS labels in ", file)
