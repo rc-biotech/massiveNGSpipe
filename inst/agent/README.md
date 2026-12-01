@@ -29,7 +29,7 @@ Where massiveNGSpipe looks, first hit wins:
 | `backend` | `claude` (`claude -p`), `codex` (`codex exec`), `gemini` (`gemini -p`), `mock` (tests) | `claude` |
 | `model` | model name of the backend; `default` = what the CLI is configured to use | `sonnet` |
 | `effort` | reasoning effort (codex) | `low` |
-| `tools` | `none`: the agent gets one text and returns JSON, it cannot read, write or fetch | `none` |
+| `tools` | `none` (the only mode): the agent gets one text and returns JSON, it cannot read, write or fetch | `none` |
 | `timeout_sec` | time limit of one call | 600 |
 | `limits.max_runs_per_call` | larger studies are split | 60 |
 | `limits.max_packet_chars` | size cap of the text of one study | 60000 |
@@ -46,6 +46,16 @@ Where massiveNGSpipe looks, first hit wins:
 
 Unknown keys are an error. The file holds no keys or passwords: log in to the backend CLI itself
 (`claude`, `codex login`, `gemini`).
+
+Backends:
+
+- **claude** (Claude Code, `claude -p`): tested. Log in with `claude` once, or set `ANTHROPIC_API_KEY`.
+- **codex** (OpenAI Codex CLI, `codex exec`): tested. `codex login`, or `OPENAI_API_KEY`.
+- **gemini** (Gemini CLI, `gemini -p ... --output-format json`): written from the public Gemini CLI documentation
+  and tested only on recorded example output, **untested against a live account**. Headless use takes the cached
+  sign-in, or `GEMINI_API_KEY`, or Vertex AI (`GOOGLE_API_KEY` or `GOOGLE_APPLICATION_CREDENTIALS`, plus
+  `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`); the CLI also reads `.gemini/.env`. The CLI has no answer
+  schema option, so the answer is checked on our side only.
 
 Models: claude `sonnet` is a good default (about USD 0.05 per study of 10 runs); `haiku` is cheaper, `opus` for hard
 studies. For codex and gemini give a model name of your account or `default`.

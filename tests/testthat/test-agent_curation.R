@@ -36,6 +36,8 @@ test_that("agent config: off without a file, strict keys, defaults below the pro
   expect_true(a$enabled)
   expect_identical(a$cache$dir, file.path(base, "agent", "study_cache"))
   expect_identical(a$limits$max_runs_per_call, 60)
+  writeLines('{"enabled": true, "tools": "read_cache"}', f)
+  expect_error(agent_config_read(f, base), "tools must be none")
   writeLines('{"enabled": true, "limts": {"max_parallel": 1}}', f)
   expect_error(agent_config_read(f, base), "Unknown agent config key")
   expect_error(agent_config_path(base, file.path(base, "nope.yml")), "does not exist")
@@ -198,7 +200,9 @@ test_that("backends: command lines and parsing of recorded outputs (claude, code
   # gemini: {"response": text, "stats": ...}
   d <- out(); a$backend <- "gemini"; a$model <- "gemini-2.5-flash"
   cmd <- agent_backend_command(a, p, d)
-  expect_identical(cmd$command, "gemini"); expect_true(all(c("-m", "--output-format", "-p") %in% cmd$args))
+  expect_identical(cmd$command, "gemini"); expect_true(all(c("-m", "--output-format", "--approval-mode", "-p") %in% cmd$args))
+  expect_identical(cmd$args[which(cmd$args == "--output-format") + 1], "json")
+  expect_match(readLines(cmd$stdin)[1], "You curate sample metadata")                    # prompt goes in on stdin
   writeLines(jsonlite::toJSON(list(response = paste0("```json\n", answer, "\n```"), stats = list(models = list())), auto_unbox = TRUE), file.path(d, "response_raw.json"))
   r <- agent_backend_parse("gemini", d)
   expect_identical(r$text, answer)

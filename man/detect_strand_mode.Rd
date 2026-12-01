@@ -12,7 +12,7 @@ detect_strand_mode(
   tx = loadRegion(list.files(dirname(dirname(genomeDir)), ".db$", full.names = TRUE)[1],
     "tx"),
   td = tempdir(),
-  threads = 20,
+  threads = resource_threads("star", 20L),
   star = STAR.install(),
   keepGenomeLoaded = c("LoadAndRemove", "LoadAndKeep", "NoSharedMemory")[1],
   short_insert = FALSE

@@ -55,7 +55,7 @@ agent_config_read <- function(path, project_dir = dirname(dirname(path))) {
   for (k in c("dir", "helper")) if (is.null(a$cache[[k]])) a$cache[k] <- list(NULL)
   stopifnot(is.logical(a$enabled), length(a$enabled) == 1)
   if (!a$backend %in% agent_backends()) stop("agent backend must be one of ", paste(agent_backends(), collapse = ", "), ", not ", a$backend)
-  if (!a$tools %in% c("none", "read_cache")) stop("agent tools must be none or read_cache")
+  if (!identical(a$tools, "none")) stop("agent tools must be none (the agent answers from the packet alone)")
   num <- unlist(a$limits)
   if (!is.numeric(num) || anyNA(num) || any(num <= 0)) stop("agent limits must be positive numbers")
   stopifnot(is.numeric(a$timeout_sec), a$timeout_sec > 0, is.logical(unlist(a$private)))
@@ -147,7 +147,6 @@ agent_is_found_and_useable <- function(config, verbose = TRUE) {
     add(paste0("backend command '", a$backend, "' executable"), nzchar(bin) && file.access(bin, 1) == 0,
         if (nzchar(bin)) bin else "not on PATH")
   }
-  add("tools mode supported", a$tools == "none", if (a$tools != "none") "only tools: none is implemented" else "")
   skill <- tryCatch(agent_skill_text(a), error = function(e) e)
   add("skills present", is.character(skill) && nchar(skill) > 200, if (inherits(skill, "error")) conditionMessage(skill) else
     paste(a$skills, collapse = ", "))

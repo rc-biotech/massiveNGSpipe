@@ -16,7 +16,11 @@ or an ORFik experiment object for that collection.}
 
 \item{force}{Recompute every library with available inputs.}
 
-\item{BPPARAM}{BiocParallel parameter for processing studies.}
+\item{BPPARAM}{BiocParallel parameter for processing studies.
+A Run x mapper whose P-shifted file or shifting table is rewritten while
+the table is built (a P-shift pass running at the same time) is left out
+with a warning and counted by the next build; the other libraries are
+published.}
 }
 \value{
 The output data.table, invisibly.
@@ -24,8 +28,22 @@ The output data.table, invisibly.
 \description{
 Writes QC_STATS/frames_per_library_length.fst under the collection result
 folder. Rows are sorted by Run, mapper and read_length. The three frame
-columns count P-sites in coding exons, and the three pre columns count
-aligned 5' ends in coding exons, weighted by read score in both cases.
-Transcripts are counted separately, as in the study frame QC. Offset is
-the signed ORFik offsets_start value.
+columns count P-sites in coding exons (score weighted; transcripts counted
+separately, as in the study frame QC). Offset is the signed ORFik
+offsets_start value.\cr
+No alignment file is read when the study frame QC exists. Post-shift
+counts come, in order, from the per-sample shift QC cache
+(QC_STATS/per_sample_qc/v2_complete_TIS_windows/\if{html}{\out{<mapper>}}/\if{html}{\out{<Run>}}_frames.csv,
+keyed by Run), then from the study table QC_STATS/Ribo_frames_all.csv
+(labels mapped to Runs through the experiment CSV), and only when neither
+is usable from the P-shifted ofst. Both QC files must be at least as new
+as the P-shifted library.\cr
+The three pre columns (frames of the read 5' ends before shifting) are the
+post-shift counts rotated per read length: a P-site in CDS frame f has
+its 5' end in frame (f + offset) mod 3. Frames are in CDS (spliced)
+coordinates, so this is exact for reads whose 5' end and P-site both lie
+in the same annotated CDS, including reads across annotated junctions. It
+is an approximation for reads whose 5' end lies outside the CDS (they are
+counted although the unshifted 5' end would not hit the CDS, and vice
+versa) and for reads spliced differently from the annotation.
 }

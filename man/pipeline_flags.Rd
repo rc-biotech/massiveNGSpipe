@@ -10,7 +10,8 @@ pipeline_flags(
   preset,
   contam = FALSE,
   create_dirs = TRUE,
-  flag_names = libtype_flags(preset, mode, contam)
+  demultiplex = FALSE,
+  flag_names = libtype_flags(preset, mode, contam, demultiplex)
 )
 }
 \arguments{
@@ -27,6 +28,11 @@ STAR index during genome preparation step.}
 
 \item{create_dirs}{logical, default TRUE. For test purpose you can turn of
 dir creation if needed.}
+
+\item{demultiplex}{logical, default FALSE. TRUE adds a first stage that demultiplexes pooled lanes
+(\code{<raw_data>/<pool>/multiplexed/controlfile.csv}, see \code{?demultiplex}) and delivers each pooled
+run that is in the curated metadata to its experiment, ready for alignment. Runs that are not pooled are
+processed as usual, so this can stay on for mixed projects.}
 
 \item{flag_names}{named character vector of names of flag steps to include.
 Names are the grouping inside functions and values are individual steps.}

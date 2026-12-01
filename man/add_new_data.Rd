@@ -16,9 +16,7 @@ add_new_data(
   open_editor = interactive(),
   open_google_sheet = interactive(),
   organism_name_cleanup = TRUE,
-  BPPARAM = if (length(accessions) > 5) {
-     bpparam()
- } else SerialParam()
+  BPPARAM = metadata_bpparam(accessions)
 )
 }
 \description{

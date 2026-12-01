@@ -28,8 +28,10 @@ Backends (\code{\link{agent_backends}}):\cr
 \code{claude}: \code{claude -p} with no tools, no user settings, hooks, skills or MCP servers, our own system prompt
 and the answer schema, so one call is one model request.\cr
 \code{codex}: \code{codex exec} in the read-only sandbox with \code{--output-schema}; no session is stored.\cr
-\code{gemini}: \code{gemini -p} with JSON output; it has no schema option, the answer is checked by
-\code{\link{agent_output_validate}} only.\cr
+\code{gemini}: \code{gemini -p} with \code{--output-format json} (answer in \code{response}), written from the
+public Gemini CLI documentation and not tested against a live account; it has no schema option, the answer is
+checked by \code{\link{agent_output_validate}} only, and tool calls that need approval are refused by the CLI in
+non-interactive mode.\cr
 \code{mock}: offline, \code{getOption("massiveNGSpipe.agent_mock")} = function(prompt) returning the JSON text.\cr
 The prompt goes in on stdin; the agent gets no directory to write to.
 }

@@ -85,8 +85,10 @@ agent_prompt <- function(packet, agent, mode = c("review", "fill")) {
 #' \code{claude}: \code{claude -p} with no tools, no user settings, hooks, skills or MCP servers, our own system prompt
 #' and the answer schema, so one call is one model request.\cr
 #' \code{codex}: \code{codex exec} in the read-only sandbox with \code{--output-schema}; no session is stored.\cr
-#' \code{gemini}: \code{gemini -p} with JSON output; it has no schema option, the answer is checked by
-#' \code{\link{agent_output_validate}} only.\cr
+#' \code{gemini}: \code{gemini -p} with \code{--output-format json} (answer in \code{response}), written from the
+#' public Gemini CLI documentation and not tested against a live account; it has no schema option, the answer is
+#' checked by \code{\link{agent_output_validate}} only, and tool calls that need approval are refused by the CLI in
+#' non-interactive mode.\cr
 #' \code{mock}: offline, \code{getOption("massiveNGSpipe.agent_mock")} = function(prompt) returning the JSON text.\cr
 #' The prompt goes in on stdin; the agent gets no directory to write to.
 #' @param p list from \code{agent_prompt()}
@@ -106,13 +108,15 @@ agent_backend_run <- function(p, agent, out_dir, budget_usd = agent$limits$max_c
     writeLines(res$text, file.path(out_dir, "response.json"))
     return(res)
   }
-  if (agent$tools != "none") stop("tools: read_cache is not implemented yet; use tools: none")
   cmd <- agent_backend_command(agent, p, out_dir, budget_usd)
   exit <- suppressWarnings(system2(cmd$command, cmd$args, stdin = cmd$stdin, stdout = file.path(out_dir, "response_raw.json"),
                                    stderr = file.path(out_dir, "stderr.log"), timeout = agent$timeout_sec))
   res <- agent_backend_parse(agent$backend, out_dir)
   res$exit <- exit
   if (exit == 124L) res$error <- trimws(paste(res$error, "timeout"))
+  if (agent$backend == "gemini" && exit %in% c(1L, 42L, 53L))             # documented gemini exit codes
+    res$error <- trimws(paste(res$error, c("1" = "gemini: general error or API failure", "42" = "gemini: input error",
+                                           "53" = "gemini: turn limit exceeded")[as.character(exit)]))
   if (!is.na(res$text)) writeLines(res$text, file.path(out_dir, "response.json"))
   res
 }
@@ -138,8 +142,8 @@ agent_backend_command <- function(agent, p, out_dir, budget_usd = agent$limits$m
       if (!is.null(model)) c("-m", shQuote(model)), "-c", shQuote(paste0("model_reasoning_effort=\"", agent$effort, "\"")),
       "--output-schema", shQuote(p$schema), "-o", shQuote(file.path(out_dir, "final.json")), "-")))
   if (agent$backend == "gemini")
-    return(list(command = "gemini", stdin = full, args = c(
-      if (!is.null(model)) c("-m", shQuote(model)), "--output-format", "json",
+    return(list(command = "gemini", stdin = full, args = c(         # public CLI reference: -p text is appended to stdin
+      if (!is.null(model)) c("-m", shQuote(model)), "--output-format", "json", "--approval-mode", "default",
       "-p", shQuote("Follow the instructions given on standard input. Answer with the JSON object only."))))
   stop("No command line for backend ", agent$backend)
 }

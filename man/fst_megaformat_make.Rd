@@ -17,12 +17,14 @@ fst_megaformat_make(
   make_megacovrle = TRUE,
   fst_threads = 5,
   bp2 = 5,
-  BPPARAM = BiocParallel::MulticoreParam(4, exportglobals = FALSE, log = FALSE),
+  BPPARAM = BiocParallel::MulticoreParam(resource_threads("collection", 4L),
+    exportglobals = FALSE, log = FALSE),
   batch_size = 500,
   compress = 50,
   keep_free_gb = 32,
   timeout_minutes = 120,
-  ...
+  ...,
+  make_frames = TRUE
 )
 }
 \arguments{
@@ -49,6 +51,8 @@ fst_megaformat_make(
 \item{keep_free_gb, timeout_minutes}{RAM guard, see wait_for_memory()}
 
 \item{...}{passed to megafst_update() (e.g. compact_fraction, max_appends)}
+
+\item{make_frames}{logical, maintain per-library frame QC for RFP collections}
 }
 \value{
 invisible(NULL)

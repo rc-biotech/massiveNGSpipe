@@ -6,7 +6,8 @@
 \usage{
 make_additional_formats_internal(
   df,
-  libtype_df_ref = identical(libraryTypes(df), "RFP")
+  libtype_df_ref = identical(libraryTypes(df), "RFP"),
+  parallel = TRUE
 )
 }
 \arguments{

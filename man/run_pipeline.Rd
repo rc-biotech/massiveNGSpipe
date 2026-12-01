@@ -4,7 +4,7 @@
 \alias{run_pipeline}
 \title{Run massive_NGS_pipe}
 \usage{
-run_pipeline(pipelines, config, wait = 100)
+run_pipeline(pipelines, config, wait = 10)
 }
 \arguments{
 \item{pipelines}{list, output of pipeline_init_all}
@@ -12,7 +12,7 @@ run_pipeline(pipelines, config, wait = 100)
 \item{config}{list, output from pipeline_config(), the global config for your
 NGS pipeline}
 
-\item{wait}{numeric, default 100 (in seconds). How long should each
+\item{wait}{numeric, default 10 (in seconds; was 100 until 2026-11-17, which added up to 100 s per stage transition). How long should each
 partial pipeline wait if it done before it check for new results
 ready to continue with.}
 }

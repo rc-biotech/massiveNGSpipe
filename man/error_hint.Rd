@@ -7,12 +7,11 @@
 error_hint(msg)
 }
 \arguments{
-\item{msg}{character, error message(s)}
+\item{msg}{character, error message(s) and console text}
 }
 \value{
-character, a short hint, or \code{"unknown"}
+character(1) hint
 }
 \description{
-Pattern table for errors seen on this server; first match wins. Used in error records, events and
-\code{\link{pipeline_errors}}.
+Likely cause of a pipeline error message
 }

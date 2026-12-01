@@ -42,6 +42,10 @@ low_disk_hint <- function(config, min_gb = 2) {
                               collapse = "; "))
 }
 
+#' Likely cause of a pipeline error message
+#' @param msg character, error message(s) and console text
+#' @return character(1) hint
+#' @export
 error_hint <- function(msg) {
   hints <- c(
     "could not open genome file|genomeParameters.txt" =
