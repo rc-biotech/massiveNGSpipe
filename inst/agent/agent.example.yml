@@ -1,0 +1,29 @@
+# massiveNGSpipe agent configuration (copy to <project>/agent/agent.yml or ~/.config/massiveNGSpipe/agent.yml).
+# Agent features are OFF unless this file exists and says enabled: true.
+enabled: true
+backend: claude            # claude (claude -p) | codex (codex exec) | mock (offline tests) ; api reserved
+model: sonnet              # backend model name or alias
+effort: low                # reasoning effort where the backend supports it
+tools: none                # none = single-turn, packet in / JSON out (default, cheapest and safest)
+                           # read_cache = the agent may read files of the study cache folder only
+timeout_sec: 600           # per agent call
+limits:
+  max_parallel: 2          # agent calls running at once
+  max_runs_per_call: 60    # larger studies are split into several calls with the same study digest
+  max_packet_chars: 60000  # hard cap of one packet (about 15k tokens); digests are trimmed to fit
+  max_cost_usd_per_study: 0.5
+  max_cost_usd_per_session: 10
+  max_studies_per_session: 50
+cache:
+  dir: null                # study cache; null = <project>/agent/study_cache
+  helper: null             # optional external fetcher: "<command> get <kind> <id>" printing the file path
+  max_age_days: 90         # refetch source records older than this
+  max_mb_per_study: 20
+skills:
+  - package:metadata-curation     # packaged skill (inst/agent/skills/<name>/SKILL.md)
+extensions: []             # folders layered on top: <dir>/skills/<name>/EXTENSION.md, <dir>/vocabulary/*.csv,
+                           # <dir>/decisions/<accession>.md ; later folders win
+output_dir: null           # null = <project>/agent/curation
+private:
+  allow_local_mode: false  # mode = "local" (unpublished data) is never sent to an agent unless TRUE
+  allow_network_fetch: true # FALSE: use only what is already in the study cache

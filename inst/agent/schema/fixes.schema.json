@@ -1,0 +1,38 @@
+{
+  "type": "object",
+  "required": ["study", "design", "fixes", "review"],
+  "additionalProperties": false,
+  "properties": {
+    "study": {"type": "string"},
+    "design": {"type": "string", "description": "one or two sentences: factors and levels of the study"},
+    "fixes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["runs", "column", "new", "evidence", "source", "confidence"],
+        "additionalProperties": false,
+        "properties": {
+          "runs": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+          "column": {"type": "string", "enum": ["LIBRARYTYPE", "CELL_LINE", "TISSUE", "CONDITION", "GENE", "INHIBITOR", "TIMEPOINT", "FRACTION", "BATCH", "REPLICATE", "KEEP", "COMMENT"]},
+          "new": {"type": "string"},
+          "evidence": {"type": "string", "description": "short quote or field from the packet that supports the value"},
+          "source": {"type": "string", "enum": ["title", "biosample", "geo_sample", "geo_series", "paper", "study_consistency", "previous_decision"]},
+          "confidence": {"type": "string", "enum": ["high", "medium", "low"]}
+        }
+      }
+    },
+    "review": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["runs", "question"],
+        "additionalProperties": false,
+        "properties": {
+          "runs": {"type": "array", "items": {"type": "string"}},
+          "question": {"type": "string"},
+          "evidence": {"type": "string"}
+        }
+      }
+    }
+  }
+}

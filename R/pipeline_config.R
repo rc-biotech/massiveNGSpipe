@@ -237,6 +237,12 @@
 #' count used is load-based (idle CPUs and MemAvailable above the reserve, \code{\link{resource_threads}}) and capped
 #' further by the server-wide resource mode file when one is active (\code{\link{resource_mode_set}}). FALSE: the
 #' configured values exactly, ignoring load and the mode file.
+#' @param agent_config path of an agent configuration file or NULL (default: \code{\link{agent_config_path}()},
+#' NULL when no file exists). Agent features (\code{\link{metadata_curate}}) are off without it; nothing else in the
+#' pipeline reads it.
+#' @param study_store folder of the study store shared by the projects of all modalities (SRA run tables and the
+#' agent study cache, see \code{\link{study_store_runinfo}}), or NULL (default): per-project \code{metadata/} as before.
+#' Never point a local (private) project at the store of the online projects.
 #' @param discord_webhook = discord_connection_default_cached()
 #' @param BPPARAM_MAIN BiocParallel::MulticoreParam(length(pipeline_steps))
 #' The main parallel backend for pipeline, specifying logging behavoir etc.
@@ -317,7 +323,9 @@ pipeline_config <- function(project_dir = file.path(dirname(config)[1], "NGS_pip
                                            valid_pshift = min(threads_default, threads_blas_cap),
                                            pcounts = min(threads_default, threads_blas_cap)
                                            ), count_cache = FALSE,
-                            dynamic_thread_count = getOption("massiveNGSpipe.dynamic_thread_count", TRUE)) {
+                            dynamic_thread_count = getOption("massiveNGSpipe.dynamic_thread_count", TRUE),
+                            agent_config = agent_config_path(project_dir),
+                            study_store = getOption("massiveNGSpipe.study_store", NULL)) {
   # Caps each forked worker's OWN internal BLAS/OpenMP thread pool to
   # the same bound as threads_blas_cap above -- see that parameter's
   # own roxygen for why the worker COUNT cap alone isn't sufficient.
@@ -408,7 +416,9 @@ pipeline_config <- function(project_dir = file.path(dirname(config)[1], "NGS_pip
               thread_type = thread_type,
               threads = threads,
               threads_blas_cap = threads_blas_cap,
-              dynamic_thread_count = dynamic_thread_count
+              dynamic_thread_count = dynamic_thread_count,
+              agent_config = agent_config,
+              study_store = study_store
               ))
 }
 
