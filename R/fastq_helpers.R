@@ -742,7 +742,7 @@ barcode_change_point_3p <- function(curves_3p, max_barcode_right_size,
 #' @param min_reads fewer usable reads: no call (0)
 #' @return integer, nucleotides to trim (0 when no UMI signal); attribute "merge" holds the merge fractions
 #' @noRd
-umi_length_from_duplication <- function(seqs, side = c("5p", "3p"), max_k = 15L, min_rest = 18L,
+umi_length_from_duplication <- function(seqs, side = c("5p", "3p"), max_k = 18L, min_rest = 18L,
                                         min_drop = 0.01, collapse_ratio = 0.1, min_reads = 20000L) {
   side <- match.arg(side)
   seqs <- seqs[nchar(seqs) >= max_k + min_rest]

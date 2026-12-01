@@ -37,7 +37,7 @@
 #' otherwise "random" (UMI)
 #' @return list: \code{calls} data.table (side, k, type, support, excess, confidence, n_mapped, call TRUE/FALSE,
 #' reason), \code{hist} data.table (side, e, clip, mini_exon, combined: share of mapped primary reads), \code{mismatch}
-#' data.table (side, pos = aligned base from the read end 1..15, rate, n), \code{entropy} data.table (side, pos, top,
+#' data.table (side, pos = aligned base from the read end 1..18, rate, n), \code{entropy} data.table (side, pos, top,
 #' entropy of the read bases), \code{n} counts
 #' @examples
 #' \dontrun{
@@ -45,7 +45,7 @@
 #' sig$calls
 #' }
 #' @export
-end_alignment_signature <- function(bam_or_sam, sjdb = NULL, max_k = 15L, genome = NULL, mismatch_reads = 1e5,
+end_alignment_signature <- function(bam_or_sam, sjdb = NULL, max_k = 18L, genome = NULL, mismatch_reads = 1e5,
                                     min_reads = 300L, min_support = 0.1, min_window = 0.35, min_support_short = 0.5,
                                     min_excess = NA, tail_ratio = 2, fixed_share = 0.75) {
   max_k <- as.integer(max_k)
@@ -234,12 +234,12 @@ end_base_entropy <- function(rd, side, max_k) {
                          entropy = round(ent, 4))
 }
 
-#' Mismatch rate of the first and last 15 aligned bases (read orientation)
+#' Mismatch rate of the first and last w (default 18) aligned bases (read orientation)
 #'
 #' On unspliced, indel-free primary alignments (M and S only), at most \code{n}. Reference from \code{genome}
 #' (indexed FASTA) or else from the MD tag; NA rates when neither is available.
 #' @noRd
-end_mismatch_profile <- function(prim, ends, minus, genome = NULL, n = 1e5, w = 15L) {
+end_mismatch_profile <- function(prim, ends, minus, genome = NULL, n = 1e5, w = 18L) {
   empty <- data.table::data.table(side = rep(c("5p", "3p"), each = w), pos = rep(seq_len(w), 2), rate = NA_real_,
                                   n = 0L)
   ok <- which(ends$simple)
