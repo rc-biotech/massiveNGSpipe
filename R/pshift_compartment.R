@@ -38,13 +38,14 @@ shift_footprints_by_compartment <- function(footprints, shifts, organelle_shifts
 #' Offsets per read length from a frame table, constrained to an anchor offset +- 1 nt
 #'
 #' @param ft data.table(len, reads, best_frame, frame_frac) of 5' ends on CDS bodies (as \code{mito_frame_table()})
-#' @param anchor data.frame(fraction, offsets_start): lengths without an anchor use -12 +- 1
+#' @param anchor data.frame(fraction, offsets_start): the lengths to shift (lengths without an anchor use -12 +- 1)
+#' @param add_lengths logical, also return callable lengths that have no anchor (default FALSE: never add lengths)
 #' @return data.table(fraction, offsets_start, method): "frame" where the length passes the frame test
 #' (offset whose residue puts the best frame on codon position 1), else "anchor" (the anchor kept)
 #' @noRd
-compartment_offsets_from_frames <- function(ft, anchor, min_reads = 1000, min_frame_frac = 0.42) {
+compartment_offsets_from_frames <- function(ft, anchor, min_reads = 1000, min_frame_frac = 0.42, add_lengths = FALSE) {
   anchor <- data.table::as.data.table(anchor)[, .(fraction = as.integer(fraction), offsets_start = as.integer(offsets_start))]
-  lens <- sort(unique(c(anchor$fraction, ft[reads >= min_reads & frame_frac >= min_frame_frac]$len)))
+  lens <- sort(unique(c(anchor$fraction, if (add_lengths) ft[reads >= min_reads & frame_frac >= min_frame_frac]$len)))
   out <- lapply(lens, function(L) {
     a <- anchor[fraction == L]$offsets_start
     f <- ft[len == L & reads >= min_reads & frame_frac >= min_frame_frac]
@@ -55,6 +56,7 @@ compartment_offsets_from_frames <- function(ft, anchor, min_reads = 1000, min_fr
     data.table::data.table(fraction = L, offsets_start = -as.integer(off), method = "frame")
   })
   res <- data.table::rbindlist(out)
+  if (!nrow(res)) return(data.table::data.table(fraction = integer(), offsets_start = integer(), method = character()))
   res[offsets_start < 0 & -offsets_start < fraction]
 }
 

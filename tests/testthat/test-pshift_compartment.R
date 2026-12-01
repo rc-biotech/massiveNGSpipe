@@ -37,8 +37,10 @@ test_that("nuclear offsets follow the frame within anchor +- 1, anchors kept for
   expect_identical(tab$offsets_start, c(-11L, -12L, -12L, -13L))
   expect_identical(tab$method, c("frame", "frame", "anchor", "anchor"))
   # length without anchor and a callable frame: 12 +- 1
-  tab2 <- compartment_offsets_from_frames(ft[len == 28L], anchor[0, ])
+  tab2 <- compartment_offsets_from_frames(ft[len == 28L], anchor[0, ], add_lengths = TRUE)
   expect_identical(tab2$offsets_start, -12L)
+  # default: no lengths beyond the anchor table
+  expect_identical(nrow(compartment_offsets_from_frames(ft[len == 28L], anchor[0, ])), 0L)
 })
 
 test_that("staged compartment entries rewrite only their libraries' P-site files", {
