@@ -265,6 +265,7 @@ pshift_per_library <- function(df, shifting_table, accepted_lengths, BPPARAM = B
     ORFik::detectRibosomeShifts_index(txdb, txNames = txNames)
   }
   pshift_cache <- getOption("ORFik.pshift.cache")
+  org <- organism(df)
   det <- BiocParallel::bplapply(files[todo], function(file) {
     # opt-in: options(massiveNGSpipe.pshift_new = TRUE) uses ORFik::detectRibosomeShifts_new() (C++ counting pass on the ofst
     # path, identical offsets, no import); it falls back to detectRibosomeShifts() for unsupported arguments
@@ -272,9 +273,13 @@ pshift_per_library <- function(df, shifting_table, accepted_lengths, BPPARAM = B
     if (use_new && !is.null(pshift_cache)) options(ORFik.pshift.cache = pshift_cache)   # workers of a SnowParam do not inherit options
     rfp <- if (use_new) file else fimport(file)
     detect <- if (use_new) ORFik::detectRibosomeShifts_new else detectRibosomeShifts
+    # ORFik >= 1.29.23 check: organism plausible range, frame-only corrections for prokaryotes (same defaults as
+    # shiftFootprintsByExperiment); the C++ fast path (_new) has no check arguments
+    check_args <- if (use_new) list() else list(plausible.offsets = ORFik::shift_plausible_offsets(org),
+                                                 frame.only = ORFik::shift_is_prokaryote(org))
     for (strict in c(TRUE, FALSE)) {
-      s <- tryCatch(detect(rfp, txdb, txNames = txNames, tx = tx, accepted.lengths = accepted_lengths,
-                                         strict.fft = strict), error = function(e) NULL)
+      s <- tryCatch(do.call(detect, c(list(rfp, txdb, txNames = txNames, tx = tx, accepted.lengths = accepted_lengths,
+                                           strict.fft = strict), check_args)), error = function(e) NULL)
       if (!is.null(s) && nrow(s) > 0) return(list(status = if (strict) "strict" else "weak", shifts = s))
     }
     list(status = "failed", shifts = NULL)

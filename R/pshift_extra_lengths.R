@@ -22,8 +22,11 @@ extend_shift_table <- function(df, shifting_table, extra_lengths = c(22:24, 34:4
     test <- setdiff(extra_lengths, tab$fraction)
     if (!length(test)) return(list(tab = tab, added = NULL))
     reads <- ORFik::fimport(files[i])
+    # ORFik >= 1.29.23: CDS-body frame class + evidence-only check; prokaryotes get frame-only corrections
     found <- tryCatch(as.data.table(ORFik::detectRibosomeShifts(reads, df, accepted.lengths = test, must.be.periodic = TRUE,
-                                                                strict.fft = strict.fft, verbose = FALSE)),
+                                                                strict.fft = strict.fft, verbose = FALSE,
+                                                                plausible.offsets = ORFik::shift_plausible_offsets(organism(df)),
+                                                                frame.only = ORFik::shift_is_prokaryote(organism(df)))),
                       error = function(e) data.table())
     if (!nrow(found)) return(list(tab = tab, added = NULL))
     found <- found[fraction %in% test, .(fraction, offsets_start)]

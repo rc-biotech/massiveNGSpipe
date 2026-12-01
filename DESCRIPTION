@@ -14,7 +14,7 @@ Roxygen: list(markdown = TRUE)
 RoxygenNote: 7.3.3
 Depends:
     data.table,
-    ORFik (>= 1.29.12),
+    ORFik (>= 1.29.23),
     BiocParallel
 Imports:
     base64enc,
