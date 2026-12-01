@@ -378,6 +378,10 @@ barcode_detector_pipeline <- function(pipeline, redownload_raw_if_needed = TRUE)
 #' passed by the pipeline through \code{options(massiveNGSpipe.accepted_lengths_rpf)}); used by
 #' \code{\link{post_trim_length_guard}}. The detector itself is chosen with
 #' \code{options(massiveNGSpipe.barcode_detector)}, see \code{\link{barcode_detector_mode}}.
+#' @param alignment_signature NULL (default: off, behaviour unchanged) or the result of
+#' \code{\link{end_alignment_signature}} on a pilot STAR pass of this run's adapter-trimmed reads (or its
+#' \code{calls} table). Guarded detector only: a second vote in \code{\link{end_barcode_call}} where the templating
+#' test cannot decide (untestable positions, unsupported boundary).
 #' @import Biostrings IRanges
 #' @noRd
 #' @examples
@@ -402,7 +406,8 @@ barcode_detector_single <- function(study_sample, fastq_dir, process_dir, trimme
                                     minimum_size = 26, max_barcode_left_size = 18,
                                     max_barcode_right_size = 18, detect_reads_to_process = 0,
                                     accepted_lengths = getOption("massiveNGSpipe.accepted_lengths_rpf",
-                                                                 c(20, 21, 25:33))) {
+                                                                 c(20, 21, 25:33)),
+                                    alignment_signature = NULL) {
   sample <- study_sample$Run
   message("-- ", sample)
   stopifnot(is(study_sample, "data.table") && nrow(study_sample) == 1)
@@ -538,9 +543,10 @@ barcode_detector_single <- function(study_sample, fastq_dir, process_dir, trimme
       # tail-anchored curves never cut, at either end: raw 5' quality-curve calls cut 3 footprint nt in GSE73553 and
       # the z-score retry cut 6 nt in SRR5766466. Reads of full cycle length (no adapter found) have no molecule 3'
       # end and are left out of the 3' test.
-      e5 <- end_barcode_call(reads_dup, "5p", max_k = max_barcode_left_size, sample = sample)
+      e5 <- end_barcode_call(reads_dup, "5p", max_k = max_barcode_left_size, sample = sample,
+                             signature = alignment_signature)
       e3 <- end_barcode_call(reads_dup, "3p", max_k = max_barcode_right_size, full_length = max_size_before,
-                             sample = sample)
+                             sample = sample, signature = alignment_signature)
       barcode5p_size <- sum(e5); barcode3p_size <- sum(e3)
       message("-- Barcode from reads: 5' ", barcode5p_size, " nt (fixed ", e5[["fixed"]], " + random ", e5[["umi"]],
               "), 3' ", barcode3p_size, " nt (fixed ", e3[["fixed"]], " + random ", e3[["umi"]], ")")
@@ -899,6 +905,13 @@ barcode_detector_mode <- function() {
 #' adapter found, the read stops inside the insert) are left out unless they are most of the reads
 #' @param max_reads distinct reads used at most (the first ones)
 #' @param sample run id for review lines
+#' @param signature NULL (default: off) or the alignment fingerprint of the same reads
+#' (\code{\link{end_alignment_signature}}: its result, its \code{calls} table or the row of this side). A called
+#' signature (call TRUE, confidence high or medium) is a second vote, used only where the templating test cannot
+#' decide: no testable position (instead of no cut, or only the fixed run), no templated position within \code{max_k}
+#' (flank length unknown), no supported boundary, and untestable positions after the boundary (the cut is extended to
+#' the signature's k when that lies in the untestable gap). It never overrides a tail or adapter rejection, a supported
+#' boundary or the single-position rule. Each use adds a review line "alignment signature".
 #' @return named integer c(fixed, umi): the leading fixed run and the flank after it (random bases plus any inner fixed
 #' bases); attributes "kappa", "pairs", "top", "kappa_outer" (outer positions against the boundary's anchor) and
 #' "review" (character, MANUAL REVIEW lines, empty when clean) and "note" (character, benign observations)
@@ -907,8 +920,13 @@ end_barcode_call <- function(seqs, side = c("5p", "3p"), max_k = 18L, min_fixed_
                              min_fixed_reads = 200L, min_homopolymer = 4L, anchor = 12L, cap = 20L, kappa_cut = 0.35,
                              kappa_partial = 0.75, kappa_single = NULL, min_pairs = 300, chance_max = 0.85,
                              full_length = NA, max_reads = 3e5, adapters = known_adapter_constructs(),
-                             adapter_min_fixed = 8L, sample = "") {
+                             adapter_min_fixed = 8L, sample = "", signature = NULL) {
   side <- match.arg(side); max_k <- as.integer(max_k)
+  sig_k <- signature_vote_k(signature, side, max_k)
+  sig_used <- function(why, k_new) {
+    review <<- c(review, paste0("alignment signature: ", k_new, " nt used (", why, ")"))
+    k_new
+  }
   if (is.null(kappa_single)) kappa_single <- if (side == "5p") 0.1 else 0.2
   review <- note <- character(); kappa <- pairs <- top <- kappa_outer <- chance <- numeric()
   out <- function(f, k) {
@@ -969,14 +987,17 @@ end_barcode_call <- function(seqs, side = c("5p", "3p"), max_k = 18L, min_fixed_
   if (!any(testable) && any(dominated)) {
     review <- c(review, paste0("no testable position (one fragment family dominates the reads, chance up to ",
                                round(max(chance[dominated]), 2), "): not cut"))
+    if (!is.na(sig_k)) { ks <- sig_used("no testable position", sig_k); return(out(min(f, ks), ks - min(f, ks))) }
     return(out(0L, 0L))
   }
   if (!any(testable)) {
     review <- c(review, paste0("too few read pairs to test templating (max ", round(max(pairs)), "): only the fixed run is cut"))
+    if (!is.na(sig_k) && sig_k > f) { ks <- sig_used("too few read pairs", sig_k); return(out(f, ks - f)) }
     return(out(f, 0L))
   }
   if (!any(templated)) {
     review <- c(review, paste0("no templated position within ", max_k, " nt: flank length unknown, not cut"))
+    if (!is.na(sig_k)) { ks <- sig_used("flank length unknown", sig_k); return(out(min(f, ks), ks - min(f, ks))) }
     return(out(0L, 0L))
   }
   # Boundaries: a flank position followed by a templated one (untestable positions in between allowed). The anchor of
@@ -989,32 +1010,51 @@ end_barcode_call <- function(seqs, side = c("5p", "3p"), max_k = 18L, min_fixed_
     i <- known[known < j]; if (!length(i)) next
     i <- max(i); if (flank[i]) { cand <- c(cand, i); gap <- c(gap, j - i - 1L) }
   }
-  k <- f
+  k <- f; supported <- FALSE
   for (ci in rev(seq_along(cand))) {
     b <- cand[ci]
     outer <- end_templating_profile(u, b, anchor, cap, anchor_start = b + 1L)
     ok <- fixed[seq_len(b)] | (!is.na(outer$kappa) & outer$pairs >= min_pairs & outer$chance <= chance_max &
                                 outer$kappa <= kappa_partial)
     if (all(ok)) {
-      k <- max(b, f); kappa_outer <- outer$kappa
-      if (gap[ci] > 0)
+      k <- max(b, f); kappa_outer <- outer$kappa; supported <- TRUE
+      if (gap[ci] > 0) {
         review <- c(review, paste0("position(s) ", b + 1L, "-", b + gap[ci], " untestable (read pairs ",
                                    paste(round(pairs[b + seq_len(gap[ci])]), collapse = "/"), "): cut may be short"))
+        if (!is.na(sig_k) && sig_k > k && sig_k <= b + gap[ci]) k <- sig_used("untestable positions after the boundary", sig_k)
+      }
       break
     }
     review <- c(review, paste0("flank boundary at ", b, " not supported by the outer positions (kappa against the insert ",
                                paste(round(outer$kappa, 2), collapse = " "), ")"))
   }
-  if (k - f == 1L && !fixed[k] && kappa[k] > kappa_single) {
+  if (!supported && length(cand) && !is.na(sig_k) && sig_k > f) k <- sig_used("no supported boundary", sig_k)
+  if (k - f == 1L && !fixed[k] && isTRUE(kappa[k] > kappa_single)) {
     review <- c(review, paste0("single non-templated position ", k, " (kappa ", round(kappa[k], 2), " > ", kappa_single,
                                "): a base added to part of the reads, not cut"))
     k <- f
   }
   nxt <- k + 1L
-  if (nxt <= max_k && testable[nxt] && !flank[nxt] && kappa[nxt] <= kappa_partial)
+  if (nxt <= max_k && isTRUE(testable[nxt] && !flank[nxt] && kappa[nxt] <= kappa_partial))
     note <- c(note, paste0("position ", nxt, " is non-templated in part of the reads (kappa ", round(kappa[nxt], 2),
                            "): not cut, left to soft clipping"))
   out(f, k - f)
+}
+
+#' k of a called alignment signature at one read end, NA when there is no usable call
+#' @param signature NULL, \code{\link{end_alignment_signature}} result, its calls table or one row of it
+#' @noRd
+signature_vote_k <- function(signature, side, max_k) {
+  if (is.null(signature)) return(NA_integer_)
+  if (is.list(signature) && !is.data.frame(signature) && !is.null(signature$calls)) signature <- signature$calls
+  signature <- data.table::as.data.table(signature)
+  this_side <- side
+  if ("side" %in% names(signature)) signature <- signature[signature[["side"]] == this_side]
+  if (nrow(signature) != 1 || !isTRUE(signature$call) || !(signature$confidence %in% c("high", "medium")))
+    return(NA_integer_)
+  k <- as.integer(signature$k)
+  if (is.na(k) || k < 1L || k > max_k) return(NA_integer_)
+  k
 }
 
 #' Adapter and index constructs a fixed barcode run must not match
