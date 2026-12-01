@@ -1333,6 +1333,8 @@ pshift_needed_subset <- function(df, accepted_lengths, allowed_hard12_species, B
     # Removing changed-Run entries before a retry breaks that condition.
     if (!is.null(previous))
       pshift_preserve_sibling_offsets(shift_path, previous, ofst_filepath(df[!needs, ]))
+    # Mixed libraries with a staged per-compartment entry (R/pshift_compartment.R): nuclear reads get their own offsets
+    pshift_apply_compartments(df_subset)
     pshift_record_applied_offsets(df_subset, recipe = recipe)
     save_pshifted_length_distributions(df_subset)
     unlink(pass_marker)
