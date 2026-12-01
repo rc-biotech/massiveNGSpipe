@@ -45,6 +45,7 @@ insert_trim_settings <- function(config = list()) {
             insert_min_length = get("insert_min_length", 19L),
             insert_keep_unresolved = get("insert_keep_unresolved", TRUE),
             insert_sample_reads = get("insert_sample_reads", 18000L),
+            insert_guard = get("insert_guard", "off"),
             genome_match_gate = get("genome_match_gate", TRUE),
             genome_match_gate_manual = get("genome_match_gate_manual", TRUE),
             genome_match_max_rate = get("genome_match_max_rate", 0.5),
@@ -53,6 +54,8 @@ insert_trim_settings <- function(config = list()) {
   count <- function(x) is.numeric(x) && length(x) == 1L && is.finite(x) && x >= 1 && x == trunc(x)
   if (!(is.character(s$insert_finder) && length(s$insert_finder) == 1L && s$insert_finder %in% c("it07", "off")))
     stop("insert_finder must be \"it07\" or \"off\"")
+  if (!(is.character(s$insert_guard) && length(s$insert_guard) == 1L && s$insert_guard %in% c("off", "detector")))
+    stop("insert_guard must be \"off\" or \"detector\"")
   for (k in c("insert_refine", "insert_pool", "insert_keep_unresolved", "genome_match_gate", "genome_match_gate_manual"))
     if (!flag(s[[k]])) stop(k, " must be TRUE or FALSE")
   for (k in c("insert_min_length", "insert_sample_reads", "genome_match_reads"))
@@ -435,11 +438,19 @@ insert_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir, 
   dir.create(work, showWarnings = FALSE, recursive = TRUE)
   tmp <- tempfile(paste0(id, "_"), tmpdir = work)
   dir.create(tmp); on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
-  message("Insert finder (it07", if (settings$insert_refine) " + refine", if (settings$insert_pool) " + pool", "): ", run)
+  # insert_guard = "detector" (v3.2 option): the classic detector's call (barcode_dt) fixes the insert finder's widths
+  guard0 <- NULL
+  if (identical(settings$insert_guard, "detector")) {
+    a <- as.character(barcode_dt$adapter)
+    guard0 <- list(adapter = if (length(a) == 1L && grepl("^[ACGT]{5,}$", a)) a else "",
+                   cut5 = as.integer(barcode_dt$barcode5p_size), cut3 = as.integer(barcode_dt$barcode3p_size))
+  }
+  message("Insert finder (it07", if (settings$insert_refine) " + refine", if (settings$insert_pool) " + pool",
+          if (!is.null(guard0)) paste0(" + detector guard ", guard0$cut5, "/", guard0$cut3), "): ", run)
   trim_progress_mark(trimmed_dir, run, "insert finder prefix")
   # 1. layout and calls on a prefix: what the full pass will do, for the gate
   insert_finder_call(file, file.path(tmp, "prefix_calls.tsv"), file.path(tmp, "prefix_layout.tsv"), settings, reference,
-                     reads_to_process = settings$genome_match_reads)
+                     reads_to_process = settings$genome_match_reads, guarded = guard0)
   layout <- read_insert_layout(file.path(tmp, "prefix_layout.tsv"))
   # The finder abstains on every read of a mixed layout (two competing 3' contexts, layout "mixed" 1; e.g.
   # PRJNA634994, PRJNA200706, PRJNA944112): a per-read trim would drop the whole library. Classic trim instead.
@@ -449,8 +460,9 @@ insert_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir, 
     return(NULL)
   }
   adapter <- unname(layout["adapter"]); if (is.na(adapter)) adapter <- ""
-  w3 <- layout_int(layout, "random3") + layout_int(layout, "fixed3_width")
-  gate <- "off"; g <- c("5p" = 0L, "3p" = 0L); rates_txt <- ""; guarded <- NULL; untested <- ""
+  if (!is.null(guard0) && nzchar(guard0$adapter)) adapter <- guard0$adapter
+  w3 <- if (is.null(guard0)) layout_int(layout, "random3") + layout_int(layout, "fixed3_width") else guard0$cut3
+  gate <- "off"; g <- c("5p" = 0L, "3p" = 0L); rates_txt <- ""; guarded <- guard0; untested <- ""
   cut5 <- NA_integer_
   if (settings$genome_match_gate) {
     if (is.null(reference)) {

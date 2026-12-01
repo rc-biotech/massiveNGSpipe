@@ -130,7 +130,8 @@ pipeline_trim <- function(pipeline, config, pipelines = list(pipeline)) {
           run_experiment_subprocess(
             func = function(all_files, runs, mode, target_dir, trimmed_dir, source_dir, config, experiment,
                             barcode_detector = "guarded", trim_method = "serial", trim_workers = NULL,
-                            insert_settings = NULL, insert_reference = NULL) {
+                            insert_settings = NULL, insert_reference = NULL, detector_policy = "v31",
+                            pilot_index = NULL) {
               # fast single-pass trim + collapse for single-end data (pipeline_config(fast_trim), R/trimcollapse.R)
               options(massiveNGSpipe.fast_trim = !isFALSE(config$fast_trim),
                       massiveNGSpipe.adapter_detection = if (is.null(config$adapter_detection)) "scan" else config$adapter_detection,
@@ -139,7 +140,10 @@ pipeline_trim <- function(pipeline, config, pipelines = list(pipeline)) {
                       massiveNGSpipe.accepted_lengths_rpf = config$accepted_lengths_rpf,
                       # insert finder / genome-match gate settings and the organism's compact reference
                       massiveNGSpipe.insert_trim = insert_settings,
-                      massiveNGSpipe.insert_reference = insert_reference)
+                      massiveNGSpipe.insert_reference = insert_reference,
+                      # detector cut policy ("v31"/"v32") and the STAR index of its pilot alignment (v3.2)
+                      massiveNGSpipe.detector_policy = detector_policy,
+                      massiveNGSpipe.pilot_index = pilot_index)
               ctx <- list(all_files = all_files, runs = runs, mode = mode, target_dir = target_dir,
                           trimmed_dir = trimmed_dir, source_dir = source_dir, config = config, experiment = experiment)
               # serial (default) or several libraries at once (R/pipeline_trim_parallel.R); same files either way
@@ -152,7 +156,9 @@ pipeline_trim <- function(pipeline, config, pipelines = list(pipeline)) {
                         barcode_detector = if (is.null(config$barcode_detector)) barcode_detector_mode() else config$barcode_detector,
                         # libraries trimmed at once: pipeline_config(trim_parallel, trim_workers) or the options of the same name
                         trim_method = trim_parallel_method(config), trim_workers = trim_workers_fixed(config),
-                        insert_settings = insert_settings, insert_reference = insert_reference),
+                        insert_settings = insert_settings, insert_reference = insert_reference,
+                        detector_policy = if (is.null(config$detector_policy)) detector_policy() else config$detector_policy,
+                        pilot_index = file.path(index, "genomeDir")),
             logfile_out = file.path(pipeline_log_base(config), "console", "trim", paste0(experiment, ".out.log")),
             logfile_err = file.path(pipeline_log_base(config), "console", "trim", paste0(experiment, ".err.log")),
             on_poll = function() pipeline_checklist(pipelines, config)

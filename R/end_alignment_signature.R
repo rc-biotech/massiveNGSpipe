@@ -35,8 +35,16 @@
 #' only clips longer than the tag, from errors or a next technical block, lie above it)
 #' @param fixed_share mean top-base share over the k end positions at or above which the tag is "fixed" (barcode),
 #' otherwise "random" (UMI)
-#' @return list: \code{calls} data.table (side, k, type, support, excess, confidence, n_mapped, call TRUE/FALSE,
-#' reason), \code{hist} data.table (side, e, clip, mini_exon, combined: share of mapped primary reads), \code{mismatch}
+#' @param strata number of read-length strata (quantiles of the read length of the mapped primary reads) in which the
+#' call is repeated (detector v3.2: a short tag is only cut when its call is stable across read lengths); 0 or 1: off
+#' @param min_strata_reads mapped reads a stratum needs to be tested
+#' @param strata_tolerance a tested stratum may call k +- this many nt and still count as stable (column stable:
+#' all tested strata call within the tolerance and those calling exactly k hold more than half of their reads)
+#' @return list: \code{calls} data.table (side, k, type, support, window = share of mapped reads with e in k-2 .. k,
+#' i.e. reads that carry the tag, excess, confidence, n_mapped, call TRUE/FALSE, reason, strata_tested, strata_agree,
+#' strata_share, stable: TRUE when at least 2 strata were tested, all called k +- strata_tolerance and the strata at
+#' exactly k hold most of their reads; NA when fewer than 2 were tested),
+#' \code{strata} data.table (side, stratum, len_min, len_max, n, k, call), \code{hist} data.table (side, e, clip, mini_exon, combined: share of mapped primary reads), \code{mismatch}
 #' data.table (side, pos = aligned base from the read end 1..18, rate, n), \code{entropy} data.table (side, pos, top,
 #' entropy of the read bases), \code{n} counts
 #' @examples
@@ -47,7 +55,8 @@
 #' @export
 end_alignment_signature <- function(bam_or_sam, sjdb = NULL, max_k = 18L, genome = NULL, mismatch_reads = 1e5,
                                     min_reads = 300L, min_support = 0.1, min_window = 0.35, min_support_short = 0.5,
-                                    min_excess = NA, tail_ratio = 2, fixed_share = 0.75) {
+                                    min_excess = NA, tail_ratio = 2, fixed_share = 0.75, strata = 3L,
+                                    min_strata_reads = 300L, strata_tolerance = 1L) {
   max_k <- as.integer(max_k)
   aln <- read_alignment_ends(bam_or_sam)
   junc <- read_sjdb_junctions(sjdb)
@@ -66,16 +75,10 @@ end_alignment_signature <- function(bam_or_sam, sjdb = NULL, max_k = 18L, genome
   per_read <- data.table::data.table(
     clip5 = ifelse(minus, ends$clipR, ends$clipL), clip3 = ifelse(minus, ends$clipL, ends$clipR),
     mini5 = ifelse(minus, miniR, miniL), mini3 = ifelse(minus, miniL, miniR))
-  per_read[, `:=`(e5 = pmin(clip5 + mini5, max_k + 1L), e3 = pmin(clip3 + mini3, max_k + 1L))]
+  per_read[, `:=`(e5 = pmin(clip5 + mini5, max_k + 1L), e3 = pmin(clip3 + mini3, max_k + 1L),
+                  len = nchar(prim$seq))]
   n_mapped <- nrow(per_read)
-
-  share <- function(x) tabulate(x + 1L, max_k + 2L) / max(1L, length(x))
-  hist <- data.table::rbindlist(lapply(c("5p", "3p"), function(s) {
-    cl <- per_read[[paste0("clip", substr(s, 1, 1))]]; mi <- per_read[[paste0("mini", substr(s, 1, 1))]]
-    e <- per_read[[paste0("e", substr(s, 1, 1))]]
-    data.table::data.table(side = s, e = 0:(max_k + 1L), clip = share(pmin(cl, max_k + 1L)),
-                           mini_exon = share(pmin(mi, max_k + 1L)), combined = share(e))
-  }))
+  hist <- signature_hist(per_read, max_k)
 
   # read bases in read orientation, all primary records (mapped and unmapped)
   seqs <- aln[bitwAnd(flag, 256L + 2048L) == 0L & seq != "*"]
@@ -84,15 +87,58 @@ end_alignment_signature <- function(bam_or_sam, sjdb = NULL, max_k = 18L, genome
 
   mismatch <- end_mismatch_profile(prim, ends, minus, genome, n = mismatch_reads)
 
-  calls <- data.table::rbindlist(lapply(c("5p", "3p"), function(s) {
+  call_hist <- function(hist, n, min_n) data.table::rbindlist(lapply(c("5p", "3p"), function(s) {
     h <- hist[side == s]$combined; other <- hist[side != s]$combined
-    signature_call(h, other, entropy[side == s], s, n_mapped, max_k, min_reads, min_support, min_window,
+    signature_call(h, other, entropy[side == s], s, n, max_k, min_n, min_support, min_window,
                    min_support_short, min_excess, tail_ratio, fixed_share)
   }))
-  list(calls = calls, hist = hist, mismatch = mismatch, entropy = entropy,
+  calls <- call_hist(hist, n_mapped, min_reads)
+  # the same call within read-length strata (v3.2 stability check)
+  strata_tab <- data.table::data.table(side = character(), stratum = integer(), len_min = integer(),
+                                       len_max = integer(), n = integer(), k = integer(), call = logical())
+  if (strata >= 2L && n_mapped > 0L) {
+    br <- unique(stats::quantile(per_read$len, seq(0, 1, length.out = strata + 1L), names = FALSE, type = 1))
+    st <- if (length(br) >= 2L) findInterval(per_read$len, br[-c(1L, length(br))], left.open = TRUE) + 1L else
+      rep(1L, n_mapped)
+    strata_tab <- data.table::rbindlist(lapply(sort(unique(st)), function(j) {
+      pr <- per_read[st == j]
+      cj <- call_hist(signature_hist(pr, max_k), nrow(pr), min_strata_reads)
+      data.table::data.table(side = cj$side, stratum = j, len_min = min(pr$len), len_max = max(pr$len),
+                             n = nrow(pr), k = cj$k, call = cj$call)
+    }))
+  }
+  tested <- strata_tab[n >= min_strata_reads]
+  calls[, `:=`(strata_tested = vapply(side, function(s) nrow(tested[side == s]), 0L),
+               strata_agree = vapply(seq_len(.N), function(i)
+                 sum(tested[side == calls$side[i]]$call & tested[side == calls$side[i]]$k == calls$k[i]), 0L))]
+  # stable: every tested stratum calls a tag within strata_tolerance nt of k and the strata calling exactly k hold
+  # the majority of the tested reads (real libraries: the longest-read stratum, mostly reads without an adapter,
+  # often calls k + 1: SRR27177526 2/2/3, SRR28976196 4/4/5)
+  near <- vapply(seq_len(nrow(calls)), function(i) {
+    t <- tested[side == calls$side[i]]
+    if (!nrow(t)) return(NA_real_)
+    if (!all(t$call & abs(t$k - calls$k[i]) <= strata_tolerance)) return(0)
+    sum(t$n[t$k == calls$k[i]]) / sum(t$n)
+  }, 0)
+  calls[, strata_share := round(near, 4)]
+  calls[, stable := ifelse(strata_tested >= 2L, call & !is.na(near) & near > 0.5, NA)]
+  list(calls = calls, strata = strata_tab, hist = hist, mismatch = mismatch, entropy = entropy,
        n = c(records = n_total, mapped_primary = n_mapped,
              spliced = sum(!is.na(ends$intronL_start)),
              mini_exon_5p = sum(per_read$mini5 > 0), mini_exon_3p = sum(per_read$mini3 > 0)))
+}
+
+#' Technical-length histograms (clip, mini-exon, combined) of per-read ends, as shares of the reads
+#' @param per_read data.table with clip5, clip3, mini5, mini3, e5, e3
+#' @noRd
+signature_hist <- function(per_read, max_k) {
+  share <- function(x) tabulate(x + 1L, max_k + 2L) / max(1L, length(x))
+  data.table::rbindlist(lapply(c("5p", "3p"), function(s) {
+    cl <- per_read[[paste0("clip", substr(s, 1, 1))]]; mi <- per_read[[paste0("mini", substr(s, 1, 1))]]
+    e <- per_read[[paste0("e", substr(s, 1, 1))]]
+    data.table::data.table(side = s, e = 0:(max_k + 1L), clip = share(pmin(cl, max_k + 1L)),
+                           mini_exon = share(pmin(mi, max_k + 1L)), combined = share(e))
+  }))
 }
 
 #' Call k at one read end from the combined technical-length histogram
@@ -105,9 +151,10 @@ end_alignment_signature <- function(bam_or_sam, sjdb = NULL, max_k = 18L, genome
 #' @noRd
 signature_call <- function(h, other, ent, side, n_mapped, max_k, min_reads, min_support, min_window,
                            min_support_short, min_excess, tail_ratio, fixed_share) {
+  window <- NA_real_
   res <- function(k, call, reason, support = NA_real_, excess = NA_real_, type = NA_character_, conf = "none")
     data.table::data.table(side = side, k = as.integer(k), type = type, support = round(support, 4),
-                           excess = round(excess, 4), confidence = conf, n_mapped = n_mapped, call = call,
+                           window = round(window, 4), excess = round(excess, 4), confidence = conf, n_mapped = n_mapped, call = call,
                            reason = reason)
   if (n_mapped < min_reads) return(res(0L, FALSE, paste0("too few mapped reads (", n_mapped, " < ", min_reads, ")")))
   e <- 0:(max_k + 1L)
@@ -174,6 +221,7 @@ read_sjdb_junctions <- function(sjdb) {
   if (is.character(sjdb)) {
     if (dir.exists(sjdb)) sjdb <- file.path(sjdb, "sjdbList.out.tab")
     if (!file.exists(sjdb)) stop("end_alignment_signature(): sjdb file not found: ", sjdb)
+    if (file.size(sjdb) == 0) return(character())   # index without annotated junctions
     sjdb <- data.table::fread(sjdb, header = FALSE, sep = "\t", colClasses = list(character = 1))
   }
   sjdb <- data.table::as.data.table(sjdb)
@@ -277,4 +325,61 @@ end_mismatch_profile <- function(prim, ends, minus, genome = NULL, n = 1e5, w = 
   m3 <- rbind(right[!mn, , drop = FALSE], left[mn, , drop = FALSE])
   data.table::data.table(side = rep(c("5p", "3p"), each = w), pos = rep(seq_len(w), 2),
                          rate = round(c(colMeans(m5), colMeans(m3)), 5), n = nrow(M))
+}
+
+#' Alignment fingerprint of a detection sample from a 1M-read pilot STAR pass (detector v3.2 pipeline path)
+#'
+#' Aligns the first \code{n_reads} adapter-trimmed reads of \code{fastq} with the mNGSp genome-step settings
+#' (\code{--alignEndsType Local --outFilterMatchNmin 20 --outFilterMismatchNmax 3 --outFilterMultimapNmax 10
+#' --alignIntronMax 0}, STAR defaults otherwise; the settings are never changed here) and returns
+#' \code{\link{end_alignment_signature}} of the result. The pilot BAM is written to \code{work_dir} and removed.
+#' @param fastq adapter-trimmed reads (the detector's detection sample)
+#' @param genome_dir STAR genomeDir of the organism (its sjdbList.out.tab marks annotated junctions)
+#' @param work_dir scratch directory (on the data drive: the trim directory), removed afterwards
+#' @param n_reads reads aligned at most
+#' @param threads STAR threads
+#' @param star STAR binary
+#' @param genome_load STAR --genomeLoad (NoSharedMemory: the pilot never touches a shared-memory genome)
+#' @param ... passed to \code{\link{end_alignment_signature}}
+#' @return the signature list, NULL (with a message) when the genome directory is missing
+#' @export
+pilot_alignment_signature <- function(fastq, genome_dir, work_dir, n_reads = 1e6, threads = 4L,
+                                      star = getOption("massiveNGSpipe.star_binary", ORFik::STAR.install()),
+                                      genome_load = "NoSharedMemory", ...) {
+  if (is.null(genome_dir) || !file.exists(file.path(genome_dir, "SA"))) {
+    message("Pilot alignment: no STAR index (", genome_dir, "), no alignment signature")
+    return(NULL)
+  }
+  dir.create(work_dir, recursive = TRUE, showWarnings = FALSE)
+  on.exit(unlink(work_dir, recursive = TRUE), add = TRUE)
+  reads <- file.path(work_dir, "pilot.fastq")
+  # first n_reads records only (4 lines each)
+  con <- if (grepl("\\.gz$", fastq)) gzfile(fastq, "r") else file(fastq, "r")
+  writeLines(readLines(con, n = 4L * n_reads), reads); close(con)
+  prefix <- paste0(normalizePath(work_dir), "/")
+  log <- suppressWarnings(system2(star, c("--runThreadN", threads, "--genomeDir", shQuote(genome_dir),
+    "--genomeLoad", genome_load, "--readFilesIn", shQuote(reads), "--outFileNamePrefix", shQuote(prefix),
+    "--outSAMtype", "BAM", "Unsorted", "--outSAMunmapped", "Within", "--outSAMattributes", "NH", "HI", "AS", "nM", "MD",
+    pilot_star_genome_args(), "--outTmpDir", shQuote(file.path(prefix, "star_tmp"))), stdout = TRUE, stderr = TRUE))
+  bam <- file.path(work_dir, "Aligned.out.bam")
+  if (!is.null(attr(log, "status")) || !file.exists(bam)) stop("pilot alignment: STAR failed: ", paste(log, collapse = "\n"))
+  sig <- end_alignment_signature(bam, sjdb = genome_dir, ...)
+  message("Pilot alignment signature (", sig$n[["mapped_primary"]], " mapped): ",
+          paste(sig$calls$side, ifelse(sig$calls$call, paste0(sig$calls$k, " nt"), "none"), collapse = ", "))
+  sig
+}
+
+#' The mNGSp genome-step STAR settings used by the pilot pass (production: never changed by the detector)
+#' @noRd
+pilot_star_genome_args <- function() {
+  c("--alignEndsType", "Local", "--outFilterMatchNmin", "20", "--outFilterMismatchNmax", "3",
+    "--outFilterMultimapNmax", "10", "--alignIntronMax", "0")
+}
+
+#' Should barcode_detector_single() run a pilot alignment? options(massiveNGSpipe.alignment_signature): TRUE, FALSE
+#' or NULL (default: TRUE under detector policy "v32")
+#' @noRd
+pilot_signature_wanted <- function() {
+  o <- getOption("massiveNGSpipe.alignment_signature", NULL)
+  if (is.null(o)) detector_policy() == "v32" else isTRUE(o)
 }

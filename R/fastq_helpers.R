@@ -381,7 +381,10 @@ barcode_detector_pipeline <- function(pipeline, redownload_raw_if_needed = TRUE)
 #' @param alignment_signature NULL (default: off, behaviour unchanged) or the result of
 #' \code{\link{end_alignment_signature}} on a pilot STAR pass of this run's adapter-trimmed reads (or its
 #' \code{calls} table). Guarded detector only: a second vote in \code{\link{end_barcode_call}} where the templating
-#' test cannot decide (untestable positions, unsupported boundary).
+#' test cannot decide (untestable positions, unsupported boundary). When NULL and
+#' \code{options(massiveNGSpipe.alignment_signature)} is TRUE (default under \code{options(massiveNGSpipe.detector_policy
+#' = "v32")}), a 1M-read pilot pass of the detection sample is aligned to \code{options(massiveNGSpipe.pilot_index)}
+#' (\code{\link{pilot_alignment_signature}}); without an index the call has no signature.
 #' @import Biostrings IRanges
 #' @noRd
 #' @examples
@@ -537,6 +540,15 @@ barcode_detector_single <- function(study_sample, fastq_dir, process_dir, trimme
   if (auto_detect_barcodes) {
     reads_dup <- tryCatch(as.character(readDNAStringSet(file_trim, format = "fastq", nrec = 3e5, use.names = FALSE)),
                           error = function(e) character())
+    if (guarded && is.null(alignment_signature) && pilot_signature_wanted()) {
+      # detector v3.2: alignment fingerprint from a pilot pass of the detection sample (options
+      # massiveNGSpipe.pilot_index = the organism's STAR genomeDir, set by pipeline_trim())
+      alignment_signature <- tryCatch(
+        pilot_alignment_signature(file_trim, getOption("massiveNGSpipe.pilot_index", NULL),
+                                  file.path(trimmed_dir, "barcode_detect_sample", paste0(sample, "_pilot")),
+                                  n_reads = getOption("massiveNGSpipe.pilot_reads", 1e6)),
+        error = function(e) { message("Pilot alignment failed, no alignment signature: ", conditionMessage(e)); NULL })
+    }
     if (guarded) {
       # Sequence evidence only (2026-11-23 reviews): cut = fixed run + non-templated (random) run, both measured on
       # the reads (end_barcode_call(): top-base share and templating kappa). Change point calls on fastp's or the
@@ -912,6 +924,16 @@ barcode_detector_mode <- function() {
 #' (flank length unknown), no supported boundary, and untestable positions after the boundary (the cut is extended to
 #' the signature's k when that lies in the untestable gap). It never overrides a tail or adapter rejection, a supported
 #' boundary or the single-position rule. Each use adds a review line "alignment signature".
+#' @param policy "v31" (default, \code{options(massiveNGSpipe.detector_policy)}): the templating test decides, the
+#' signature only fills gaps (above). "v32" (detector v3.2, Håkon 2026-12-01): a confidence policy by tag length,
+#' \code{\link{end_barcode_policy_v32}}: tags shorter than \code{short_tag} nt are cut only when the templating test
+#' and the signature agree on k, at least \code{strict_share} of the mapped reads carry the tag and the signature call
+#' is stable across read-length strata; longer tags are cut on reasonable evidence (a signature vote alone when the
+#' templating test is untestable or has no supported boundary). Without a signature no tag below \code{short_tag} nt is
+#' cut.
+#' @param short_tag,strict_share,max_tag v3.2 policy: shortest tag cut on reasonable evidence, share of mapped reads
+#' that must carry a short tag (signature column window), longest tag cut (18 nt)
+#' @param quiet do not print the review and note lines (they stay in the attributes)
 #' @return named integer c(fixed, umi): the leading fixed run and the flank after it (random bases plus any inner fixed
 #' bases); attributes "kappa", "pairs", "top", "kappa_outer" (outer positions against the boundary's anchor) and
 #' "review" (character, MANUAL REVIEW lines, empty when clean) and "note" (character, benign observations)
@@ -920,8 +942,20 @@ end_barcode_call <- function(seqs, side = c("5p", "3p"), max_k = 18L, min_fixed_
                              min_fixed_reads = 200L, min_homopolymer = 4L, anchor = 12L, cap = 20L, kappa_cut = 0.35,
                              kappa_partial = 0.75, kappa_single = NULL, min_pairs = 300, chance_max = 0.85,
                              full_length = NA, max_reads = 3e5, adapters = known_adapter_constructs(),
-                             adapter_min_fixed = 8L, sample = "", signature = NULL) {
+                             adapter_min_fixed = 8L, sample = "", signature = NULL,
+                             policy = detector_policy(), short_tag = 5L, strict_share = 0.6, max_tag = 18L,
+                             quiet = FALSE) {
   side <- match.arg(side); max_k <- as.integer(max_k)
+  policy <- match.arg(policy, c("v31", "v32"))
+  if (policy == "v32") {
+    max_k <- min(max_k, as.integer(max_tag))
+    seq_call <- end_barcode_call(seqs, side, max_k, min_fixed_rest, fixed_share, min_fixed_reads, min_homopolymer,
+                                 anchor, cap, kappa_cut, kappa_partial, kappa_single, min_pairs, chance_max,
+                                 full_length, max_reads, adapters, adapter_min_fixed, sample, signature = NULL,
+                                 policy = "v31", quiet = TRUE)
+    return(end_barcode_policy_v32(seq_call, signature_row(signature, side), side, max_k, short_tag, strict_share,
+                                  sample, quiet))
+  }
   sig_k <- signature_vote_k(signature, side, max_k)
   sig_used <- function(why, k_new) {
     review <<- c(review, paste0("alignment signature: ", k_new, " nt used (", why, ")"))
@@ -929,12 +963,13 @@ end_barcode_call <- function(seqs, side = c("5p", "3p"), max_k = 18L, min_fixed_
   }
   if (is.null(kappa_single)) kappa_single <- if (side == "5p") 0.1 else 0.2
   review <- note <- character(); kappa <- pairs <- top <- kappa_outer <- chance <- numeric()
+  status <- "none"; gap_end <- NA_integer_
   out <- function(f, k) {
-    if (length(note)) message("-- Note ", sample, " ", side, ": ", paste(note, collapse = "; "))
-    if (length(review)) message("-- MANUAL REVIEW ", sample, " ", side, ": ", paste(review, collapse = "; "))
+    if (!quiet && length(note)) message("-- Note ", sample, " ", side, ": ", paste(note, collapse = "; "))
+    if (!quiet && length(review)) message("-- MANUAL REVIEW ", sample, " ", side, ": ", paste(review, collapse = "; "))
     structure(c(fixed = as.integer(f), umi = as.integer(k)), kappa = round(kappa, 3), pairs = round(pairs),
               top = round(top, 3), chance = round(chance, 3), kappa_outer = round(kappa_outer, 3), review = review,
-              note = note)
+              note = note, status = status, gap_end = gap_end)
   }
   if (side == "3p" && !is.na(full_length)) {
     untrimmed <- nchar(seqs) >= full_length
@@ -944,7 +979,7 @@ end_barcode_call <- function(seqs, side = c("5p", "3p"), max_k = 18L, min_fixed_
   if (side == "3p") seqs <- as.character(Biostrings::reverse(Biostrings::BStringSet(seqs)))
   u <- unique(seqs)
   if (length(u) > max_reads) u <- u[seq_len(max_reads)]
-  if (length(u) < min_fixed_reads) return(out(0L, 0L))
+  if (length(u) < min_fixed_reads) { status <- "few_reads"; return(out(0L, 0L)) }
   cm <- Biostrings::consensusMatrix(Biostrings::DNAStringSet(substr(u, 1, max_k)), as.prob = TRUE)
   cm <- cm[c("A", "C", "G", "T"), , drop = FALSE]
   top <- MatrixGenerics::colMaxs(cm, useNames = FALSE)
@@ -964,6 +999,7 @@ end_barcode_call <- function(seqs, side = c("5p", "3p"), max_k = 18L, min_fixed_
     bases <- rownames(cm)[apply(cm[, seq_len(f), drop = FALSE], 2, which.max)]
     if (length(unique(bases)) == 1L) {
       review <- c(review, paste0(f, " nt ", bases[1], " run at the read end is a tail, not a barcode: not cut"))
+      status <- "tail"
       return(out(0L, 0L))
     }
   }
@@ -974,6 +1010,7 @@ end_barcode_call <- function(seqs, side = c("5p", "3p"), max_k = 18L, min_fixed_
     if (!is.null(hit)) {
       review <- c(review, paste0(f, " nt fixed run ", cons, " matches ", hit$name, " (", hit$mismatches,
                                  " mismatch(es)): adapter remnant or read-through, not a barcode; check the adapter: not cut"))
+      status <- "adapter"
       return(out(0L, 0L))
     }
   }
@@ -987,16 +1024,19 @@ end_barcode_call <- function(seqs, side = c("5p", "3p"), max_k = 18L, min_fixed_
   if (!any(testable) && any(dominated)) {
     review <- c(review, paste0("no testable position (one fragment family dominates the reads, chance up to ",
                                round(max(chance[dominated]), 2), "): not cut"))
+    status <- "dominated"
     if (!is.na(sig_k)) { ks <- sig_used("no testable position", sig_k); return(out(min(f, ks), ks - min(f, ks))) }
     return(out(0L, 0L))
   }
   if (!any(testable)) {
     review <- c(review, paste0("too few read pairs to test templating (max ", round(max(pairs)), "): only the fixed run is cut"))
+    status <- "too_few_pairs"
     if (!is.na(sig_k) && sig_k > f) { ks <- sig_used("too few read pairs", sig_k); return(out(f, ks - f)) }
     return(out(f, 0L))
   }
   if (!any(templated)) {
     review <- c(review, paste0("no templated position within ", max_k, " nt: flank length unknown, not cut"))
+    status <- "unknown_length"
     if (!is.na(sig_k)) { ks <- sig_used("flank length unknown", sig_k); return(out(min(f, ks), ks - min(f, ks))) }
     return(out(0L, 0L))
   }
@@ -1017,7 +1057,7 @@ end_barcode_call <- function(seqs, side = c("5p", "3p"), max_k = 18L, min_fixed_
     ok <- fixed[seq_len(b)] | (!is.na(outer$kappa) & outer$pairs >= min_pairs & outer$chance <= chance_max &
                                 outer$kappa <= kappa_partial)
     if (all(ok)) {
-      k <- max(b, f); kappa_outer <- outer$kappa; supported <- TRUE
+      k <- max(b, f); kappa_outer <- outer$kappa; supported <- TRUE; status <- "supported"; gap_end <- b + gap[ci]
       if (gap[ci] > 0) {
         review <- c(review, paste0("position(s) ", b + 1L, "-", b + gap[ci], " untestable (read pairs ",
                                    paste(round(pairs[b + seq_len(gap[ci])]), collapse = "/"), "): cut may be short"))
@@ -1028,11 +1068,12 @@ end_barcode_call <- function(seqs, side = c("5p", "3p"), max_k = 18L, min_fixed_
     review <- c(review, paste0("flank boundary at ", b, " not supported by the outer positions (kappa against the insert ",
                                paste(round(outer$kappa, 2), collapse = " "), ")"))
   }
+  if (!supported && length(cand)) status <- "unsupported"
   if (!supported && length(cand) && !is.na(sig_k) && sig_k > f) k <- sig_used("no supported boundary", sig_k)
   if (k - f == 1L && !fixed[k] && isTRUE(kappa[k] > kappa_single)) {
     review <- c(review, paste0("single non-templated position ", k, " (kappa ", round(kappa[k], 2), " > ", kappa_single,
                                "): a base added to part of the reads, not cut"))
-    k <- f
+    k <- f; status <- "single_rejected"
   }
   nxt <- k + 1L
   if (nxt <= max_k && isTRUE(testable[nxt] && !flank[nxt] && kappa[nxt] <= kappa_partial))
@@ -1055,6 +1096,132 @@ signature_vote_k <- function(signature, side, max_k) {
   k <- as.integer(signature$k)
   if (is.na(k) || k < 1L || k > max_k) return(NA_integer_)
   k
+}
+
+#' Detector cut policy: options(massiveNGSpipe.detector_policy), "v31" (default) or "v32"
+#' @noRd
+detector_policy <- function() {
+  p <- getOption("massiveNGSpipe.detector_policy", "v31")
+  if (!(length(p) == 1 && p %in% c("v31", "v32")))
+    stop("options(massiveNGSpipe.detector_policy) must be \"v31\" or \"v32\", not: ", paste(p, collapse = ", "))
+  p
+}
+
+#' The signature calls row of one read end (one-row data.table), NULL when there is none
+#' @noRd
+signature_row <- function(signature, side) {
+  if (is.null(signature)) return(NULL)
+  if (is.list(signature) && !is.data.frame(signature) && !is.null(signature$calls)) signature <- signature$calls
+  signature <- data.table::as.data.table(signature)
+  this_side <- side
+  if ("side" %in% names(signature)) signature <- signature[signature[["side"]] == this_side]
+  if (nrow(signature) != 1) return(NULL)
+  signature
+}
+
+#' Detector v3.2: cut decision by tag length from the templating call and the alignment signature
+#'
+#' Håkon's policy (2026-12-01): a tag shorter than \code{short_tag} (5) nt cannot be placed as a STAR mini-exon
+#' (alignSJoverhangMin 5), so it only moves the 5' end by chance extensions; such a tag is cut only when all of
+#' \itemize{
+#'  \item the templating (kappa) call and the alignment signature agree on k at this end;
+#'  \item at least \code{strict_share} of the mapped reads carry the tag (signature window: e in k-2 .. k);
+#'  \item the signature call is stable across read-length strata (column stable TRUE).
+#' }
+#' A tag of \code{short_tag} nt or more is cut on reasonable evidence: a supported templating boundary, a fixed run of
+#' that length, or a signature call alone (confidence high or medium) when the templating test is untestable (one
+#' fragment family, too few read pairs), finds no templated position or no supported boundary. A templating test that
+#' finds the end templated (no flank, a rejected single position) is not overruled; tail and adapter rejections are
+#' final. Never more than \code{max_k} nt.
+#' @param unstratified_ok when the reads have one length (no read-length strata: fixed-length or full-cycle reads
+#' without adapter) stability is untestable; FALSE (default, strict): no short cut; TRUE
+#' (\code{options(massiveNGSpipe.detector_v32_unstratified_ok = TRUE)}): the other two conditions suffice
+#' @param agree_tolerance the signature agrees with a short templating call of k nt when its k lies in k .. k +
+#' agree_tolerance. 0 (default, strict); 1 (\code{options(massiveNGSpipe.detector_v32_agree_tolerance = 1)}): the
+#' fingerprint often counts one more base than the random tag (an untemplated or mismatched first footprint base:
+#' kappa 2, signature 3 in 8 of 18 short-tag disagreements on the v3.0 real panel/holdout)
+#' @param seq_call result of end_barcode_call(policy = "v31", signature = NULL) (attributes status, gap_end, review)
+#' @param sig NULL or the one-row signature calls table of this end (\code{\link{end_alignment_signature}})
+#' @return as end_barcode_call(); attributes "policy" ("v32"), "decision" (short reason), "seq_k", "sig_k"
+#' @noRd
+end_barcode_policy_v32 <- function(seq_call, sig, side, max_k, short_tag = 5L, strict_share = 0.6, sample = "",
+                                   quiet = FALSE,
+                                   unstratified_ok = getOption("massiveNGSpipe.detector_v32_unstratified_ok", FALSE),
+                                   agree_tolerance = getOption("massiveNGSpipe.detector_v32_agree_tolerance", 0L)) {
+  status <- attr(seq_call, "status"); gap_end <- attr(seq_call, "gap_end")
+  f <- seq_call[["fixed"]]; k_seq <- f + seq_call[["umi"]]
+  review <- attr(seq_call, "review"); note <- attr(seq_call, "note")
+  sig_called <- !is.null(sig) && isTRUE(sig$call) && isTRUE(sig$confidence %in% c("high", "medium"))
+  k_sig <- if (sig_called) as.integer(sig$k) else NA_integer_
+  if (!is.na(k_sig) && (k_sig < 1L || k_sig > max_k)) k_sig <- NA_integer_
+  win <- if (!is.null(sig) && "window" %in% names(sig)) as.numeric(sig$window) else NA_real_
+  stable <- if (!is.null(sig) && "stable" %in% names(sig)) sig$stable else NA
+  # one read length (fixed-length or pre-trimmed reads): stability across read lengths cannot be tested
+  if (isTRUE(unstratified_ok) && !is.null(sig) && is.na(stable) && isTRUE(sig$strata_tested <= 1L)) stable <- TRUE
+  agree <- function(k) !is.na(k_sig) && k_sig >= k && k_sig <= k + agree_tolerance
+  strict <- function(k) agree(k) && isTRUE(win >= strict_share) && isTRUE(stable)
+  strict_why <- function(k) {
+    if (is.null(sig)) return("no alignment signature")
+    if (is.na(k_sig)) return(paste0("signature has no call (", sig$reason, ")"))
+    if (!agree(k)) return(paste0("signature k ", k_sig, " != ", k))
+    if (!isTRUE(win >= strict_share)) return(paste0(round(100 * win), "% of reads carry it < ", 100 * strict_share, "%"))
+    "signature not stable across read-length strata"
+  }
+  k <- 0L; why <- ""
+  if (status %in% c("tail", "adapter", "few_reads")) {
+    why <- paste0("templating test: ", status)
+  } else if (status == "supported") {
+    k <- k_seq
+    if (!is.na(k_sig) && !is.na(gap_end) && k_sig > k && k_sig <= gap_end) { k <- k_sig; why <- "signature k in the untestable gap; " }
+    if (k >= short_tag) {
+      why <- paste0(why, "supported boundary, ", k, " nt >= ", short_tag)
+      if (!is.na(k_sig) && k_sig != k) review <- c(review, paste0("v3.2: signature calls ", k_sig, " nt, templating ", k))
+    } else if (strict(k)) {
+      why <- paste0(why, "short tag ", k, " nt confirmed (templating + signature agree, ", round(100 * win),
+                    "% of reads, stable)")
+    } else {
+      why <- paste0("short tag ", k, " nt not confirmed: ", strict_why(k), ": not cut")
+      review <- c(review, paste0("v3.2: ", why)); k <- 0L
+    }
+  } else if (status %in% c("none", "single_rejected")) {
+    # the templating test is testable and finds the end (beyond the fixed run) templated
+    k <- f
+    if (k > 0L && k < short_tag && !strict(k)) {
+      why <- paste0("fixed run ", k, " nt not confirmed: ", strict_why(k), ": not cut"); k <- 0L
+      review <- c(review, paste0("v3.2: ", why))
+    } else why <- if (k > 0L) paste0("fixed run ", k, " nt") else "templated end"
+    if (!is.na(k_sig) && k_sig >= short_tag && k_sig > k)
+      review <- c(review, paste0("v3.2: signature calls ", k_sig, " nt but the templating test finds the end templated: not cut"))
+  } else {
+    # untestable / unknown length / unsupported boundary: a signature vote alone justifies a tag of >= short_tag nt.
+    # A fixed run of >= short_tag nt is measured on the sequence and wins (the signature undershoots by 1 nt at the
+    # maximum tag length: STAR's 0.66 filter keeps mostly reads with a chance extension, v3.1b)
+    if (status != "dominated" && f >= short_tag && (is.na(k_sig) || f >= k_sig)) {
+      k <- f; why <- paste0("fixed run ", k, " nt (templating ", status, ")")
+    } else if (!is.na(k_sig) && k_sig >= short_tag) {
+      k <- k_sig; why <- paste0("signature vote ", k, " nt (templating ", status, ")")
+      review <- c(review, paste0("alignment signature: ", k, " nt used (v3.2, templating ", status, ")"))
+    } else {
+      cand <- if (status == "dominated") 0L else k_seq
+      if (cand >= short_tag) { k <- cand; why <- paste0("fixed run / flank ", k, " nt (templating ", status, ")") }
+      else if (cand > 0L && strict(cand)) { k <- cand; why <- paste0("short tag ", k, " nt confirmed by the signature") }
+      else {
+        why <- paste0("templating ", status, if (cand > 0L) paste0(", ", cand, " nt not confirmed: ", strict_why(cand)),
+                      ": not cut")
+        if (cand > 0L) review <- c(review, paste0("v3.2: ", why))
+      }
+    }
+  }
+  k <- min(as.integer(k), as.integer(max_k)); fx <- min(f, k)
+  if (!quiet && length(note)) message("-- Note ", sample, " ", side, ": ", paste(note, collapse = "; "))
+  if (!quiet && length(review)) message("-- MANUAL REVIEW ", sample, " ", side, ": ", paste(review, collapse = "; "))
+  if (!quiet) message("-- v3.2 ", sample, " ", side, ": ", k, " nt (", why, ")")
+  at <- attributes(seq_call); at$names <- NULL
+  res <- c(fixed = fx, umi = k - fx)
+  for (a in setdiff(names(at), c("review", "note"))) attr(res, a) <- at[[a]]
+  attr(res, "review") <- review; attr(res, "note") <- note
+  attr(res, "policy") <- "v32"; attr(res, "decision") <- why; attr(res, "seq_k") <- k_seq; attr(res, "sig_k") <- k_sig
+  res
 }
 
 #' Adapter and index constructs a fixed barcode run must not match
