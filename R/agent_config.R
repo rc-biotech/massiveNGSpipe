@@ -35,17 +35,14 @@ agent_config_defaults <- function() list(
 
 #' Read and validate an agent configuration file
 #'
-#' YAML (needs the yaml package) or JSON. Unknown keys are an error, so a typo cannot silently disable a limit.
+#' YAML or JSON. Unknown keys are an error, so a typo cannot silently disable a limit.
 #' @param path file from \code{agent_config_path()}
 #' @param project_dir project folder; default locations of the study cache and outputs are below it
 #' @return list of class mngsp_agent_config
 #' @export
 agent_config_read <- function(path, project_dir = dirname(dirname(path))) {
   stopifnot(length(path) == 1, file.exists(path))
-  raw <- if (grepl("\\.json$", path)) jsonlite::fromJSON(path, simplifyVector = FALSE) else {
-    if (!requireNamespace("yaml", quietly = TRUE)) stop("Reading ", path, " needs the yaml package (or use agent.json)")
-    yaml::read_yaml(path)
-  }
+  raw <- if (grepl("\\.json$", path)) jsonlite::fromJSON(path, simplifyVector = FALSE) else yaml::read_yaml(path)
   def <- agent_config_defaults()
   if (is.null(raw)) raw <- list()
   check_keys <- function(x, d, where) {
@@ -57,7 +54,7 @@ agent_config_read <- function(path, project_dir = dirname(dirname(path))) {
   a <- utils::modifyList(def, raw, keep.null = TRUE)
   for (k in c("dir", "helper")) if (is.null(a$cache[[k]])) a$cache[k] <- list(NULL)
   stopifnot(is.logical(a$enabled), length(a$enabled) == 1)
-  if (!a$backend %in% c("claude", "codex", "mock")) stop("agent backend must be claude, codex or mock, not ", a$backend)
+  if (!a$backend %in% agent_backends()) stop("agent backend must be one of ", paste(agent_backends(), collapse = ", "), ", not ", a$backend)
   if (!a$tools %in% c("none", "read_cache")) stop("agent tools must be none or read_cache")
   num <- unlist(a$limits)
   if (!is.numeric(num) || anyNA(num) || any(num <= 0)) stop("agent limits must be positive numbers")
@@ -107,4 +104,78 @@ agent_skill_text <- function(agent) {
       out <- c(out, paste0("## Local rules (they win over the rules above)\n", body(e)))
   }
   paste(out, collapse = "\n\n")
+}
+
+#' Agent backends massiveNGSpipe can call
+#'
+#' \code{claude} = Claude Code (\code{claude -p}), \code{codex} = OpenAI Codex CLI (\code{codex exec}),
+#' \code{gemini} = Gemini CLI (\code{gemini -p}), \code{mock} = offline function for tests.
+#' @return character vector
+#' @export
+agent_backends <- function() c("claude", "codex", "gemini", "mock")
+
+#' Is the agent set up and useable? (pre-test; never calls an agent)
+#'
+#' Checks, without any model request or network access: the agent config file is found and valid, it is enabled,
+#' the backend command exists and is executable, every skill, the prompt templates and the answer schema are present
+#' and parse, extension folders are readable, the study store and the output folder are writable, the limits are
+#' sane, and a local (private) project has the private switches it needs. Used at the start of
+#' \code{curate_metadata(agent = TRUE)}; run it yourself after writing agent.yml.
+#' @param config list from \code{pipeline_config()}
+#' @param verbose logical, default TRUE: print one line per check
+#' @return TRUE when all checks pass, else FALSE; invisible, with attribute \code{report}
+#'  (data.table: check, ok, detail)
+#' @export
+agent_is_found_and_useable <- function(config, verbose = TRUE) {
+  rep <- list()
+  add <- function(check, ok, detail = "") { rep[[length(rep) + 1]] <<- data.table(check = check, ok = isTRUE(ok), detail = detail); isTRUE(ok) }
+  done <- function() {
+    report <- rbindlist(rep)
+    if (verbose) message(paste0(ifelse(report$ok, "  ok    ", "  FAIL  "), report$check,
+                                ifelse(nzchar(report$detail), paste0(": ", report$detail), ""), collapse = "\n"))
+    invisible(structure(all(report$ok), report = report))
+  }
+  f <- config$agent_config
+  if (!add("agent config file found", !is.null(f) && file.exists(f),
+           if (is.null(f)) "no file; searched <project>/agent/agent.yml and ~/.config/massiveNGSpipe/agent.yml" else f)) return(done())
+  a <- tryCatch(agent_config_read(f, config$project), error = function(e) conditionMessage(e))
+  if (!add("agent config valid", is.list(a), if (is.character(a)) a else "")) return(done())
+  add("agent enabled", a$enabled, if (!isTRUE(a$enabled)) "enabled: false" else "")
+  if (a$backend == "mock") add("backend mock function set", is.function(getOption("massiveNGSpipe.agent_mock")),
+                               "options(massiveNGSpipe.agent_mock = function(prompt) json)") else {
+    bin <- unname(Sys.which(a$backend))
+    add(paste0("backend command '", a$backend, "' executable"), nzchar(bin) && file.access(bin, 1) == 0,
+        if (nzchar(bin)) bin else "not on PATH")
+  }
+  add("tools mode supported", a$tools == "none", if (a$tools != "none") "only tools: none is implemented" else "")
+  skill <- tryCatch(agent_skill_text(a), error = function(e) e)
+  add("skills present", is.character(skill) && nchar(skill) > 200, if (inherits(skill, "error")) conditionMessage(skill) else
+    paste(a$skills, collapse = ", "))
+  dir <- system.file("agent", package = "massiveNGSpipe")
+  tpl <- file.path(dir, "prompts", c("system.md", "curate_study.md"))
+  body <- if (all(file.exists(tpl))) paste(readLines(tpl[2], warn = FALSE), collapse = "\n") else ""
+  add("prompt templates present", all(vapply(c("{{skill}}", "{{mode}}", "{{schema}}", "{{packet}}"), grepl, logical(1), x = body, fixed = TRUE)), dir)
+  sch <- tryCatch(jsonlite::fromJSON(file.path(dir, "schema", "fixes.schema.json"), simplifyVector = FALSE), error = function(e) NULL)
+  add("answer schema parses", is.list(sch) && all(c("fixes", "review") %in% names(sch$properties)))
+  for (e in a$extensions) add(paste0("extension readable: ", e), dir.exists(e) && file.access(e, 4) == 0)
+  writable <- function(d) {                     # the folder, or the nearest existing parent it would be created in
+    while (!dir.exists(d) && dirname(d) != d) d <- dirname(d)
+    file.access(d, 2) == 0
+  }
+  store <- if (!is.null(config$study_store) && !identical(config$mode, "local")) config$study_store else a$cache$dir
+  add("study store writable", writable(path.expand(store)), store)
+  add("output folder writable", writable(path.expand(a$output_dir)), a$output_dir)
+  helper <- a$cache$helper
+  if (!is.null(helper)) { h <- strsplit(helper, " +")[[1]]
+    add("cache helper found", nzchar(Sys.which(h[1])) && all(file.exists(h[-1][grepl("/", h[-1])])), helper) }
+  l <- a$limits
+  add("limits sane", l$max_parallel <= 16 && l$max_runs_per_call <= 500 && l$max_packet_chars >= 2000 &&
+        l$max_cost_usd_per_study <= l$max_cost_usd_per_session,
+      paste0("max_parallel ", l$max_parallel, ", runs per call ", l$max_runs_per_call, ", packet chars ", l$max_packet_chars,
+             ", USD per study ", l$max_cost_usd_per_study, " / session ", l$max_cost_usd_per_session))
+  if (identical(config$mode, "local")) {
+    add("local project: private$allow_local_mode", a$private$allow_local_mode, "unpublished data is not sent to an agent without it")
+    add("local project: store inside the project", tryCatch(study_store_check_private(a$cache$dir, config), error = function(e) FALSE), a$cache$dir)
+  }
+  done()
 }

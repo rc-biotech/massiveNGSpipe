@@ -238,7 +238,7 @@
 #' further by the server-wide resource mode file when one is active (\code{\link{resource_mode_set}}). FALSE: the
 #' configured values exactly, ignoring load and the mode file.
 #' @param agent_config path of an agent configuration file or NULL (default: \code{\link{agent_config_path}()},
-#' NULL when no file exists). Agent features (\code{\link{metadata_curate}}) are off without it; nothing else in the
+#' NULL when no file exists). Agent features (\code{curate_metadata(agent = TRUE)}) are off without it; nothing else in the
 #' pipeline reads it.
 #' @param study_store folder of the study store shared by the projects of all modalities (SRA run tables and the
 #' agent study cache, see \code{\link{study_store_runinfo}}), or NULL (default): per-project \code{metadata/} as before.

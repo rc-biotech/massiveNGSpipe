@@ -71,7 +71,9 @@ pipeline_config(
     min(threads_default, threads_blas_cap), valid_pshift = min(threads_default,
     threads_blas_cap), pcounts = min(threads_default, threads_blas_cap)),
   count_cache = FALSE,
-  dynamic_thread_count = getOption("massiveNGSpipe.dynamic_thread_count", TRUE)
+  dynamic_thread_count = getOption("massiveNGSpipe.dynamic_thread_count", TRUE),
+  agent_config = agent_config_path(project_dir),
+  study_store = getOption("massiveNGSpipe.study_store", NULL)
 )
 }
 \arguments{
@@ -373,6 +375,14 @@ thread / worker count (\code{threads}, \code{threads_blas_cap}, STAR, trim, coll
 count used is load-based (idle CPUs and MemAvailable above the reserve, \code{\link{resource_threads}}) and capped
 further by the server-wide resource mode file when one is active (\code{\link{resource_mode_set}}). FALSE: the
 configured values exactly, ignoring load and the mode file.}
+
+\item{agent_config}{path of an agent configuration file or NULL (default: \code{\link{agent_config_path}()},
+NULL when no file exists). Agent features (\code{curate_metadata(agent = TRUE)}) are off without it; nothing else in the
+pipeline reads it.}
+
+\item{study_store}{folder of the study store shared by the projects of all modalities (SRA run tables and the
+agent study cache, see \code{\link{study_store_runinfo}}), or NULL (default): per-project \code{metadata/} as before.
+Never point a local (private) project at the store of the online projects.}
 
 \item{BPPARAM_MAIN}{BiocParallel::MulticoreParam(length(pipeline_steps))
 The main parallel backend for pipeline, specifying logging behavoir etc.}

@@ -143,3 +143,57 @@ study_store_check_private <- function(store, config) {
          "), never in a store shared with online projects")
   invisible(TRUE)
 }
+
+#' Copy the stored run table of a study to a project's metadata folder
+#' @param store store folder
+#' @param accession study accession
+#' @param dest file to create (\code{<project>/metadata/SraRunInfo_<accession>.csv})
+#' @return TRUE when the store had the table
+#' @export
+study_store_get <- function(store, accession, dest) {
+  shared <- file.path(study_store_dir(store, accession), "sra", paste0("SraRunInfo_", accession, ".csv"))
+  if (!file.exists(shared)) return(FALSE)
+  dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
+  tmp <- paste0(dest, ".tmp", Sys.getpid())
+  file.copy(shared, tmp, copy.date = TRUE) && file.rename(tmp, dest)
+}
+
+#' Put a run table into the study store (single writer per study)
+#'
+#' Identical content: nothing happens. A newer file replaces the stored one; an older file with different content
+#' only goes to \code{sra/history/}. The replaced version is kept in \code{sra/history/} when the set of runs
+#' changed (always with \code{history = "content"}). The source file is never changed.
+#' @param store store folder
+#' @param accession study accession
+#' @param file an \code{SraRunInfo_<accession>.csv}
+#' @param origin where it comes from (project name), recorded in the manifest
+#' @param history "runs" (default) or "content": when to keep the other version
+#' @return "new", "same", "replaced" or "older" (invisible)
+#' @export
+study_store_put <- function(store, accession, file, origin = "", history = c("runs", "content")) {
+  history <- match.arg(history)
+  stopifnot(file.exists(file))
+  dir <- study_store_dir(store, accession, create = TRUE)
+  shared <- file.path(dir, "sra", paste0("SraRunInfo_", accession, ".csv"))
+  runs_of <- function(f) tryCatch(as.character(data.table::fread(f, select = "Run")$Run), error = function(e) character())
+  invisible(study_store_locked(store, accession, {
+    dir.create(dirname(shared), showWarnings = FALSE)
+    keep <- function(f) {
+      hist <- file.path(dir, "sra", "history"); dir.create(hist, showWarnings = FALSE)
+      to <- file.path(hist, sub("\\.csv$", paste0(format(file.mtime(f), "_%Y%m%d_"), substr(tools::md5sum(f), 1, 6), ".csv"), basename(shared)))
+      file.copy(f, to, copy.date = TRUE)
+    }
+    place <- function() {
+      tmp <- paste0(shared, ".tmp", Sys.getpid())
+      file.copy(file, tmp, copy.date = TRUE); file.rename(tmp, shared)
+      study_store_manifest_add(dir, "sra_runinfo", accession, shared, origin)
+    }
+    if (!file.exists(shared)) { place(); "new" }
+    else if (tools::md5sum(shared) == tools::md5sum(file)) "same"
+    else {
+      differs <- history == "content" || !setequal(runs_of(shared), runs_of(file))
+      if (file.mtime(file) >= file.mtime(shared)) { if (differs) keep(shared); place(); "replaced" }
+      else { if (differs) keep(file); "older" }
+    }
+  }))
+}

@@ -45,6 +45,12 @@
 #' inserted accessions (not the full list). Ignored if accessions is NULL.
 #' @param update_google_sheet logical TRUE, Ignored if google_url is NULL.
 #' If FALSE, will not update sheet after check. This
+#' @param agent logical, default FALSE. TRUE: after the new accessions are added, an agent checks their labels
+#' against the source descriptions (study cache) and writes a reviewable fixes table; the sheet is not changed by it.
+#' Needs an agent config file (see \code{\link{agent_is_found_and_useable}}, which is run first, and
+#' \code{system.file("agent", "README.md", package = "massiveNGSpipe")}). Apply accepted fixes with
+#' \code{\link{sheet_apply_fixes}} before or during the validation loop.
+#' @param agent_mode "fill" (default: the labels are the automatic draft) or "review" (labels are already curated)
 #' @return logical, TRUE if you had unique rows per accession per organism
 #' @import googlesheets4 data.table ORFik BiocParallel fs stringr DataEditR
 #' @importFrom googledrive drive_download
@@ -59,7 +65,14 @@ curate_metadata <- function(accessions, config, organisms = "all",
                             step_mode = FALSE, open_editor = interactive(),
                             validate_correctness = TRUE, fix_loop = TRUE,
                             only_curated = FALSE, update_google_sheet = TRUE,
-                            BPPARAM = metadata_bpparam(accessions)) {
+                            BPPARAM = metadata_bpparam(accessions), agent = FALSE,
+                            agent_mode = c("fill", "review")) {
+  agent_mode <- match.arg(agent_mode)
+  stopifnot(is.logical(agent), length(agent) == 1, !is.na(agent))
+  if (agent) {
+    message("- Agent pre-test")
+    if (!agent_is_found_and_useable(config)) stop("agent = TRUE, but the agent is not useable (see the checks above)")
+  }
   stopifnot(length(fix_loop) == 1); stopifnot(is(fix_loop, "logical"))
   stopifnot(length(update_google_sheet) == 1); stopifnot(is(update_google_sheet, "logical"))
   stopifnot(length(only_curated) == 1); stopifnot(is(only_curated, "logical"))
@@ -79,6 +92,14 @@ curate_metadata <- function(accessions, config, organisms = "all",
                  LibraryStrategy,
                  LibraryLayouts, Platforms,
                  open_editor, BPPARAM = BPPARAM)
+  }
+  if (agent) {
+    if (!add_new_accessions) message("- Agent curation skipped: no accessions given") else {
+      sheet <- if (!is.null(google_url)) read_sheet_safe(google_url) else NULL      # read only
+      res <- metadata_curate(accessions, config, mode = agent_mode, sheet = sheet)
+      message("- Agent curation: ", nrow(res$fixes), " proposed cell changes, ", nrow(res$review), " questions; ",
+              "nothing applied. Review ", file.path(res$dir, "fixes.csv"), " (report.md), then sheet_apply_fixes()")
+    }
   }
   curation_loop_until_valid(fix_loop, validate_correctness, config,
                             google_url, accessions, only_curated,
@@ -134,6 +155,9 @@ pipeline_metadata <- function(accessions, config, force = FALSE, max_attempts = 
       overflooding_error <- "Error in open.connection(x, \"rb\") : HTTP error 429.\n"
       attempts <- 0
       save_file <- file.path(config[["metadata"]], paste0("SraRunInfo_", study_accession, ".csv"))
+      # shared study store (online projects of all modalities): reuse the stored run table instead of downloading
+      use_store <- !is.null(config$study_store) && identical(config$mode, "online")
+      if (use_store && !force && !file.exists(save_file)) study_store_get(config$study_store, study_accession, save_file)
       while(attempts < max_attempts) {
         if ((attempts > 0 | force) & file.exists(save_file)) file.remove(save_file)
         if ((force | !file.exists(save_file))) Sys.sleep((attempts * 0.5) + runif(1, min = 0.1, max = 1))
@@ -143,6 +167,8 @@ pipeline_metadata <- function(accessions, config, force = FALSE, max_attempts = 
                                              outdir = config[["metadata"]], auto.detect = TRUE))
           , silent = TRUE)
         if (!is(res, "try-error")) {
+          if (use_store && file.exists(save_file))
+            try(study_store_put(config$study_store, study_accession, save_file, origin = basename(config$project)), silent = TRUE)
           break
         } else attempts <- attempts + 1
       }

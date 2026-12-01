@@ -17,13 +17,13 @@ Values are short lower-case words joined by `_`, except the upper-case CONDITION
 | Column | Meaning | Values |
 |---|---|---|
 | LIBRARYTYPE | assay | RFP (ribosome footprints), RNA, disome, SSU; another assay: KEEP FALSE with COMMENT |
-| CONDITION | biological state | WT, KO, KD, OE, DKO, TKO, het, mutant, KI, degron, EV, control (siCtrl, shScr, non-targeting, mock-transfected); treatments and states as one short word: infected, starved, heat_shock, arsenite, tunicamycin, dox, differentiated |
+| CONDITION | biological state | WT, KO, KD, OE, DKO, TKO, het, mutant, KI, degron, EV; treatments and states as one short word: infected, starved, heat_shock, arsenite, tunicamycin, dox, differentiated. Control samples of a knock-down (siCtrl, shScr, non-targeting, scrambled) are WT, see rule 10 |
 | GENE | target of the perturbation | official symbol in the organism's case (METTL3, Mettl3, dhh1); two genes G1_G2; point mutant GENE_S51A; empty for WT, control, treatments |
 | INHIBITOR | translation inhibitor given to arrest ribosomes | chx, harr, ltm, chloram, puro, aniso, tig, retapamulin, emet; several joined (chx_harr); frozen = flash-frozen with no drug. Not for treatments under study or extraction chemicals |
 | CELL_LINE | cell line | canonical short name used in the vocabulary (HEK293, HeLa, K562, U2OS) |
 | TISSUE | tissue or organ | liver, brain, heart, testis, kidney; cell lines get their tissue of origin |
 | TIMEPOINT | time after treatment or developmental stage | 0h, 30min, 2h, 24h, ct4, e15, 2cell; never replicate numbers; no bare decimals (0.5h, not 0.5) |
-| FRACTION | physical fraction or sub-population | mito (mitoribosome profiling only), cyto, monosome, polysome, input, ip, nuclear, er; also the remaining separating word when no other column fits |
+| FRACTION | physical fraction or sub-population | mito (mitoribosome profiling only), cyto, monosome, polysome, input, ip, nuclear, er; also every remaining separating word when no other column fits (temperature 37C, medium, siRNA name); several values joined with `_` (cyto_37C) |
 | BATCH | experiment batch | b1, b2 only when the source names batches or a library was sequenced twice |
 | REPLICATE | biological replicate | 1, 2, 3 from "rep1 / R2 / replicate 3"; technical reruns are not new replicates |
 | KEEP | process the run | FALSE with a COMMENT for: not the stated assay, broken data, duplicate of another run, out of scope. Rows are never deleted |
@@ -46,11 +46,20 @@ Values are short lower-case words joined by `_`, except the upper-case CONDITION
 7. Infection: CONDITION infected, mock is WT. Organism = the species under study (usually the host).
 8. Mitoribosome profiling: FRACTION mito (not for mitosis or mitochondrial localisation of a protein).
 9. Do not restyle correct values. Do not copy text from the packet that is not a label.
+10. Knock-down controls (siCtrl, shScr, non-targeting, scrambled): CONDITION WT, GENE empty. Only when the study
+    also has untransfected / untreated wild-type samples, the control gets FRACTION siCTRL to keep the two apart.
+11. Temperature (15C, 37C, 42C) goes to FRACTION, not TIMEPOINT; TIMEPOINT is only for time and stage. Several
+    FRACTION values are joined with `_`.
+12. `source` says where a value comes from. Use `rule` when the value follows from these rules applied to a value
+    the packet supports (tissue of a named cell line, WT for a control siRNA); `evidence` then names the rule and
+    the packet value. Never use `rule` for a value the packet does not lead to.
 
 ## Examples
 | Titles in one study | Labels |
 |---|---|
-| "HEK293 siCtrl rep1", "HEK293 siUPF1 rep1" | control / KD + GENE UPF1; CELL_LINE HEK293; REPLICATE 1 |
+| "HEK293 siCtrl rep1", "HEK293 siUPF1 rep1" | WT / KD + GENE UPF1; CELL_LINE HEK293; REPLICATE 1 |
+| "untransfected rep1", "siCtrl rep1", "siUPF1 rep1" | WT / WT + FRACTION siCTRL / KD + GENE UPF1 |
+| "wild-type 37 deg rep1", "tif3 delta 15 deg rep1" | WT + FRACTION 37C / KO + GENE TIF3 + FRACTION 15C |
 | "WT ribo rep1", "Mettl3-/- ribo rep1" | WT / KO + GENE Mettl3 |
 | "RPL12 S38A asynchronous rep1", "RPL12 S38A mitotic nocodazole rep1" | GENE RPL12_S38A; CONDITION asynchronous / mitotic_nocodazole |
 | "Ribo_WT1_rep1", "Ribo_tma∆∆_rep1" | WT / DKO; the two genes only if the packet names them |

@@ -1,4 +1,4 @@
-#' Agent curation of study metadata (opt-in)
+#' Agent curation of study metadata (opt-in; called by \code{curate_metadata(agent = TRUE)})
 #'
 #' Checks the labels of the given studies with an agent and returns a reviewable fixes table. It never writes a
 #' sheet, a FINAL list or Google: apply accepted fixes with \code{\link{sheet_apply_fixes}} (dry run first).\cr
@@ -17,7 +17,7 @@
 #' @param session name of the output folder below \code{agent$output_dir}
 #' @param dry_run logical, default FALSE. TRUE: build cache and packets, call no agent (shows the packet sizes)
 #' @return list(fixes, review, summary, dir)
-#' @export
+#' @keywords internal
 metadata_curate <- function(accessions, config, mode = c("review", "fill"), sheet = NULL, agent = NULL,
                             session = format(Sys.time(), "%Y%m%d_%H%M%S", tz = "UTC"), dry_run = FALSE) {
   mode <- match.arg(mode)
@@ -37,11 +37,12 @@ metadata_curate <- function(accessions, config, mode = c("review", "fill"), shee
     stop(length(accessions), " studies exceed limits$max_studies_per_session (", agent$limits$max_studies_per_session, ")")
   if (is.null(sheet)) sheet <- fread(config$temp_metadata, colClasses = "character")
   sheet <- as.data.table(sheet)
-  key <- if ("BioProject" %in% names(sheet)) "BioProject" else "study_accession"
+  in_study <- function(acc) Reduce(`|`, lapply(intersect(c("BioProject", "study_accession"), names(sheet)),
+                                              function(k) !is.na(sheet[[k]]) & sheet[[k]] == acc))
   out_dir <- file.path(agent$output_dir, session); dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
   spent <- 0
   one <- function(acc) {
-    rows <- sheet[get(key) == acc]
+    rows <- sheet[in_study(acc)]
     s <- data.table(study = acc, runs = nrow(rows), calls = 0L, packet_chars = 0L, cost_usd = 0, fixes = 0L,
                     proposed = 0L, review_questions = 0L, unique_after = NA, error = "")
     if (!nrow(rows)) { s$error <- "no rows in sheet"; return(list(summary = s)) }

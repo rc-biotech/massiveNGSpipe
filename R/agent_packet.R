@@ -81,60 +81,119 @@ agent_prompt <- function(packet, agent, mode = c("review", "fill")) {
 
 #' Run one agent call
 #'
-#' Backends: \code{mock} (offline: \code{getOption("massiveNGSpipe.agent_mock")}, a function(prompt) returning the
-#' JSON text), \code{claude} (\code{claude -p}; with \code{tools: none} it gets no tools, no user settings, hooks,
-#' skills or MCP servers and a replaced system prompt, so one call is one model request), \code{codex}
-#' (\code{codex exec} in the read-only sandbox; experimental).
+#' Backends (\code{\link{agent_backends}}):\cr
+#' \code{claude}: \code{claude -p} with no tools, no user settings, hooks, skills or MCP servers, our own system prompt
+#' and the answer schema, so one call is one model request.\cr
+#' \code{codex}: \code{codex exec} in the read-only sandbox with \code{--output-schema}; no session is stored.\cr
+#' \code{gemini}: \code{gemini -p} with JSON output; it has no schema option, the answer is checked by
+#' \code{\link{agent_output_validate}} only.\cr
+#' \code{mock}: offline, \code{getOption("massiveNGSpipe.agent_mock")} = function(prompt) returning the JSON text.\cr
+#' The prompt goes in on stdin; the agent gets no directory to write to.
 #' @param p list from \code{agent_prompt()}
 #' @param agent agent config
 #' @param out_dir folder for prompt.md, response.json, stderr.log
-#' @param budget_usd cost cap of this call
-#' @return list(text = JSON answer or NA, cost_usd, exit, error)
+#' @param budget_usd cost cap of this call (enforced by the claude backend; others: \code{timeout_sec} only)
+#' @return list(text = JSON answer or NA, cost_usd, usage, exit, error)
 #' @export
 agent_backend_run <- function(p, agent, out_dir, budget_usd = agent$limits$max_cost_usd_per_study) {
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-  pf <- file.path(out_dir, "prompt.md"); writeLines(p$prompt, pf)
-  res <- list(text = NA_character_, cost_usd = 0, exit = 0L, error = "")
+  out_dir <- normalizePath(out_dir)
+  writeLines(p$prompt, file.path(out_dir, "prompt.md"))
   if (agent$backend == "mock") {
     mock <- getOption("massiveNGSpipe.agent_mock")
     if (!is.function(mock)) stop("Mock backend needs options(massiveNGSpipe.agent_mock = function(prompt) <json text>)")
-    res$text <- mock(p$prompt)
+    res <- list(text = mock(p$prompt), cost_usd = 0, usage = NULL, exit = 0L, error = "")
     writeLines(res$text, file.path(out_dir, "response.json"))
     return(res)
   }
-  if (agent$tools != "none") stop("tools: read_cache is not implemented in this prototype")
-  schema <- paste(readLines(p$schema, warn = FALSE), collapse = " ")
-  outf <- file.path(out_dir, "response_raw.json"); errf <- file.path(out_dir, "stderr.log")
+  if (agent$tools != "none") stop("tools: read_cache is not implemented yet; use tools: none")
+  cmd <- agent_backend_command(agent, p, out_dir, budget_usd)
+  exit <- suppressWarnings(system2(cmd$command, cmd$args, stdin = cmd$stdin, stdout = file.path(out_dir, "response_raw.json"),
+                                   stderr = file.path(out_dir, "stderr.log"), timeout = agent$timeout_sec))
+  res <- agent_backend_parse(agent$backend, out_dir)
+  res$exit <- exit
+  if (exit == 124L) res$error <- trimws(paste(res$error, "timeout"))
+  if (!is.na(res$text)) writeLines(res$text, file.path(out_dir, "response.json"))
+  res
+}
+
+#' Command line of one agent call
+#' @inheritParams agent_backend_run
+#' @return list(command, args (shell quoted), stdin = file)
+#' @export
+agent_backend_command <- function(agent, p, out_dir, budget_usd = agent$limits$max_cost_usd_per_study) {
+  model <- if (identical(agent$model, "default")) NULL else agent$model
+  full <- file.path(out_dir, "prompt_full.md")           # backends without a system prompt option get one text
   if (agent$backend == "claude") {
-    args <- c("-p", "--model", agent$model, "--output-format", "json", "--tools", shQuote(""),
-              "--system-prompt", shQuote(p$system), "--json-schema", shQuote(schema),
-              "--max-budget-usd", budget_usd, "--no-session-persistence", "--setting-sources", shQuote(""),
-              "--disable-slash-commands", "--strict-mcp-config")
-    res$exit <- suppressWarnings(system2("claude", args, stdin = pf, stdout = outf, stderr = errf, timeout = agent$timeout_sec))
-    d <- tryCatch(jsonlite::fromJSON(outf, simplifyVector = FALSE), error = function(e) NULL)
+    schema <- paste(readLines(p$schema, warn = FALSE), collapse = " ")
+    return(list(command = "claude", stdin = file.path(out_dir, "prompt.md"), args = c(
+      "-p", if (!is.null(model)) c("--model", shQuote(model)), "--output-format", "json", "--tools", shQuote(""),
+      "--system-prompt", shQuote(p$system), "--json-schema", shQuote(schema), "--max-budget-usd", budget_usd,
+      "--no-session-persistence", "--setting-sources", shQuote(""), "--disable-slash-commands", "--strict-mcp-config")))
+  }
+  writeLines(c(p$system, "", p$prompt), full)
+  if (agent$backend == "codex")
+    return(list(command = "codex", stdin = full, args = c(
+      "-s", "read-only", "exec", "--skip-git-repo-check", "--ephemeral", "--json", "-C", shQuote(out_dir),
+      if (!is.null(model)) c("-m", shQuote(model)), "-c", shQuote(paste0("model_reasoning_effort=\"", agent$effort, "\"")),
+      "--output-schema", shQuote(p$schema), "-o", shQuote(file.path(out_dir, "final.json")), "-")))
+  if (agent$backend == "gemini")
+    return(list(command = "gemini", stdin = full, args = c(
+      if (!is.null(model)) c("-m", shQuote(model)), "--output-format", "json",
+      "-p", shQuote("Follow the instructions given on standard input. Answer with the JSON object only."))))
+  stop("No command line for backend ", agent$backend)
+}
+
+#' Read the files a backend call left in \code{out_dir} into one result
+#'
+#' claude: \code{response_raw.json} = one JSON object (\code{structured_output} or \code{result}, \code{total_cost_usd},
+#' \code{usage}). codex: \code{final.json} = the answer, \code{response_raw.json} = JSON lines (usage of the last
+#' \code{turn.completed}, error messages). gemini: \code{response_raw.json} = \code{{"response": text, "stats": ...}}.
+#' Markdown code fences around the answer are removed.
+#' @param backend backend name
+#' @param out_dir folder of the call
+#' @return list(text = JSON answer or NA, cost_usd, usage, exit = NA, error)
+#' @export
+agent_backend_parse <- function(backend, out_dir) {
+  res <- list(text = NA_character_, cost_usd = 0, usage = NULL, exit = NA_integer_, error = "")
+  raw <- file.path(out_dir, "response_raw.json")
+  lines <- if (file.exists(raw)) readLines(raw, warn = FALSE) else character()
+  one <- function() tryCatch(jsonlite::fromJSON(paste(lines, collapse = "\n"), simplifyVector = FALSE), error = function(e) NULL)
+  unfence <- function(x) if (is.na(x)) x else trimws(sub("\\s*```\\s*$", "", sub("^\\s*```(json)?", "", x)))
+  if (backend == "claude") {
+    d <- one()
     if (is.null(d)) { res$error <- "backend returned no JSON"; return(res) }
-    res$cost_usd <- if (is.null(d$total_cost_usd)) 0 else d$total_cost_usd
+    if (is.numeric(d$total_cost_usd)) res$cost_usd <- d$total_cost_usd
     res$usage <- d$usage
     res$text <- if (!is.null(d$structured_output)) as.character(jsonlite::toJSON(d$structured_output, auto_unbox = TRUE)) else
-      if (is.character(d$result)) d$result else NA_character_
+      if (is.character(d$result)) unfence(d$result) else NA_character_
     if (isTRUE(d$is_error)) res$error <- paste("backend error:", substr(paste(d$result), 1, 200))
-  } else if (agent$backend == "codex") {
+  } else if (backend == "codex") {
+    ev <- Filter(Negate(is.null), lapply(lines[startsWith(lines, "{")], function(l)
+      tryCatch(jsonlite::fromJSON(l, simplifyVector = FALSE), error = function(e) NULL)))
+    done <- Filter(function(e) identical(e$type, "turn.completed") && !is.null(e$usage), ev)
+    if (length(done)) res$usage <- done[[length(done)]]$usage
     final <- file.path(out_dir, "final.json")
-    sys_pf <- file.path(out_dir, "prompt_full.md"); writeLines(c(p$system, "", p$prompt), sys_pf)
-    args <- c("-s", "read-only", "exec", "--skip-git-repo-check", "-C", shQuote(out_dir), "-m", agent$model,
-              "-c", shQuote(paste0("model_reasoning_effort=\"", agent$effort, "\"")),
-              "--output-schema", shQuote(p$schema), "-o", shQuote(final), "-")
-    res$exit <- suppressWarnings(system2("codex", args, stdin = sys_pf, stdout = outf, stderr = errf, timeout = agent$timeout_sec))
-    if (file.exists(final)) res$text <- paste(readLines(final, warn = FALSE), collapse = "\n") else res$error <- "codex wrote no answer"
-  }
-  if (!is.na(res$text)) writeLines(res$text, file.path(out_dir, "response.json"))
+    if (file.exists(final) && file.size(final) > 0) res$text <- unfence(paste(readLines(final, warn = FALSE), collapse = "\n")) else {
+      err <- Filter(function(e) identical(e$type, "error") || identical(e$type, "turn.failed"), ev)
+      msg <- if (length(err)) { e <- err[[length(err)]]; if (is.character(e$message)) e$message else paste(unlist(e$error), collapse = " ") } else ""
+      res$error <- trimws(paste("codex wrote no answer.", substr(msg, 1, 200)))
+    }
+  } else if (backend == "gemini") {
+    d <- one()
+    if (is.null(d)) { res$error <- "backend returned no JSON"; return(res) }
+    res$usage <- d$stats
+    if (is.character(d$response)) res$text <- unfence(d$response)
+    if (!is.null(d$error)) res$error <- paste("backend error:", substr(paste(unlist(d$error), collapse = " "), 1, 200))
+  } else stop("No parser for backend ", backend)
   res
 }
 
 #' Parse and validate an agent answer into a fixes table
 #'
 #' The answer is untrusted. Each (Run, column) fix gets a status:\cr
-#' proposed (passes all checks), review (low confidence, or the evidence words are not in the packet),
+#' proposed (passes all checks), review (low confidence, or the evidence words are not in the packet; values with
+#' source rule, study_consistency or previous_decision are exempt from the packet check),
 #' needs_data_verification (an existing CELL_LINE would change identity: never from names alone),
 #' needs_read_comparison (KEEP FALSE as a duplicate), or rejected_* (unknown run or column, no evidence, bad
 #' format, conflicting values, KEEP FALSE without a COMMENT). Unchanged values are dropped.
@@ -170,7 +229,8 @@ agent_output_validate <- function(text, rows, packet = "") {
   words <- function(x) { w <- unlist(strsplit(tolower(x), "[^a-z0-9]+")); w[nchar(w) >= 4] }
   pk <- tolower(packet)
   supported <- vapply(fx$evidence, function(e) { w <- words(e); !length(w) || mean(vapply(w, grepl, logical(1), x = pk, fixed = TRUE)) >= 0.6 }, logical(1))
-  fx[confidence == "low" | (nzchar(packet) & !supported), status := "review"]
+  derived <- fx$source %in% c("rule", "study_consistency", "previous_decision")   # these quote a rule, not packet text
+  fx[confidence == "low" | (nzchar(packet) & !supported & !derived), status := "review"]
   fx[column == "CELL_LINE" & nzchar(old) & tolower(gsub("[^A-Za-z0-9]", "", old)) != tolower(gsub("[^A-Za-z0-9]", "", new)),
      status := "needs_data_verification"]
   dup_keep <- fx$column == "KEEP" & toupper(fx$new) == "FALSE"

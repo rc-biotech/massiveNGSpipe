@@ -65,7 +65,8 @@ Imports:
     ShortRead,
     stringr,
     SummarizedExperiment,
-    sys
+    sys,
+    yaml
 Suggests:
     GenomicFeatures,
     testthat (>= 3.0.0),

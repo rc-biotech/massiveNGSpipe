@@ -20,9 +20,9 @@ curate_metadata(
   fix_loop = TRUE,
   only_curated = FALSE,
   update_google_sheet = TRUE,
-  BPPARAM = if (length(accessions) > 5) {
-     bpparam()
- } else SerialParam()
+  BPPARAM = metadata_bpparam(accessions),
+  agent = FALSE,
+  agent_mode = c("fill", "review")
 )
 }
 \arguments{
@@ -86,6 +86,14 @@ inserted accessions (not the full list). Ignored if accessions is NULL.}
 If FALSE, will not update sheet after check. This}
 
 \item{BPPARAM}{= bpparam(), number of cores/threads to use.}
+
+\item{agent}{logical, default FALSE. TRUE: after the new accessions are added, an agent checks their labels
+against the source descriptions (study cache) and writes a reviewable fixes table; the sheet is not changed by it.
+Needs an agent config file (see \code{\link{agent_is_found_and_useable}}, which is run first, and
+\code{system.file("agent", "README.md", package = "massiveNGSpipe")}). Apply accepted fixes with
+\code{\link{sheet_apply_fixes}} before or during the validation loop.}
+
+\item{agent_mode}{"fill" (default: the labels are the automatic draft) or "review" (labels are already curated)}
 }
 \value{
 logical, TRUE if you had unique rows per accession per organism

@@ -29,6 +29,7 @@ test_that("agent config: off without a file, strict keys, defaults below the pro
   expect_null(agent_config_path(base))
   expect_false(agent_enabled(list(project = base, agent_config = agent_config_path(base))))
   expect_error(metadata_curate("PRJNA1", list(project = base, agent_config = NULL)), "not configured")
+  expect_false(suppressMessages(agent_is_found_and_useable(list(project = base, agent_config = NULL))))
   f <- agent_test_config(base)
   expect_identical(agent_config_path(base), f)
   a <- agent_config_read(f, base)
@@ -92,6 +93,10 @@ test_that("validation: statuses for unsafe, unsupported or malformed fixes", {
   expect_identical(st("SRR2", "INHIBITOR"), "review")                        # evidence words not in the packet
   expect_identical(st("SRR2", "KEEP"), "rejected_keep_false_without_comment")
   expect_identical(st("SRR1", "TISSUE"), "review")
+  ans$fixes <- list(fix("SRR1", "TISSUE", "kidney", "HEK293 is a kidney line (tissue of origin rule)", "rule"),
+                    fix("SRR2", "TISSUE", "kidney", "HEK293 is a kidney line (tissue of origin rule)", "title"))
+  v2 <- agent_output_validate(as.character(jsonlite::toJSON(ans, auto_unbox = TRUE)), rows, pk)
+  expect_identical(v2$fixes$status, c("proposed", "review"))                 # rule-derived values need no packet quote
   expect_identical(nrow(v$fixes[column == "LIBRARYTYPE"]), 0L)               # unchanged value dropped
   expect_true(v$unique_after)
   expect_identical(nrow(v$review), 1L)
@@ -154,4 +159,129 @@ test_that("study store: lookup before download across modalities, refresh keeps 
   cfg0 <- mk("NGS_pipeline_disome"); cfg0$study_store <- NULL
   f5 <- study_store_runinfo("PRJNA9", cfg0, download = dl)        # no store configured: old behaviour
   expect_true(file.exists(f5)); expect_false(dir.exists(file.path(store, "PRJNA9")))
+})
+
+test_that("backends: command lines and parsing of recorded outputs (claude, codex, gemini)", {
+  base <- tempfile("proj"); a <- agent_config_read(agent_test_config(base), base)
+  p <- agent_prompt("## study\nx", a, "fill")
+  answer <- '{"study":"PRJNA1","design":"d","fixes":[],"review":[]}'
+  out <- function() { d <- tempfile("call"); dir.create(d); writeLines(p$prompt, file.path(d, "prompt.md")); d }
+  # claude: structured output, else result text (fenced), cost and error flag
+  d <- out(); a$backend <- "claude"; a$model <- "sonnet"
+  cmd <- agent_backend_command(a, p, d, 0.2)
+  expect_identical(cmd$command, "claude")
+  expect_true(all(c("-p", "--json-schema", "--no-session-persistence", "--strict-mcp-config") %in% cmd$args))
+  expect_identical(cmd$args[which(cmd$args == "--tools") + 1], "''")                   # no tools
+  writeLines(paste0('{"is_error":false,"total_cost_usd":0.04,"usage":{"output_tokens":7},"result":"x","structured_output":', answer, '}'),
+             file.path(d, "response_raw.json"))
+  r <- agent_backend_parse("claude", d)
+  expect_identical(jsonlite::fromJSON(r$text)$study, "PRJNA1"); expect_identical(r$cost_usd, 0.04); expect_identical(r$error, "")
+  writeLines(jsonlite::toJSON(list(is_error = FALSE, result = paste0("```json\n", answer, "\n```")), auto_unbox = TRUE), file.path(d, "response_raw.json"))
+  expect_identical(agent_backend_parse("claude", d)$text, answer)
+  writeLines('{"is_error":true,"result":"Credit balance is too low"}', file.path(d, "response_raw.json"))
+  expect_match(agent_backend_parse("claude", d)$error, "Credit balance")
+  writeLines("not json", file.path(d, "response_raw.json"))
+  expect_identical(agent_backend_parse("claude", d)$error, "backend returned no JSON")
+  # codex: answer file + JSON lines events
+  d <- out(); a$backend <- "codex"; a$model <- "default"
+  cmd <- agent_backend_command(a, p, d)
+  expect_identical(cmd$args[1:3], c("-s", "read-only", "exec")); expect_false("-m" %in% cmd$args)
+  expect_true(all(c("--output-schema", "--ephemeral", "-o") %in% cmd$args))
+  expect_match(readLines(cmd$stdin)[1], "You curate sample metadata")                    # system text travels in the prompt
+  writeLines(c('{"type":"thread.started"}', '{"type":"turn.completed","usage":{"input_tokens":900,"output_tokens":50}}'), file.path(d, "response_raw.json"))
+  writeLines(answer, file.path(d, "final.json"))
+  r <- agent_backend_parse("codex", d)
+  expect_identical(r$text, answer); expect_identical(r$usage$input_tokens, 900L)
+  d <- out(); writeLines(c("warning line", '{"type":"error","message":"usage limit reached"}'), file.path(d, "response_raw.json"))
+  r <- agent_backend_parse("codex", d)
+  expect_true(is.na(r$text)); expect_match(r$error, "usage limit reached")
+  # gemini: {"response": text, "stats": ...}
+  d <- out(); a$backend <- "gemini"; a$model <- "gemini-2.5-flash"
+  cmd <- agent_backend_command(a, p, d)
+  expect_identical(cmd$command, "gemini"); expect_true(all(c("-m", "--output-format", "-p") %in% cmd$args))
+  writeLines(jsonlite::toJSON(list(response = paste0("```json\n", answer, "\n```"), stats = list(models = list())), auto_unbox = TRUE), file.path(d, "response_raw.json"))
+  r <- agent_backend_parse("gemini", d)
+  expect_identical(r$text, answer)
+  expect_identical(agent_output_validate(r$text, rows)$error, "")
+  writeLines('{"error":{"type":"Error","message":"Please set an Auth method"}}', file.path(d, "response_raw.json"))
+  expect_match(agent_backend_parse("gemini", d)$error, "Auth method")
+  # the strict schema codex needs: every property required, no additional properties
+  sch <- jsonlite::fromJSON(p$schema, simplifyVector = FALSE)
+  strict <- function(x) !identical(x$type, "object") || (setequal(unlist(x$required), names(x$properties)) && isFALSE(x$additionalProperties))
+  expect_true(strict(sch) && strict(sch$properties$fixes$items) && strict(sch$properties$review$items))
+})
+
+test_that("agent_is_found_and_useable: per-check report, never runs the backend", {
+  base <- tempfile("proj"); f <- agent_test_config(base)
+  cfg <- list(project = base, agent_config = f, mode = "online")
+  withr::local_options(massiveNGSpipe.agent_mock = NULL)
+  ok <- suppressMessages(agent_is_found_and_useable(cfg))
+  expect_false(ok)                                                                       # mock function not set
+  expect_identical(attr(ok, "report")[ok == FALSE]$check, "backend mock function set")
+  called <- FALSE
+  withr::local_options(massiveNGSpipe.agent_mock = function(prompt) { called <<- TRUE; "{}" })
+  expect_message(ok <- agent_is_found_and_useable(cfg), "ok    agent config file found")
+  expect_true(ok); expect_false(called)
+  expect_true(all(c("agent config valid", "skills present", "prompt templates present", "answer schema parses",
+                    "study store writable", "limits sane") %in% attr(ok, "report")$check))
+  writeLines('{"enabled": true, "backend": "gemini", "limits": {"max_cost_usd_per_study": 50}}', f)
+  withr::local_envvar(PATH = tempfile())
+  r <- attr(suppressMessages(agent_is_found_and_useable(cfg)), "report")
+  expect_identical(r[ok == FALSE]$check, c("backend command 'gemini' executable", "limits sane"))
+  writeLines('{"enabled": true, "bakend": "claude"}', f)
+  r <- attr(suppressMessages(agent_is_found_and_useable(cfg)), "report")
+  expect_match(r[check == "agent config valid"]$detail, "Unknown agent config key")
+  writeLines('{"enabled": true, "backend": "mock"}', f); cfg$mode <- "local"
+  r <- attr(suppressMessages(agent_is_found_and_useable(cfg)), "report")
+  expect_false(r[check == "local project: private$allow_local_mode"]$ok)
+})
+
+test_that("curate_metadata(agent = TRUE): pre-test, then fixes for the new accessions; default unchanged", {
+  base <- tempfile("proj"); f <- agent_test_config(base)
+  sheet_file <- file.path(base, "next_round_manual.csv"); fwrite(rows, sheet_file)
+  cfg <- list(project = base, agent_config = f, temp_metadata = sheet_file, mode = "online", preset = "Ribo-seq",
+              google_url = NULL, complete_metadata = file.path(base, "FINAL_LIST.csv"))
+  testthat::local_mocked_bindings(add_new_data = function(...) NULL, agent_cache_fetch = function(kind, id, agent) NULL)
+  n <- 0
+  withr::local_options(massiveNGSpipe.agent_mock = function(prompt) { n <<- n + 1
+    '{"study":"PRJNA1","design":"KD","review":[],"fixes":[{"runs":["SRR2"],"column":"GENE","new":"UPF1","evidence":"siUPF1 rep1","source":"title","confidence":"high"}]}' })
+  run <- function(...) suppressMessages(curate_metadata("PRJNA1", cfg, google_url = NULL, libtypes = "RFP", open_editor = FALSE,
+                                                        validate_correctness = FALSE, BPPARAM = BiocParallel::SerialParam(), ...))
+  run(); expect_identical(n, 0)                                                         # agent = FALSE: no agent
+  expect_false(dir.exists(file.path(base, "agent", "curation")))
+  before <- tools::md5sum(sheet_file)
+  expect_message(curate_metadata("PRJNA1", cfg, google_url = NULL, libtypes = "RFP", open_editor = FALSE, validate_correctness = FALSE,
+                                 BPPARAM = BiocParallel::SerialParam(), agent = TRUE), "1 proposed cell changes")
+  expect_identical(n, 1); expect_identical(tools::md5sum(sheet_file), before)
+  fx <- fread(list.files(file.path(base, "agent", "curation"), "fixes.csv", recursive = TRUE, full.names = TRUE))
+  expect_identical(fx$new, "UPF1")
+  cfg$agent_config <- NULL
+  expect_error(run(agent = TRUE), "agent is not useable")
+})
+
+test_that("pipeline_metadata uses the study store across online projects; local projects never", {
+  base <- tempfile("bio"); store <- file.path(base, "NGS_pipeline_shared", "study_cache")
+  mk <- function(p, mode = "online") { d <- file.path(base, p, "metadata"); dir.create(d, recursive = TRUE)
+    list(project = file.path(base, p), metadata = d, study_store = store, mode = mode) }
+  n <- 0
+  testthat::local_mocked_bindings(download.SRA.metadata = function(SRP, outdir, ...) {
+    f <- file.path(outdir, paste0("SraRunInfo_", SRP, ".csv"))
+    if (!file.exists(f)) { n <<- n + 1; fwrite(data.table(Run = c("SRR1", "SRR2"), LIBRARYTYPE = "", REPLICATE = "", STAGE = "", CONDITION = "", INHIBITOR = ""), f) }
+    fread(f, colClasses = "character")
+  }, .package = "ORFik")
+  get <- function(cfg, ...) suppressMessages(pipeline_metadata("PRJNA1", cfg, BPPARAM = BiocParallel::SerialParam(), ...))
+  ribo <- mk("NGS_pipeline"); rna <- mk("NGS_pipeline_RNA"); loc <- mk("local_pipeline_ribo", "local")
+  a <- get(ribo); b <- get(rna)
+  expect_identical(n, 1); expect_identical(a$Run, b$Run)
+  expect_true(all(file.exists(file.path(c(ribo$metadata, rna$metadata, file.path(store, "PRJNA1", "sra")), "SraRunInfo_PRJNA1.csv"))))
+  get(loc); expect_identical(n, 2)                                                       # local: own download, store untouched
+  expect_identical(jsonlite::fromJSON(file.path(store, "PRJNA1", "manifest.json"))$records$origin, "NGS_pipeline")
+  get(rna, force = TRUE); expect_identical(n, 3)                                         # force downloads again
+  off <- mk("NGS_pipeline_SSU"); off$study_store <- NULL
+  get(off); expect_identical(n, 4)                                                       # no store configured: as before
+  # put: older differing copies go to history, the source file is untouched
+  old <- file.path(base, "old.csv"); fwrite(data.table(Run = "SRR1"), old); Sys.setFileTime(old, Sys.time() - 86400)
+  expect_identical(study_store_put(store, "PRJNA1", old, "x", history = "content"), "older")
+  expect_length(list.files(file.path(store, "PRJNA1", "sra", "history")), 1); expect_true(file.exists(old))
+  expect_identical(study_store_put(store, "PRJNA1", file.path(rna$metadata, "SraRunInfo_PRJNA1.csv")), "same")
 })

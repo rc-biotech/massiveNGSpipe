@@ -1,8 +1,9 @@
 # massiveNGSpipe agent configuration (copy to <project>/agent/agent.yml or ~/.config/massiveNGSpipe/agent.yml).
 # Agent features are OFF unless this file exists and says enabled: true.
 enabled: true
-backend: claude            # claude (claude -p) | codex (codex exec) | mock (offline tests) ; api reserved
-model: sonnet              # backend model name or alias
+backend: claude            # claude (claude -p) | codex (codex exec) | gemini (gemini -p) | mock (offline tests)
+model: sonnet              # model name of that backend (claude: sonnet, haiku, opus; codex / gemini: a model
+                           # name, or default = whatever the CLI is configured to use)
 effort: low                # reasoning effort where the backend supports it
 tools: none                # none = single-turn, packet in / JSON out (default, cheapest and safest)
                            # read_cache = the agent may read files of the study cache folder only
