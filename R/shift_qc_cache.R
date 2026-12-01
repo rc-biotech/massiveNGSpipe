@@ -379,49 +379,81 @@ shift_qc_cached <- function(df, BPPARAM = bpparam(), max_no_adapter_removed_pct 
   invisible(NULL)
 }
 
-#' Build the combined shift-barplot in a child process with a memory ceiling
+#' Run a massiveNGSpipe function in a child R process with a memory ceiling and a time limit
 #'
-#' 2026-11-05 (iwasaki_1k_yeast, 1152 libraries): building this 39-sample plot inside the pipeline session repeatedly
-#' grew the R process past 58 GB (allocation in ggplotGrob via ORFik::pSitePlot); the host then terminated the session
-#' with SIGTERM. The same plot built standalone from the same cached hitMaps takes 1.6 GB, and the trigger was not
-#' found. The plot is a QC picture only (frame tables and the verdict flag do not depend on it), so it is built in a
-#' child process that is stopped when it exceeds \code{max_gb}; the plot is then skipped with a warning and a stale
-#' plot from an earlier run is removed so it cannot be mistaken for the current shifts.
-#' @param df an ORFik experiment
-#' @param plot_idx integer, row indices passed to \code{shift_qc_build_combined_plot()}
-#' @param max_gb numeric, resident memory limit of the plotting process
-#' @param poll numeric, seconds between memory checks
-#' @return invisible(TRUE) when the plot was written, else invisible(FALSE)
+#' For optional outputs (QC pictures, failure reports) that must never block or kill a pipeline stage. The child loads
+#' the same massiveNGSpipe build as this session (staged worker library, \code{load_all()} of the dev checkout, or the
+#' installed package) and calls \code{fn_name} from its namespace with \code{args}. The child process tree is stopped
+#' when its resident memory exceeds \code{max_gb} or when it runs longer than \code{timeout_min}.
+#' 2026-12-01 (Valen batch 4 wave 08): the in-process failed-shift report (QCreport) of a Drosophila study held the
+#' P-shift stage worker at 100\% CPU for > 2.5 h with a pdf device open; no later study of the stage was processed.
+#' @param fn_name character, name of a function in the massiveNGSpipe namespace (or its imports/base)
+#' @param args list, arguments for that function
+#' @param max_gb numeric, resident memory limit of the child (GB)
+#' @param timeout_min numeric, wall-time limit of the child (minutes), Inf for none
+#' @param poll numeric, seconds between checks
+#' @return list(ok = logical, why = character (empty when ok), value = the function result when ok)
 #' @noRd
-shift_qc_plot_guarded <- function(df, plot_idx, max_gb = getOption("mngsp.shift_plot_max_gb", 16), poll = 2) {
-  output <- file.path(shift_qc_output_dir(df), "pshifts_barplots.png")
-  skip <- function(why) {
-    suppressWarnings(file.remove(c(output, paste0(output, ".fst"))))
-    warning("Combined P-shift plot for ", name(df), " skipped: ", why, call. = FALSE)
-    invisible(FALSE)
-  }
+guarded_child_call <- function(fn_name, args = list(), max_gb = 16, timeout_min = 30, poll = 2) {
   staged <- staged_worker_lib()
-  px <- callr::r_bg(function(df, plot_idx, dev, staged) {
+  px <- callr::r_bg(function(fn_name, args, dev, staged) {
     if (!is.null(staged)) { .libPaths(c(staged, .libPaths())); loadNamespace("massiveNGSpipe", lib.loc = staged) }
     else if (is.null(dev)) loadNamespace("massiveNGSpipe")
     else suppressMessages(pkgload::load_all(dev, quiet = TRUE, helpers = FALSE, attach_testthat = FALSE))
-    get("shift_qc_build_combined_plot", envir = asNamespace("massiveNGSpipe"))(df, plot_idx)
-    TRUE
-  }, args = list(df = df, plot_idx = plot_idx, dev = if (is.null(staged)) dev_package_path() else NULL, staged = staged),
+    do.call(get(fn_name, envir = asNamespace("massiveNGSpipe")), args)
+  }, args = list(fn_name = fn_name, args = args, dev = if (is.null(staged)) dev_package_path() else NULL,
+                 staged = staged),
   package = FALSE)
   on.exit(if (px$is_alive()) px$kill_tree(), add = TRUE)
+  started <- Sys.time()
   while (px$is_alive()) {
-    Sys.sleep(poll)
+    Sys.sleep(min(poll, max(0.1, timeout_min * 60 - as.numeric(difftime(Sys.time(), started, units = "secs")))))
+    if (!px$is_alive()) break
     rss <- tryCatch(px$get_memory_info()[["rss"]], error = function(e) 0)
     if (rss > max_gb * 1024^3) {
-      px$kill_tree()
-      return(skip(paste0("plotting process exceeded ", max_gb, " GB")))
+      px$kill_tree(); reap_zombie_children()
+      return(list(ok = FALSE, why = paste0("child process exceeded ", max_gb, " GB"), value = NULL))
+    }
+    if (as.numeric(difftime(Sys.time(), started, units = "mins")) > timeout_min) {
+      px$kill_tree(); reap_zombie_children()
+      return(list(ok = FALSE, why = paste0("child process exceeded the time limit of ", timeout_min, " min"),
+                  value = NULL))
     }
     reap_zombie_children(keep = px$get_pid())
   }
   res <- tryCatch(px$get_result(), error = function(e) e)
   reap_zombie_children()
-  if (inherits(res, "error")) return(skip(conditionMessage(res)))
+  if (inherits(res, "error")) return(list(ok = FALSE, why = conditionMessage(res), value = NULL))
+  list(ok = TRUE, why = "", value = res)
+}
+
+#' Build the combined shift-barplot in a child process with a memory ceiling and a time limit
+#'
+#' 2026-11-05 (iwasaki_1k_yeast, 1152 libraries): building this 39-sample plot inside the pipeline session repeatedly
+#' grew the R process past 58 GB (allocation in ggplotGrob via ORFik::pSitePlot); the host then terminated the session
+#' with SIGTERM. The same plot built standalone from the same cached hitMaps takes 1.6 GB, and the trigger was not
+#' found. The plot is a QC picture only (frame tables and the verdict flag do not depend on it), so it is built in a
+#' child process (\code{guarded_child_call()}) that is stopped when it exceeds \code{max_gb} or \code{timeout_min};
+#' the plot is then skipped with a warning and a stale plot from an earlier run is removed so it cannot be mistaken
+#' for the current shifts.
+#' @param df an ORFik experiment
+#' @param plot_idx integer, row indices passed to \code{shift_qc_build_combined_plot()}
+#' @param max_gb numeric, resident memory limit of the plotting process
+#' @param timeout_min numeric, wall-time limit of the plotting process in minutes (a normal 39-sample plot takes
+#'  ~1.5 min), option \code{mngsp.shift_plot_timeout_min}
+#' @param poll numeric, seconds between memory checks
+#' @return invisible(TRUE) when the plot was written, else invisible(FALSE)
+#' @noRd
+shift_qc_plot_guarded <- function(df, plot_idx, max_gb = getOption("mngsp.shift_plot_max_gb", 16),
+                                  timeout_min = getOption("mngsp.shift_plot_timeout_min", 30), poll = 2) {
+  output <- file.path(shift_qc_output_dir(df), "pshifts_barplots.png")
+  res <- guarded_child_call("shift_qc_build_combined_plot", list(df = df, plot_idx = plot_idx),
+                            max_gb = max_gb, timeout_min = timeout_min, poll = poll)
+  if (!res$ok) {
+    suppressWarnings(file.remove(c(output, paste0(output, ".fst"))))
+    warning("Combined P-shift plot for ", name(df), " skipped: ", res$why, call. = FALSE)
+    return(invisible(FALSE))
+  }
   message("Saved pshift plots to location: ", output)
   invisible(TRUE)
 }
