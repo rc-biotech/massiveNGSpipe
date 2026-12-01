@@ -89,19 +89,7 @@ find_read_inserts <- function(file, calls, layout, sample_reads = 18000L, reads_
   if (!valid_count(sample_reads) || (!is.null(reads_to_process) && !valid_count(reads_to_process))) {
     stop("Read limits must be positive integers")
   }
-  guard_args <- character()
-  if (!is.null(guarded)) {
-    valid_width <- function(x) is.numeric(x) && length(x) == 1L && !is.na(x) &&
-      x >= 0 && x <= .Machine$integer.max && x == trunc(x)
-    if (!is.list(guarded) || !is.character(guarded$adapter) ||
-        length(guarded$adapter) != 1L || is.na(guarded$adapter) ||
-        !grepl("^$|^[ACGT]{5,}$", guarded$adapter) ||
-        !valid_width(guarded$cut5) || !valid_width(guarded$cut3)) {
-      stop("Supply a guarded list with adapter and non-negative integer cut5 and cut3")
-    }
-    adapter <- if (nzchar(guarded$adapter)) guarded$adapter else "-"
-    guard_args <- c(adapter, as.integer(guarded$cut5), as.integer(guarded$cut3))
-  }
+  guard_args <- insert_guard_args(guarded)
   use_reference <- !is.null(reference) || !is.null(reference_fasta)
   if (use_reference) {
     if (!is.character(reference) || length(reference) != 1L || !dir.exists(reference) ||
@@ -130,7 +118,8 @@ find_read_inserts <- function(file, calls, layout, sample_reads = 18000L, reads_
   limit <- if (is.null(reads_to_process)) 0L else as.integer(reads_to_process)
   status <- system2(binary,
     c(shQuote(file), as.integer(sample_reads),
-      limit, shQuote(layout_tmp), guard_args, paste0("--min-insert=", as.integer(insert_min_length))),
+      limit, shQuote(layout_tmp), guard_args, paste0("--min-insert=", as.integer(insert_min_length)),
+      paste0("--threads=", insert_finder_threads())),
     stdout = calls_tmp, stderr = err)
   if (!identical(as.integer(status), 0L)) {
     stop("Insert finder failed: ", paste(readLines(err, warn = FALSE), collapse = "\n"))
@@ -152,8 +141,7 @@ find_read_inserts <- function(file, calls, layout, sample_reads = 18000L, reads_
     }
     completed_calls <- refined_tmp
   } else {
-    cat("insert_method\tsequence\ninsert_reason\tsequence\ninsert_refinement_median_rise\t0\n",
-        file = layout_tmp, append = TRUE)
+    insert_layout_sequence_method(layout_tmp)
   }
   # Hard links publish completed files without replacing a file created by another caller.
   if (!file.link(completed_calls, calls)) stop("Cannot publish calls file")
@@ -175,11 +163,68 @@ insert_finder_binary <- function() {
   if (!nzchar(cc)) stop("The insert finder needs g++ with C++17 and zlib")
   tmp <- tempfile("insertfinder-build-", fileext = ext)
   on.exit(unlink(tmp), add = TRUE)
-  out <- suppressWarnings(system2(cc, c("-O3", "-std=c++17", shQuote(src), "-lz", "-o", shQuote(tmp)),
+  # ISA-L inflate (header shipped with trimcollapse) when libisal is installed, else zlib only; same calls either way
+  isal_inc <- file.path(dirname(dirname(src)), "trimcollapse", "isal")
+  out <- suppressWarnings(system2(cc, c("-O3", "-std=c++17", "-DHAVE_ISAL", paste0("-I", shQuote(isal_inc)), shQuote(src),
+                                        "-lz", "-pthread", "-l:libisal.so.2", "-o", shQuote(tmp)),
                                   stdout = TRUE, stderr = TRUE))
+  if (!file.exists(tmp) || !is.null(attr(out, "status"))) {
+    unlink(tmp)
+    out <- suppressWarnings(system2(cc, c("-O3", "-std=c++17", shQuote(src), "-lz", "-pthread", "-o", shQuote(tmp)),
+                                    stdout = TRUE, stderr = TRUE))
+  }
   if (!file.exists(tmp) || !is.null(attr(out, "status"))) {
     stop("Cannot compile the insert finder: ", paste(out, collapse = "\n"))
   }
   if (!file.rename(tmp, binary) && !file.exists(binary)) stop("Cannot cache the insert finder")
   binary
+}
+
+#' Command-line arguments of the insert finder binary for a guarded layout (character(0) without one)
+#' @noRd
+insert_guard_args <- function(guarded) {
+  if (is.null(guarded)) return(character())
+  valid_width <- function(x) is.numeric(x) && length(x) == 1L && !is.na(x) &&
+    x >= 0 && x <= .Machine$integer.max && x == trunc(x)
+  if (!is.list(guarded) || !is.character(guarded$adapter) ||
+      length(guarded$adapter) != 1L || is.na(guarded$adapter) ||
+      !grepl("^$|^[ACGT]{5,}$", guarded$adapter) ||
+      !valid_width(guarded$cut5) || !valid_width(guarded$cut3)) {
+    stop("Supply a guarded list with adapter and non-negative integer cut5 and cut3")
+  }
+  adapter <- if (nzchar(guarded$adapter)) guarded$adapter else "-"
+  c(adapter, as.integer(guarded$cut5), as.integer(guarded$cut3))
+}
+
+#' Shell command that streams the sequence-only (it07) calls of a whole file to standard output
+#'
+#' Same binary, arguments and calls as \code{find_read_inserts()} without reference refinement or pooling, for
+#' \code{trimcollapse_run(cuts_command = )}: the calls go through a pipe instead of a 1-2 GB TSV and the insert finder
+#' runs alongside trimcollapse. The layout is written to \code{layout} before the first call (append the method lines
+#' with \code{insert_layout_sequence_method()} afterwards, as \code{find_read_inserts()} does).
+#' @return character, the command (paths quoted)
+#' @noRd
+insert_finder_stream_command <- function(file, layout, sample_reads = 18000L, guarded = NULL, insert_min_length = 19L) {
+  file <- path.expand(file); layout <- path.expand(layout)
+  if (!file.exists(file) || dir.exists(file)) stop("FASTQ does not name an existing file")
+  if (file.exists(layout)) stop("Use a fresh layout path")
+  paste(c(shQuote(insert_finder_binary()), shQuote(file), as.integer(sample_reads), 0L, shQuote(layout),
+          insert_guard_args(guarded), paste0("--min-insert=", as.integer(insert_min_length)),
+          paste0("--threads=", insert_finder_threads())), collapse = " ")
+}
+
+#' Threads of the insert finder's per-read calls (option massiveNGSpipe.insertfinder_threads, default 4)
+#'
+#' Reading and decompression stay on one thread; calls are identical for any thread count.
+#' @noRd
+insert_finder_threads <- function() {
+  t <- suppressWarnings(as.integer(getOption("massiveNGSpipe.insertfinder_threads", 4L)))
+  if (length(t) != 1L || is.na(t) || t < 1L) 1L else t
+}
+
+#' Method lines find_read_inserts() appends to a sequence-only layout
+#' @noRd
+insert_layout_sequence_method <- function(layout) {
+  cat("insert_method\tsequence\ninsert_reason\tsequence\ninsert_refinement_median_rise\t0\n",
+      file = layout, append = TRUE)
 }

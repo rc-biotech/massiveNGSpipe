@@ -169,3 +169,71 @@ test_that("genome-match gate gives genomic 'barcode' bases back and keeps a rand
   got <- it_collapsed(file.path(d, "trim", "SINGLE", "collapsed_trimmed_SRRFIX.fasta.gz"))
   expect_true(mean(names(got) %in% ins) > 0.95)
 })
+
+test_that("streamed calls (insert finder piped into trimcollapse) give the same trim as the calls file", {
+  skip_if(Sys.which("cc") == "" || Sys.which("g++") == "", "no compilers")
+  set.seed(73)
+  d <- withr::local_tempdir()
+  ins <- rep(it_random(500, 28), 4)
+  adapter <- "TGGAATTCTCGGGTGCCAAGGAACTCCAGTCAC"
+  reads <- substr(paste0(it_random(2000, 3), ins, adapter, strrep("A", 20)), 1, 50)
+  reads[1:50] <- substr(paste0("CGT", adapter, strrep("A", 30)), 1, 50)      # dimers
+  f <- it_write_fastq(reads, file.path(d, "SRRST.fastq.gz"))
+  bdt <- data.table(id = "SRRST", adapter = "passed", barcode_detected = FALSE, barcode5p_size = 0, barcode3p_size = 0)
+  ss <- data.table(Run = "SRRST", LIBRARYTYPE = "RFP")
+  withr::local_options(massiveNGSpipe.insert_trim = insert_trim_settings(list()), massiveNGSpipe.insert_reference = NULL)
+  res <- lapply(c(file = FALSE, stream = TRUE), function(stream) {
+    withr::local_options(massiveNGSpipe.insert_stream = stream)
+    od <- file.path(d, if (stream) "s" else "f"); trimmed <- file.path(od, "trim"); dir.create(trimmed, recursive = TRUE)
+    out <- insert_trim_pass(bdt, ss, od, trimmed, f)
+    list(out = out, got = it_collapsed(file.path(trimmed, "SINGLE", "collapsed_trimmed_SRRST.fasta.gz")),
+         json = jsonlite::fromJSON(file.path(trimmed, "report_SRRST.json"))$filtering_result,
+         layout = readLines(file.path(trimmed, "insert_finder", "SRRST_layout.tsv")))
+  })
+  expect_identical(res$stream$got, res$file$got)
+  expect_identical(res$stream$json, res$file$json)
+  expect_identical(res$stream$layout, res$file$layout)
+  expect_identical(res$stream$out, res$file$out)
+  expect_equal(sum(res$stream$got), length(ins) - 50)
+})
+
+test_that("trimcollapse cuts_command fails loudly when the calls command fails", {
+  skip_if(Sys.which("cc") == "", "no C compiler")
+  d <- withr::local_tempdir()
+  f <- it_write_fastq(c("AAAACCCCGGGGTTTTACGTACGTAC", "GGGGGGGGGGCCCCCCCCCCAAAAAA"), file.path(d, "SRRCC.fastq"))
+  calls <- c("id\tstart\tend\tend_lo\tend_hi\tanchor\tstatus\tstart_hi\tstart_lo\traw_length\tkeep",
+             "r1\t4\t20\t20\t20\t0\tcalled\t4\t4\t26\t1", "r2\t0\t20\t20\t20\t0\tcalled\t0\t0\t26\t1")
+  writeLines(calls, file.path(d, "c.tsv"))
+  ok <- trimcollapse_run(f, file.path(d, "a"), "disable", min.length = 10, threads = 2,
+                         cuts_command = paste("cat", shQuote(file.path(d, "c.tsv"))))
+  expect_length(it_collapsed(ok), 2L)
+  expect_error(suppressWarnings(trimcollapse_run(f, file.path(d, "b"), "disable", threads = 2,
+                                                 cuts_command = "echo broken >&2; exit 3")), "trimcollapse failed")
+  expect_error(trimcollapse_run(f, file.path(d, "c"), "disable", cuts = file.path(d, "c.tsv"), cuts_command = "true"),
+               "not both")
+})
+
+test_that("a mixed layout (every read abstains) falls back to the classic trim instead of an empty library", {
+  skip_if(Sys.which("cc") == "" || Sys.which("g++") == "", "no compilers")
+  set.seed(74)
+  d <- withr::local_tempdir()
+  n <- 4000
+  ins <- it_random(n, 30)
+  a1 <- "ATCGTAGATCGGAAGAGCACACGTCT"; a2 <- "TGGAATTCTCGGGTGCCAAGGAACTC"
+  reads <- substr(paste0(ins, ifelse(seq_len(n) %% 2 == 0, a1, a2), strrep("C", 20)), 1, 52)
+  f <- it_write_fastq(reads, file.path(d, "SRRMX.fastq.gz"))
+  lay <- file.path(d, "l.tsv")
+  find_read_inserts(f, file.path(d, "c.tsv"), lay)
+  skip_if_not(identical(unname(read_insert_layout(lay)["mixed"]), "1"), "synthetic library not called mixed")
+  trimmed <- file.path(d, "trim"); dir.create(trimmed)
+  bdt <- data.table(id = "SRRMX", adapter = a1, barcode_detected = FALSE, barcode5p_size = 0, barcode3p_size = 0)
+  ss <- data.table(Run = "SRRMX", LIBRARYTYPE = "RFP", LibraryLayout = "SINGLE")
+  withr::local_options(massiveNGSpipe.insert_trim = insert_trim_settings(list()), massiveNGSpipe.insert_reference = NULL,
+                       massiveNGSpipe.fast_trim = TRUE)
+  expect_null(suppressMessages(insert_trim_pass(bdt, ss, d, trimmed, f)))
+  out <- suppressMessages(barcode_trim_pass(bdt, ss, d, trimmed, f))
+  expect_equal(out$trim_engine, "classic")
+  expect_match(out$insert_reason, "abstain")
+  js <- jsonlite::fromJSON(file.path(trimmed, "report_SRRMX.json"))
+  expect_gt(js$summary$after_filtering$total_reads, n / 4)
+})

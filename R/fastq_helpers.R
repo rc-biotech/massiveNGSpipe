@@ -1331,7 +1331,11 @@ barcode_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir,
   # Insert finder (pipeline_config(insert_finder = "it07"), R/insert_trim.R): per-read insert boundaries for Ribo-seq
   # single-end runs without manual rows; manual tables, mate overrides and anchored fronts keep the classic trim.
   if (insert_trim_eligible(study_sample, trimmed_dir, file, file2)) {
-    return(insert_trim_pass(barcode_dt, study_sample, target_dir, trimmed_dir, file))
+    out <- insert_trim_pass(barcode_dt, study_sample, target_dir, trimmed_dir, file)
+    if (!is.null(out)) return(out)
+    # the finder abstained (mixed layout): classic trim below, recorded in the barcode table
+    barcode_dt <- data.table::copy(barcode_dt)
+    barcode_dt[, `:=`(trim_engine = "classic", insert_reason = "insert finder abstained (mixed layout or no 5' block): classic trim")]
   }
   # Classic trim: every cut passes the genome-match gate first, detector calls and barcodes_manual.csv rows alike
   # (pipeline_config(genome_match_gate, genome_match_gate_manual); trim_shift_audit_20261130: 21 of 71 manual groups

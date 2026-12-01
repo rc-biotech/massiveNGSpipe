@@ -398,12 +398,33 @@ insert_prefix_gate <- function(file, calls_file, w3, reference, work_dir) {
        cut5 = as.integer(stats::median(calls$start)), kept = mean(ok))
 }
 
+#' Does the insert finder abstain on this library? (reason, or NULL when it calls reads)
+#'
+#' A mixed layout makes every call "abstain" (insertfinder.cpp locate()); a prefix where nearly every read abstains
+#' (fixed 5' block not found) is treated the same way. Such runs get the classic trim.
+#' @noRd
+insert_prefix_abstained <- function(layout, prefix_calls, max_abstain = 0.99) {
+  if (identical(unname(layout["mixed"]), "1")) return("mixed layout")
+  st <- data.table::fread(prefix_calls, select = "status")$status
+  if (length(st) && mean(st == "abstain") >= max_abstain)
+    return(paste0(round(100 * mean(st == "abstain")), "% of prefix reads abstain"))
+  NULL
+}
+
+#' Can the full calls be streamed into trimcollapse? (sequence-only calls: no reference refinement, no pooling)
+#' @noRd
+insert_stream_possible <- function(settings, reference) {
+  isTRUE(getOption("massiveNGSpipe.insert_stream", TRUE)) && !isTRUE(settings$insert_pool) &&
+    !(isTRUE(settings$insert_refine) && !is.null(reference))
+}
+
 #' Insert-finder trim pass of one run: prefix layout, genome-match gate, full calls, per-read trim + collapse
 #'
 #' Writes the usual trim outputs (trim/report_<id>.json, trim/SINGLE/collapsed_trimmed_<id>.fasta.gz) plus
 #' trim/insert_finder/<id>_layout.tsv and <id>_genome_gate.csv. The per-read calls file is temporary.
 #' @param barcode_dt the classic detector's row (kept in classic_* columns for comparison)
-#' @return barcode_dt row describing the cuts applied
+#' @return barcode_dt row describing the cuts applied, or NULL when the insert finder abstains on the library
+#'   (\code{insert_prefix_abstained()}): the caller then uses the classic trim
 #' @noRd
 insert_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir, file,
                              settings = insert_trim_options(),
@@ -420,6 +441,13 @@ insert_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir, 
   insert_finder_call(file, file.path(tmp, "prefix_calls.tsv"), file.path(tmp, "prefix_layout.tsv"), settings, reference,
                      reads_to_process = settings$genome_match_reads)
   layout <- read_insert_layout(file.path(tmp, "prefix_layout.tsv"))
+  # The finder abstains on every read of a mixed layout (two competing 3' contexts, layout "mixed" 1; e.g.
+  # PRJNA634994, PRJNA200706, PRJNA944112): a per-read trim would drop the whole library. Classic trim instead.
+  abstained <- insert_prefix_abstained(layout, file.path(tmp, "prefix_calls.tsv"))
+  if (!is.null(abstained)) {
+    message("Insert finder abstains (", abstained, "): classic trim for ", run)
+    return(NULL)
+  }
   adapter <- unname(layout["adapter"]); if (is.na(adapter)) adapter <- ""
   w3 <- layout_int(layout, "random3") + layout_int(layout, "fixed3_width")
   gate <- "off"; g <- c("5p" = 0L, "3p" = 0L); rates_txt <- ""; guarded <- NULL; untested <- ""
@@ -450,14 +478,25 @@ insert_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir, 
   }
   # 2. full calls, then the per-read trim + collapse
   calls <- file.path(tmp, "calls.tsv"); layout_file <- file.path(tmp, "layout.tsv")
-  trim_progress_mark(trimmed_dir, run, "insert finder full")
-  insert_finder_call(file, calls, layout_file, settings, reference, guarded = guarded)
+  label <- if (grepl("^[ACGT]+$", adapter)) adapter else "disable"
+  if (insert_stream_possible(settings, reference)) {
+    # Sequence-only calls (the default) are streamed into trimcollapse: no calls TSV (1-2 GB per run) is written and
+    # read back, and the single-threaded finder runs alongside the trim + collapse instead of before it. Same calls.
+    trim_progress_mark(trimmed_dir, run, "insert finder + trim+collapse (streamed)")
+    trimcollapse_run(file, target_dir, label, min.length = settings$insert_min_length,
+                     cuts_command = insert_finder_stream_command(file, layout_file, settings$insert_sample_reads,
+                                                                 guarded, settings$insert_min_length),
+                     cuts_keep_unresolved = settings$insert_keep_unresolved)
+    insert_layout_sequence_method(layout_file)
+  } else {
+    trim_progress_mark(trimmed_dir, run, "insert finder full")
+    insert_finder_call(file, calls, layout_file, settings, reference, guarded = guarded)
+    trim_progress_mark(trimmed_dir, run, "trim+collapse")
+    trimcollapse_run(file, target_dir, label, min.length = settings$insert_min_length, cuts = calls,
+                     cuts_keep_unresolved = settings$insert_keep_unresolved)
+  }
   layout_full <- read_insert_layout(layout_file)
   file.copy(layout_file, file.path(work, paste0(id, "_layout.tsv")), overwrite = TRUE)
-  label <- if (grepl("^[ACGT]+$", adapter)) adapter else "disable"
-  trim_progress_mark(trimmed_dir, run, "trim+collapse")
-  trimcollapse_run(file, target_dir, label, min.length = settings$insert_min_length, cuts = calls,
-                   cuts_keep_unresolved = settings$insert_keep_unresolved)
   report <- jsonlite::fromJSON(file.path(trimmed_dir, paste0("report_", id, ".json")))
   before <- report$summary$before_filtering$total_reads; after <- report$summary$after_filtering$total_reads
   out <- data.table::copy(barcode_dt)

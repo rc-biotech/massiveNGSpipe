@@ -27,13 +27,16 @@
 #' @param cuts character or NULL, calls TSV of \code{\link{find_read_inserts}} for this file (one line per read, same
 #' order): each read is cut to its insert coordinates instead of front/tail/adapter trimming; \code{adapter} then
 #' only labels the report
+#' @param cuts_command character or NULL, a shell command whose standard output is the calls TSV (instead of a
+#' \code{cuts} file): it runs in one pipeline with trimcollapse (\code{set -o pipefail}; the calls are never written to
+#' disk and both programs run at the same time). Its stderr goes to the log; a failure of either program stops.
 #' @param cuts_keep_unresolved logical, with \code{cuts}: keep \code{right_unknown} reads (no 3' end seen) from their
 #' start to the raw end, as fastp keeps a read without adapter. FALSE drops them
 #' @return path of the collapsed fasta (or of \code{fastq_out}), invisibly
 #' @export
 trimcollapse_run <- function(file, output.dir, adapter, trim.front = 0, trim.tail = 0, tail_after_adapter = 0,
                              min.length = 20, quality_filtering = FALSE, reads_to_process = NULL, fastq_out = NULL,
-                             json = NULL, cuts = NULL, cuts_keep_unresolved = TRUE,
+                             json = NULL, cuts = NULL, cuts_keep_unresolved = TRUE, cuts_command = NULL,
                              threads = resource_threads("trimcollapse", getOption("massiveNGSpipe.trimcollapse_threads", min(16L, parallel::detectCores())))) {
   file <- path.expand(file); output.dir <- path.expand(output.dir)
   stopifnot(length(file) == 1, file.exists(file), is.character(adapter), length(adapter) == 1, adapter != "auto")
@@ -47,10 +50,18 @@ trimcollapse_run <- function(file, output.dir, adapter, trim.front = 0, trim.tai
             "-j", shQuote(json), "-a", adapter, "-f", trim.front, "-t", trim.tail, "--tail-after-adapter", tail_after_adapter,
             "-l", min.length, "-w", max(1L, as.integer(threads)),
             if (!quality_filtering) "-Q",
-            if (!is.null(cuts)) c("--cuts", shQuote(path.expand(cuts)), if (isTRUE(cuts_keep_unresolved)) "--cuts-keep-unresolved"),
+            if (!is.null(cuts)) c("--cuts", shQuote(path.expand(cuts))),
+            if (!is.null(cuts_command)) c("--cuts", "/dev/stdin"),
+            if ((!is.null(cuts) || !is.null(cuts_command)) && isTRUE(cuts_keep_unresolved)) "--cuts-keep-unresolved",
             if (!is.null(reads_to_process)) c("-r", format(reads_to_process, scientific = FALSE)))
   message("trimcollapse (fastp-compatible trim + collapse): ", id)
-  log <- system2(trimcollapse_binary(), args, stdout = TRUE, stderr = TRUE)
+  if (!is.null(cuts) && !is.null(cuts_command)) stop("Give cuts or cuts_command, not both")
+  log <- if (is.null(cuts_command)) {
+    system2(trimcollapse_binary(), args, stdout = TRUE, stderr = TRUE)
+  } else {
+    pipeline <- paste("set -o pipefail;", cuts_command, "|", shQuote(trimcollapse_binary()), paste(args, collapse = " "))
+    suppressWarnings(system2("bash", c("-c", shQuote(pipeline)), stdout = TRUE, stderr = TRUE))
+  }
   status <- attr(log, "status")
   if (!is.null(status) && status != 0) stop("trimcollapse failed for ", file, ":\n", paste(log, collapse = "\n"))
   if (!file.exists(out) || !file.exists(json)) stop("trimcollapse produced no output for ", file)

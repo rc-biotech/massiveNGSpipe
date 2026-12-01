@@ -2,7 +2,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <deque>
+#include <mutex>
+#include <exception>
+#include <functional>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -10,10 +17,14 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include <zlib.h>
+#ifdef HAVE_ISAL
+#include "igzip_lib.h"
+#endif
 
 using std::array;
 using std::string;
@@ -40,29 +51,124 @@ int base(char c) {
 bool id_base(char c) { return base(c) >= 0; }
 
 struct Reader {
-    gzFile file;
+    // Buffered reader: large blocks split at newlines (gzgets per line was a large share of the run time).
+    // Built with -DHAVE_ISAL, .gz input is inflated with ISA-L (as trimcollapse), several times faster than zlib.
+    gzFile file = nullptr;
     string line;
-    explicit Reader(const char *path) : file(gzopen(path, "rb")) {
+    vector<char> buf;
+    size_t pos = 0, len = 0;
+    bool eof = false;
+#ifdef HAVE_ISAL
+    FILE *raw = nullptr;
+    vector<unsigned char> in;
+    size_t ipos = 0, ilen = 0;
+    bool in_eof = false;
+    inflate_state st{};
+#endif
+    explicit Reader(const char *path) : buf(1 << 20) {
+#ifdef HAVE_ISAL
+        const size_t n = std::strlen(path);
+        if (n > 3 && std::strcmp(path + n - 3, ".gz") == 0) {
+            raw = std::fopen(path, "rb");
+            if (!raw) throw std::runtime_error("Cannot open FASTQ");
+            in.resize(1 << 22);
+            isal_inflate_init(&st);
+            st.crc_flag = ISAL_GZIP;
+            return;
+        }
+#endif
+        file = gzopen(path, "rb");
         if (!file) throw std::runtime_error("Cannot open FASTQ");
-        gzbuffer(file, 1 << 16);
+        gzbuffer(file, 1 << 17);
     }
-    ~Reader() { gzclose(file); }
+    ~Reader() {
+        if (file) gzclose(file);
+#ifdef HAVE_ISAL
+        if (raw) std::fclose(raw);
+#endif
+    }
     Reader(const Reader &) = delete;
     Reader &operator=(const Reader &) = delete;
 
+#ifdef HAVE_ISAL
+    size_t inflate_some() {
+        size_t got = 0;
+        while (got < buf.size()) {
+            if (ipos >= ilen && !in_eof) {
+                ilen = std::fread(in.data(), 1, in.size(), raw);
+                ipos = 0;
+                if (!ilen) {
+                    if (std::ferror(raw)) throw std::runtime_error("Error reading FASTQ");
+                    in_eof = true;
+                }
+            }
+            if (st.block_state == ISAL_BLOCK_FINISH) {            // next gzip member, if any
+                if (ipos >= ilen && in_eof) break;
+                isal_inflate_reset(&st);
+                st.crc_flag = ISAL_GZIP;
+            }
+            st.next_in = in.data() + ipos;
+            st.avail_in = uint32_t(ilen - ipos);
+            st.next_out = reinterpret_cast<uint8_t *>(buf.data()) + got;
+            st.avail_out = uint32_t(buf.size() - got);
+            if (isal_inflate(&st) < 0) throw std::runtime_error("Error reading FASTQ (gzip)");
+            const size_t used = (ilen - ipos) - st.avail_in;
+            ipos += used;
+            const size_t made = (buf.size() - got) - st.avail_out;
+            got += made;
+            if (!made && !used && in_eof) {
+                if (st.block_state != ISAL_BLOCK_FINISH) throw std::runtime_error("Error reading FASTQ (truncated gzip)");
+                break;
+            }
+        }
+        return got;
+    }
+#endif
+    bool fill() {
+        if (eof) return false;
+#ifdef HAVE_ISAL
+        if (raw) {
+            const size_t got = inflate_some();
+            if (!got) { eof = true; return false; }
+            pos = 0;
+            len = got;
+            return true;
+        }
+#endif
+        const int got = gzread(file, buf.data(), unsigned(buf.size()));
+        if (got < 0) throw std::runtime_error("Error reading FASTQ");
+        if (got == 0) {
+            int err = Z_OK;
+            gzerror(file, &err);
+            if (err != Z_OK && err != Z_BUF_ERROR) throw std::runtime_error("Error reading FASTQ");
+            if (!gzeof(file)) throw std::runtime_error("Error reading FASTQ");
+            eof = true;
+            return false;
+        }
+        pos = 0;
+        len = size_t(got);
+        return true;
+    }
     bool get_line() {
         line.clear();
-        char chunk[4096];
-        while (gzgets(file, chunk, sizeof chunk)) {
-            line += chunk;
-            if (line.back() == '\n') {
-                line.pop_back();
+        bool any = false;
+        for (;;) {
+            if (pos == len && !fill()) break;
+            any = true;
+            const char *start = buf.data() + pos;
+            const void *nl = std::memchr(start, '\n', len - pos);
+            if (nl) {
+                const size_t n = size_t(static_cast<const char *>(nl) - start);
+                line.append(start, n);
+                pos += n + 1;
                 if (!line.empty() && line.back() == '\r') line.pop_back();
                 return true;
             }
+            line.append(start, len - pos);
+            pos = len;
         }
-        if (!gzeof(file)) throw std::runtime_error("Error reading FASTQ");
-        return !line.empty();
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        return any && !line.empty();
     }
     bool read(string &id, string &seq) {
         if (!get_line()) return false;
@@ -988,16 +1094,26 @@ void write_layout(std::ostream &out, const Layout &layout) {
 int main(int argc, char **argv) {
     try {
         int min_insert = 19;
+        int threads = 1;
         constexpr string_view min_arg = "--min-insert=";
-        const string_view last(argv[argc - 1]);
-        if (last.substr(0, min_arg.size()) == min_arg) {
-            min_insert = std::stoi(string(last.substr(min_arg.size())));
-            if (min_insert < 1) throw std::runtime_error("Invalid minimum insert width");
+        constexpr string_view threads_arg = "--threads=";
+        // trailing options, any order: --min-insert=N --threads=N
+        while (argc > 1) {
+            const string_view last(argv[argc - 1]);
+            if (last.substr(0, min_arg.size()) == min_arg) {
+                min_insert = std::stoi(string(last.substr(min_arg.size())));
+                if (min_insert < 1) throw std::runtime_error("Invalid minimum insert width");
+            } else if (last.substr(0, threads_arg.size()) == threads_arg) {
+                threads = std::stoi(string(last.substr(threads_arg.size())));
+                if (threads < 1) throw std::runtime_error("Invalid thread count");
+            } else {
+                break;
+            }
             --argc;
         }
         if (argc != 5 && argc != 8) throw std::runtime_error(
             "Usage: insertfinder INPUT.fastq[.gz] SAMPLE_READS MAX_READS LAYOUT.tsv"
-            " [GUARDED_ADAPTER GUARDED_FRONT GUARDED_TAIL] [--min-insert=N]");
+            " [GUARDED_ADAPTER GUARDED_FRONT GUARDED_TAIL] [--min-insert=N] [--threads=N]");
         GuardedLayout guard{};
         if (argc == 8) {
             guard = {string(argv[5]) == "-" ? "" : argv[5], std::stoi(argv[6]), std::stoi(argv[7])};
@@ -1031,21 +1147,124 @@ int main(int argc, char **argv) {
                    << "\nguarded_tail\t" << guard.tail << '\n';
         report.close();
         if (!report) throw std::runtime_error("Cannot write layout report");
-        std::ios::sync_with_stdio(false);
-        std::cout << "id\tstart\tend\tend_lo\tend_hi\tanchor\tstatus\tstart_hi\tstart_lo\traw_length\tkeep\n";
+        // Calls: reads in batches; each batch is called and formatted on `threads` threads (the calls are pure
+        // functions of the read and the learned layout), then written in input order. Output identical for any
+        // thread count.
+        std::fflush(stdout);
+        if (std::fputs("id\tstart\tend\tend_lo\tend_hi\tanchor\tstatus\tstart_hi\tstart_lo\traw_length\tkeep\n",
+                       stdout) < 0) throw std::runtime_error("Cannot write insert calls");
         Reader reader(argv[1]);
-        for (long i = 0; (limit == 0 || i < limit) && reader.read(id, seq); ++i) {
-            auto call = locate(seq, layout);
-            if (argc == 8) call = locate_guarded(seq, layout, guard, call);
-            call = apply_sample(seq, reader.line, layout, recipe, evidence, call);
-            const string_view status(call.status);
-            const bool keep = (status == "called" || status == "ambiguous") &&
-                              call.start >= 0 && call.end - call.start >= min_insert;
-            std::cout << id << '\t' << call.start << '\t' << call.end << '\t'
-                      << call.lo << '\t' << call.hi << '\t' << call.anchor << '\t'
-                      << call.status << '\t' << call.start_hi << '\t' << call.start_lo << '\t' << seq.size() << '\t' << keep << '\n';
+        constexpr size_t batch = 1 << 16;
+        struct Batch { vector<string> ids, seqs, quals, outs; size_t n = 0; };
+        array<Batch, 2> sets;
+        for (auto &set : sets) {
+            set.ids.resize(batch); set.seqs.resize(batch); set.quals.resize(batch); set.outs.resize(batch);
         }
-        if (!std::cout) throw std::runtime_error("Cannot write insert calls");
+        long done = 0;
+        bool more = true;
+        // Reading (decompression + parsing) of the next batch overlaps calling and writing the current one.
+        auto fill = [&](Batch &set) {
+            set.n = 0;
+            while (set.n < batch && (limit == 0 || done < limit) && reader.read(set.ids[set.n], set.seqs[set.n])) {
+                set.quals[set.n].swap(reader.line);
+                ++set.n;
+                ++done;
+            }
+            more = set.n == batch && (limit == 0 || done < limit);
+        };
+        auto work = [&](Batch &set, size_t from, size_t to) {
+            char row[256];
+            for (size_t k = from; k < to; ++k) {
+                const string &read = set.seqs[k];
+                auto call = locate(read, layout);
+                if (recipe) call = locate_guarded(read, layout, guard, call);
+                call = apply_sample(read, set.quals[k], layout, recipe, evidence, call);
+                const string_view status(call.status);
+                const bool keep = (status == "called" || status == "ambiguous") &&
+                                  call.start >= 0 && call.end - call.start >= min_insert;
+                const int w = std::snprintf(row, sizeof row, "\t%d\t%d\t%d\t%d\t%d\t%s\t%d\t%d\t%zu\t%d\n",
+                                            call.start, call.end, call.lo, call.hi, call.anchor, call.status,
+                                            call.start_hi, call.start_lo, read.size(), int(keep));
+                set.outs[k].assign(set.ids[k]);
+                set.outs[k].append(row, size_t(w));
+            }
+        };
+        // Writing runs in its own thread behind a bounded queue: when the calls go into a pipe (trimcollapse
+        // --cuts /dev/stdin), calling continues while the consumer is busy instead of both taking turns.
+        std::mutex queue_mutex;
+        std::condition_variable queue_ready, queue_space;
+        std::deque<vector<string>> written;
+        constexpr size_t max_queued = 16;
+        bool finished = false, write_failed = false;
+        std::thread writer([&] {
+            for (;;) {
+                vector<string> rows;
+                {
+                    std::unique_lock<std::mutex> lock(queue_mutex);
+                    queue_ready.wait(lock, [&] { return !written.empty() || finished; });
+                    if (written.empty()) return;
+                    rows = std::move(written.front());
+                    written.pop_front();
+                }
+                queue_space.notify_one();
+                bool ok = true;
+                for (const auto &row : rows)
+                    if (std::fwrite(row.data(), 1, row.size(), stdout) != row.size()) { ok = false; break; }
+                if (!ok) {
+                    std::lock_guard<std::mutex> lock(queue_mutex);
+                    write_failed = true;
+                    queue_space.notify_all();
+                    return;
+                }
+            }
+        });
+        auto stop_writer = [&] {
+            {
+                std::lock_guard<std::mutex> lock(queue_mutex);
+                finished = true;
+            }
+            queue_ready.notify_one();
+            if (writer.joinable()) writer.join();
+        };
+        try {
+        fill(sets[0]);
+        for (int cur = 0; sets[cur].n; cur ^= 1) {
+            Batch &set = sets[cur];
+            Batch &next = sets[cur ^ 1];
+            next.n = 0;
+            std::thread reading;
+            std::exception_ptr read_error;
+            if (more) reading = std::thread([&] { try { fill(next); } catch (...) { read_error = std::current_exception(); } });
+            const size_t n = set.n;
+            const size_t t = std::min<size_t>(size_t(threads), (n + 4095) / 4096);
+            if (t <= 1) {
+                work(set, 0, n);
+            } else {
+                vector<std::thread> pool;
+                const size_t step = (n + t - 1) / t;
+                for (size_t from = 0; from < n; from += step)
+                    pool.emplace_back(work, std::ref(set), from, std::min(n, from + step));
+                for (auto &th : pool) th.join();
+            }
+            set.outs.resize(n);
+            {
+                std::unique_lock<std::mutex> lock(queue_mutex);
+                queue_space.wait(lock, [&] { return written.size() < max_queued || write_failed; });
+                if (write_failed) throw std::runtime_error("Cannot write insert calls");
+                written.push_back(std::move(set.outs));
+            }
+            queue_ready.notify_one();
+            set.outs.assign(batch, string());
+            if (reading.joinable()) reading.join();
+            if (read_error) std::rethrow_exception(read_error);
+        }
+        } catch (...) {
+            stop_writer();
+            throw;
+        }
+        stop_writer();
+        if (write_failed) throw std::runtime_error("Cannot write insert calls");
+        if (std::fflush(stdout) != 0) throw std::runtime_error("Cannot write insert calls");
         return 0;
     } catch (const std::exception &error) {
         std::cerr << "insertfinder: " << error.what() << '\n';
