@@ -21,12 +21,18 @@ install_cli <- function(dest = "~/.local/bin", name = "mngsp", overwrite = FALSE
   dest <- path.expand(dest)
   dir.create(dest, recursive = TRUE, showWarnings = FALSE)
   link <- file.path(dest, name)
-  if (file.exists(link) || nzchar(Sys.readlink(link))) {
+  # Sys.readlink() gives "" for a regular file and NA for a missing path (nzchar(NA) is TRUE)
+  target <- Sys.readlink(link)
+  is_link <- !is.na(target) && nzchar(target)
+  if (is_link || file.exists(link)) {
     if (identical(normalizePath(link, mustWork = FALSE), normalizePath(src))) {
       message(link, " already points to ", src); return(invisible(link))
     }
+    if (!is_link && dir.exists(link)) stop(link, " is a directory; remove it or choose another name")
     if (!overwrite) stop(link, " exists; use overwrite = TRUE to replace it")
     unlink(link)
+    left <- Sys.readlink(link)
+    if (file.exists(link) || (!is.na(left) && nzchar(left))) stop("could not remove ", link)
   }
   if (!file.symlink(src, link)) stop("could not create ", link)
   on_path <- normalizePath(dest) %in% normalizePath(strsplit(Sys.getenv("PATH"), ":")[[1]], mustWork = FALSE)
