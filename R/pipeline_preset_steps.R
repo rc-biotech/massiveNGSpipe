@@ -621,7 +621,10 @@ pipeline_merge_org <- function(config, pipelines = pipeline_init_all(config, onl
         stopifnot(identical(normalizePath(libFolder(df_unique_merged)), normalizePath(out_dirs[["unique"]])))
         formats$unique <- function() make_additional_formats_internal(df_unique_merged[1, ], parallel = parallel_mappers)
       }
-      run_forked(formats, parallel = parallel_mappers && length(formats) > 1)
+      # ofst_derive (ORFik) is OpenMP: in a child forked after this process used OpenMP (fst, data.table) libgomp
+      # waits forever for the parent's pool threads (all threads in futex_wait, 0% CPU). The one-pass derive runs
+      # multi-threaded itself, so the branches then run one after the other here; the fallback steps still fork.
+      run_forked(formats, parallel = parallel_mappers && length(formats) > 1 && !derive_master_available())
     }
     if (length(input_inventory)) {
       inventory <- rbindlist(input_inventory, use.names = TRUE)
@@ -804,10 +807,10 @@ make_additional_formats_internal <- function(df, libtype_df_ref =
 #'  without ofst_derive, several libraries, not sorted point data, unstranded, or an error)
 #' @noRd
 derive_master_formats <- function(df) {
-  if (!isTRUE(getOption("massiveNGSpipe.ofst_derive", TRUE)) || nrow(df) != 1) return(FALSE)
-  derive <- tryCatch(utils::getFromNamespace("ofst_derive_experiment", "ORFik"), error = function(e) NULL)
-  if (is.null(derive)) return(FALSE)
-  th <- derive_threads_dynamic()
+  if (!derive_master_available() || nrow(df) != 1) return(FALSE)
+  derive <- utils::getFromNamespace("ofst_derive_experiment", "ORFik")
+  # OpenMP teams of > 1 thread deadlock in a forked child (libgomp is not fork-safe): one thread there
+  th <- if (in_forked_child()) 1L else derive_threads_dynamic()
   old_opt <- options(ORFik.derive_threads = th); on.exit(options(old_opt), add = TRUE)
   t0 <- Sys.time()
   res <- tryCatch(derive(df), error = function(e) {
@@ -818,6 +821,19 @@ derive_master_formats <- function(df) {
   message("- covRle, covRleList, bigWig & count tables: one pass (ofst_derive, ", th, " threads, ",
           round(as.numeric(difftime(Sys.time(), t0, units = "mins")), 1), " min)")
   TRUE
+}
+
+#' TRUE when the one-pass ofst_derive path is enabled and the loaded ORFik has it
+#' @noRd
+derive_master_available <- function() {
+  isTRUE(getOption("massiveNGSpipe.ofst_derive", TRUE)) &&
+    !is.null(tryCatch(utils::getFromNamespace("ofst_derive_experiment", "ORFik"), error = function(e) NULL))
+}
+
+#' TRUE inside a process forked by parallel::mcparallel / mclapply / BiocParallel::MulticoreParam
+#' @noRd
+in_forked_child <- function() {
+  isTRUE(tryCatch(utils::getFromNamespace("isChild", "parallel")(), error = function(e) FALSE))
 }
 
 #' Thread count for ofst_derive that keeps the server responsive
@@ -864,13 +880,34 @@ master_bigwig <- function(df, parallel = TRUE) {
 #' Run independent functions in forked processes (or in sequence) and fail if any failed
 #' @param funs named list of functions without arguments
 #' @param parallel logical, FALSE runs them in order in this process
+#' @param timeout seconds to wait for all children (option \code{massiveNGSpipe.fork_timeout}, default Inf =
+#'  wait forever). On timeout the children and their descendants are killed and an error is raised, so a fork
+#'  deadlock fails instead of hanging.
 #' @return list of results
 #' @noRd
-run_forked <- function(funs, parallel = TRUE) {
+run_forked <- function(funs, parallel = TRUE, timeout = getOption("massiveNGSpipe.fork_timeout", Inf)) {
   if (!parallel || .Platform$OS.type == "windows") return(lapply(funs, function(f) f()))
   # results are wrapped in a list so that a function returning NULL is not mistaken for a killed process
   jobs <- lapply(funs, function(f) parallel::mcparallel(list(f()), mc.set.seed = FALSE))
-  res <- lapply(jobs, function(j) parallel::mccollect(j, wait = TRUE)[[1]])
+  if (is.finite(timeout)) {
+    pids <- vapply(jobs, function(j) as.integer(j$pid), integer(1))
+    res <- vector("list", length(jobs)); names(res) <- names(funs); got <- logical(length(jobs))
+    deadline <- Sys.time() + timeout
+    while (!all(got)) {
+      left <- as.numeric(difftime(deadline, Sys.time(), units = "secs"))
+      if (left <= 0) {
+        kill_process_trees(pids[!got])
+        # read the closed pipes so that parallel forgets the killed children
+        tryCatch(suppressWarnings(parallel::mccollect(jobs[!got], wait = TRUE)), error = function(e) NULL)
+        for (p in pids) tryCatch(suppressWarnings(sys::exec_status(p, wait = TRUE)), error = function(e) NULL)
+        reap_zombie_children()
+        stop("forked job '", names(funs)[!got][1], "' did not finish within ", timeout,
+             " s (killed; fork deadlock?)")
+      }
+      r <- parallel::mccollect(jobs[!got], wait = FALSE, timeout = min(left, 2))
+      for (p in names(r)) { i <- match(as.integer(p), pids); res[i] <- list(r[[p]]); got[i] <- TRUE }
+    }
+  } else res <- lapply(jobs, function(j) parallel::mccollect(j, wait = TRUE)[[1]])
   # mccollect does not reap after a callr call in this process, and it returns once the result is read, possibly
   # before the child has exited: wait for our own children (ECHILD = already reaped), then reap any others
   for (j in jobs) tryCatch(suppressWarnings(sys::exec_status(j$pid, wait = TRUE)), error = function(e) NULL)

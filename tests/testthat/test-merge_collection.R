@@ -6,6 +6,8 @@ skip_on_os("windows")
 fake_organism <- function(env = parent.frame()) {
   root <- tempfile("mergeworld"); dir.create(root)
   withr::defer(unlink(root, recursive = TRUE), envir = env)
+  # a fork deadlock must fail the test, not hang the suite (run_forked kills its children after this many seconds)
+  withr::local_options(list(massiveNGSpipe.fork_timeout = 600), .local_envir = env)
   bam <- file.path(root, "bam"); exp_dir <- file.path(root, "exp"); dir.create(bam); dir.create(exp_dir)
   testthat::local_mocked_bindings(config = function(...) c(exp = exp_dir, bam = bam, ref = root, fastq = root),
                                   .package = "ORFik", .env = env)
@@ -138,4 +140,20 @@ test_that("run_forked returns results in order, keeps NULL results and propagate
   expect_identical(r, list(a = 1, b = NULL, c = "x"))
   expect_identical(run_forked(list(a = function() 1, b = function() NULL), parallel = FALSE), list(a = 1, b = NULL))
   expect_error(run_forked(list(ok = function() 1, bad = function() stop("boom")), parallel = TRUE), "bad.*boom")
+})
+
+test_that("run_forked kills children that do not finish within the timeout instead of hanging", {
+  skip_if_not(dir.exists("/proc"))
+  t0 <- Sys.time()
+  expect_error(run_forked(list(fast = function() 1, stuck = function() Sys.sleep(120)), parallel = TRUE, timeout = 3),
+               "stuck.*did not finish within 3 s")
+  expect_lt(as.numeric(difftime(Sys.time(), t0, units = "secs")), 60)
+  expect_identical(run_forked(list(a = function() 1, b = function() NULL), parallel = TRUE, timeout = 60),
+                   list(a = 1, b = NULL))
+  expect_error(run_forked(list(bad = function() stop("boom")), parallel = TRUE, timeout = 60), "bad.*boom")
+})
+
+test_that("in_forked_child() is TRUE only in forked children (ofst_derive then runs single-threaded)", {
+  expect_false(in_forked_child())
+  expect_true(run_forked(list(a = function() in_forked_child()), parallel = TRUE)$a)
 })

@@ -31,3 +31,28 @@ reap_zombie_children <- function(keep = integer()) {
   }
   invisible(n)
 }
+
+#' Kill processes and all their descendants (SIGKILL), e.g. hung forked children
+#' @param pids integer, root pids (normally children of this process)
+#' @return integer, killed pids (invisibly)
+#' @noRd
+kill_process_trees <- function(pids) {
+  pids <- as.integer(pids[!is.na(pids)])
+  if (!length(pids) || .Platform$OS.type == "windows") return(invisible(integer()))
+  if (dir.exists("/proc")) {
+    ppid <- vapply(Sys.glob("/proc/[0-9]*/stat"), function(st) {
+      s <- tryCatch(suppressWarnings(readLines(st, warn = FALSE)), error = function(e) character())
+      if (!length(s)) return(c(NA_integer_, NA_integer_))
+      c(as.integer(sub(" .*", "", s[1])), as.integer(strsplit(sub("^.*\\) ", "", s[1]), " ", fixed = TRUE)[[1]][2]))
+    }, integer(2))
+    all <- pids; repeat {
+      add <- setdiff(ppid[1, ppid[2, ] %in% all], all)
+      if (!length(add)) break
+      all <- c(all, add)
+    }
+    pids <- all
+  }
+  pids <- setdiff(pids, Sys.getpid())
+  tools::pskill(rev(pids), tools::SIGKILL)
+  invisible(pids)
+}

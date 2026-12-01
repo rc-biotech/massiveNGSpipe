@@ -25,8 +25,8 @@ legacy_pages <- function(cov, runs, si, dir, tile) {
   dir.create(dir, showWarnings = FALSE)
   covs <- lapply(cov, ORFik:::read_RDSQS)
   fp <- file.path(dir, c("fwd.qs", "rev.qs"))
-  fl <- lapply(covs, f); attr(fl, "strand") <- "+"; qs2::qs_save(fl, fp[1])
-  rl <- lapply(covs, r); attr(rl, "strand") <- "-"; qs2::qs_save(rl, fp[2])
+  fl <- lapply(covs, ORFik::f); attr(fl, "strand") <- "+"; qs2::qs_save(fl, fp[1])
+  rl <- lapply(covs, ORFik::r); attr(rl, "strand") <- "-"; qs2::qs_save(rl, fp[2])
   pt <- megafst_page_table(si, tile, dir); chrs <- unique(pt$chr)
   for (p in fp) save_coverage_tiles(p, chrs, GenomeInfoDb::seqlengths(si)[chrs], dir, tile, runs,
                                     verbose = FALSE, remake = TRUE, BPPARAM = NULL)
@@ -111,7 +111,7 @@ test_that("megacovrle_update caches by Run", {
   expect_identical(megacovrle_update(runs, cov, mc), "none")
   fw <- qs2::qs_read(mc[1])
   expect_identical(names(fw), runs)
-  expect_identical(fw[["SRR2"]], f(ORFik:::read_RDSQS(cov[2])))
+  expect_identical(fw[["SRR2"]], ORFik::f(ORFik:::read_RDSQS(cov[2])))
   expect_identical(megacovrle_update(runs[-1], cov[-1], mc), "incremental")
   expect_identical(names(qs2::qs_read(mc[2])), runs[-1])
 })
@@ -122,14 +122,14 @@ test_that("megacovrle_update adopts pre-caching unnamed files, names them on nex
   csv <- file.path(dir, "collection.csv"); writeLines("x", csv)
   covs <- lapply(cov, ORFik:::read_RDSQS)
   Sys.sleep(1.1)
-  qs2::qs_save(lapply(covs, f), mc[1]); qs2::qs_save(lapply(covs, r), mc[2])   # legacy: unnamed
+  qs2::qs_save(lapply(covs, ORFik::f), mc[1]); qs2::qs_save(lapply(covs, ORFik::r), mc[2])   # legacy: unnamed
   expect_identical(megacovrle_update(runs, cov, mc, collection_csv = csv), "adopted")
   expect_identical(megacovrle_update(runs, cov, mc, collection_csv = csv), "none")
   cov4 <- fake_covrle_files(dir, "SRR4", seed = 9)
   expect_identical(megacovrle_update(c(runs, "SRR4"), c(cov, cov4), mc, collection_csv = csv), "incremental")
   fw <- qs2::qs_read(mc[1])
   expect_identical(names(fw), c(runs, "SRR4"))
-  expect_identical(unname(fw[1:3]), unname(lapply(covs, f)))
+  expect_identical(unname(fw[1:3]), unname(lapply(covs, ORFik::f)))
 })
 
 test_that("pre-caching pages holding a subset of libraries are adopted and extended", {
