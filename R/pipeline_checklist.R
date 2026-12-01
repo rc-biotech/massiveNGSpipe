@@ -416,7 +416,15 @@ pipeline_checklist <- function(pipelines, config, print = TRUE, run_status = NUL
       failed <- vapply(candidates, function(e) !is.null(experiment_error_message(config, e)), logical(1))
       if (any(!failed)) candidates <- candidates[!failed]
       if (!is.na(marker_step)) {
-        started <- vapply(candidates, function(e) n_samples_done(config, marker_step, e) > 0, logical(1))
+        # trim: runs in flight (progress files of R/trim_progress.R) count as started, with their phase and liveness
+        inflight <- if (stage_name == "pipe_trim_collapse") stats::setNames(lapply(candidates, function(e) {
+          conf <- experiment_conf(pipelines, e)
+          if (is.null(conf)) NULL else
+            tryCatch(trim_progress_read(file.path(conf["bam"], "trim"), exclude = samples_done(config, "trim", e)),
+                     error = function(e) NULL)
+        }), candidates) else list()
+        started <- vapply(candidates, function(e) n_samples_done(config, marker_step, e) > 0 ||
+                            NROW(inflight[[e]]) > 0, logical(1))
         if (any(started)) {
           # Real per-sample evidence this stage's own processing began
           # for this candidate -- genuinely active (or, if it then
@@ -428,6 +436,7 @@ pipeline_checklist <- function(pipelines, config, print = TRUE, run_status = NUL
             active_done <- n_samples_done(config, marker_step, active_experiment)
             active_total <- unname(sample_totals[active_experiment])
             state <- "running"
+            active_phase <- trim_progress_label(inflight[[candidate]])
           }
         } else if (n_done > 0) {
           # A marker_step exists for this stage, but no per-sample
@@ -474,6 +483,12 @@ pipeline_checklist <- function(pipelines, config, print = TRUE, run_status = NUL
           }
         }
       }
+    }
+
+    # "active" is only the first study not done for this stage: say so when the stage's worker process is gone
+    if (state == "running" && is.na(active_phase)) {
+      gone <- tryCatch(stage_worker_gone_note(config, stage_name), error = function(e) NA_character_)
+      if (!is.na(gone)) active_phase <- gone
     }
 
     rate_label <- stage_progress_rate_label(stage_name, marker_step, state, config,
@@ -801,8 +816,9 @@ format_checklist <- function(tab) {
         # studies has shown per-sample evidence yet) -- the real total
         # sample count is shown as context, not a fabricated progress
         # fraction.
-        sprintf(" -- active: %s (%d samples, no per-sample progress tracked for this stage%s)",
-                row$active_experiment, row$active_total, rate_suffix)
+        phase <- if ("active_phase" %in% names(tab) && !is.na(row$active_phase)) paste0(", ", row$active_phase) else ""
+        sprintf(" -- active: %s (%d samples, no per-sample progress tracked for this stage%s%s)",
+                row$active_experiment, row$active_total, phase, rate_suffix)
       }
     } else if (row$state == "running") {
       sprintf(" -- active (no per-sample detail available for this stage%s)", rate_suffix)

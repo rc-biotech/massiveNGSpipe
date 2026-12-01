@@ -78,6 +78,7 @@ trim_sample_detect <- function(ctx, i) {
   study_sample <- ctx$runs[i]
   run <- study_sample$Run
   message(run)
+  trim_progress_mark(ctx$trimmed_dir, run, "detect")   # checklist: per-run phase + pid liveness (R/trim_progress.R)
   filenames <- ctx$all_files[[i]]
   assert_base_space_fastq(filenames[!is.na(filenames)], run)
   single_end <- is.na(filenames[2])
@@ -119,6 +120,7 @@ trim_sample_finish <- function(ctx, i, det) {
   study_sample <- ctx$runs[i]
   run <- study_sample$Run
   config <- ctx$config; experiment <- ctx$experiment; trimmed_dir <- ctx$trimmed_dir; target_dir <- ctx$target_dir
+  trim_progress_mark(trimmed_dir, run, "trim pass")
   filenames <- ctx$all_files[[i]]
   single_end <- is.na(filenames[2])
   file <- filenames[1]

@@ -415,6 +415,7 @@ insert_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir, 
   tmp <- tempfile(paste0(id, "_"), tmpdir = work)
   dir.create(tmp); on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
   message("Insert finder (it07", if (settings$insert_refine) " + refine", if (settings$insert_pool) " + pool", "): ", run)
+  trim_progress_mark(trimmed_dir, run, "insert finder prefix")
   # 1. layout and calls on a prefix: what the full pass will do, for the gate
   insert_finder_call(file, file.path(tmp, "prefix_calls.tsv"), file.path(tmp, "prefix_layout.tsv"), settings, reference,
                      reads_to_process = settings$genome_match_reads)
@@ -428,6 +429,7 @@ insert_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir, 
       gate <- "no_reference"
       message("Genome-match gate: no compact reference for this organism, gate skipped")
     } else {
+      trim_progress_mark(trimmed_dir, run, "genome gate")
       pg <- insert_prefix_gate(file, file.path(tmp, "prefix_calls.tsv"), w3, reference, tmp)
       cut5 <- pg$cut5
       g <- genome_gate_widths(pg$rates, settings$genome_match_max_rate)
@@ -448,10 +450,12 @@ insert_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir, 
   }
   # 2. full calls, then the per-read trim + collapse
   calls <- file.path(tmp, "calls.tsv"); layout_file <- file.path(tmp, "layout.tsv")
+  trim_progress_mark(trimmed_dir, run, "insert finder full")
   insert_finder_call(file, calls, layout_file, settings, reference, guarded = guarded)
   layout_full <- read_insert_layout(layout_file)
   file.copy(layout_file, file.path(work, paste0(id, "_layout.tsv")), overwrite = TRUE)
   label <- if (grepl("^[ACGT]+$", adapter)) adapter else "disable"
+  trim_progress_mark(trimmed_dir, run, "trim+collapse")
   trimcollapse_run(file, target_dir, label, min.length = settings$insert_min_length, cuts = calls,
                    cuts_keep_unresolved = settings$insert_keep_unresolved)
   report <- jsonlite::fromJSON(file.path(trimmed_dir, paste0("report_", id, ".json")))

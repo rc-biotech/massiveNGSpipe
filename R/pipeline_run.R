@@ -171,10 +171,10 @@ stage_heartbeat_write <- function(config, stage_name, phase, round, steps_done, 
     pending <- exps[!exp_done]
     study <- if (k > 0 && length(pending)) pending[1] else ""
     txt <- sprintf(paste0('{"stage": "%s", "pid": %d, "phase": "%s", "round": %d, "study": "%s", ',
-                          '"done": %d, "total": %d, "time": %.3f, "time_utc": "%s"}'),
+                          '"done": %d, "total": %d, "time": %.3f, "time_utc": "%s", "host": "%s"}'),
                    stage_name, Sys.getpid(), phase, as.integer(round), gsub('["\\\\]', "", study),
                    sum(exp_done), length(exp_done), as.numeric(Sys.time()),
-                   format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"))
+                   format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"), Sys.info()[["nodename"]])
     f <- file.path(d, paste0(stage_name, ".json"))
     tmp <- paste0(f, ".tmp", Sys.getpid())
     writeLines(txt, tmp)

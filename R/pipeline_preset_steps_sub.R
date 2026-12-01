@@ -210,6 +210,7 @@ pipeline_trim <- function(pipeline, config, pipelines = list(pipeline)) {
         check_too_few_reads(conf["bam"], trimmed_dir, config$min_raw_reads_pshift)
 
         set_flag(config, "trim", conf["exp"])
+        trim_progress_clear(trimmed_dir)
         if (config$delete_raw_files && length(all_files) > 0) fs::file_delete(unlist(all_files))
     }
 }
