@@ -1155,16 +1155,19 @@ end_barcode_policy_v32 <- function(seq_call, sig, side, max_k, short_tag = 5L, s
   k_sig <- if (sig_called) as.integer(sig$k) else NA_integer_
   if (!is.na(k_sig) && (k_sig < 1L || k_sig > max_k)) k_sig <- NA_integer_
   win <- if (!is.null(sig) && "window" %in% names(sig)) as.numeric(sig$window) else NA_real_
+  # share of reads carrying a k nt tag: the window (e in k-2 .. k) misses reads whose alignment extends into the tag by
+  # more than min(k - 1, 2) chance matches (probability 4^-(min(k - 1, 2) + 1): 25% at k = 1, 6% at k = 2)
+  carry <- function(k) win / (1 - 4^-(min(k - 1L, 2L) + 1L))
   stable <- if (!is.null(sig) && "stable" %in% names(sig)) sig$stable else NA
   # one read length (fixed-length or pre-trimmed reads): stability across read lengths cannot be tested
   if (isTRUE(unstratified_ok) && !is.null(sig) && is.na(stable) && isTRUE(sig$strata_tested <= 1L)) stable <- TRUE
   agree <- function(k) !is.na(k_sig) && k_sig >= k && k_sig <= k + agree_tolerance
-  strict <- function(k) agree(k) && isTRUE(win >= strict_share) && isTRUE(stable)
+  strict <- function(k) agree(k) && isTRUE(carry(k) >= strict_share) && isTRUE(stable)
   strict_why <- function(k) {
     if (is.null(sig)) return("no alignment signature")
     if (is.na(k_sig)) return(paste0("signature has no call (", sig$reason, ")"))
     if (!agree(k)) return(paste0("signature k ", k_sig, " != ", k))
-    if (!isTRUE(win >= strict_share)) return(paste0(round(100 * win), "% of reads carry it < ", 100 * strict_share, "%"))
+    if (!isTRUE(carry(k) >= strict_share)) return(paste0(round(100 * carry(k)), "% of reads carry it < ", 100 * strict_share, "%"))
     "signature not stable across read-length strata"
   }
   k <- 0L; why <- ""
@@ -1177,7 +1180,7 @@ end_barcode_policy_v32 <- function(seq_call, sig, side, max_k, short_tag = 5L, s
       why <- paste0(why, "supported boundary, ", k, " nt >= ", short_tag)
       if (!is.na(k_sig) && k_sig != k) review <- c(review, paste0("v3.2: signature calls ", k_sig, " nt, templating ", k))
     } else if (strict(k)) {
-      why <- paste0(why, "short tag ", k, " nt confirmed (templating + signature agree, ", round(100 * win),
+      why <- paste0(why, "short tag ", k, " nt confirmed (templating + signature agree, ", round(100 * carry(k)),
                     "% of reads, stable)")
     } else {
       why <- paste0("short tag ", k, " nt not confirmed: ", strict_why(k), ": not cut")

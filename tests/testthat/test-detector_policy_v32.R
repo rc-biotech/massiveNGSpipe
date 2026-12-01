@@ -64,6 +64,9 @@ test_that("v3.2 short tags (< 5 nt): cut only when kappa and signature agree, mo
                    strata_tested = 3L), "5p", 18L, quiet = TRUE, unstratified_ok = TRUE)), 0L)
   expect_identical(pol(seq_call(0, 3, "supported"), sig_row(3, call = FALSE)), 0L)
   expect_identical(pol(seq_call(0, 1, "supported"), sig_row(1)), 1L)
+  # carry share corrected for chance extension: a 1 nt tag in 75% of the reads shows 56% at e = 1 (cut); 30%: not
+  expect_identical(pol(seq_call(0, 1, "supported"), sig_row(1, window = 0.56)), 1L)
+  expect_identical(pol(seq_call(0, 1, "supported"), sig_row(1, window = 0.23)), 0L)
   # kappa untestable: a short signature call alone is not enough; a short fixed run needs the signature
   expect_identical(pol(seq_call(0, 0, "unknown_length"), sig_row(3)), 0L)
   expect_identical(pol(seq_call(3, 0, "too_few_pairs"), sig_row(3)), 3L)
