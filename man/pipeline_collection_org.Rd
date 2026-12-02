@@ -12,7 +12,8 @@ pipeline_collection_org(
   done_organisms = unique(names(done_experiments)),
   path_suffix = "",
   BPPARAM = MulticoreParam(workers = resource_threads("collection", bpparam()$workers),
-    exportglobals = FALSE, log = FALSE, force.GC = FALSE, fallback = T)
+    exportglobals = FALSE, log = FALSE, force.GC = FALSE, fallback = T),
+  count_tables = TRUE
 )
 }
 \arguments{
@@ -30,6 +31,10 @@ unique(names(done_experiments))}
 
 \item{path_suffix}{character, default "". Add suffix to saved experiment name,
 like a date to seperate version.}
+
+\item{count_tables}{logical, default TRUE. Also column-bind the study count tables into the collection's
+QC_STATS. FALSE writes only the collection experiment, e.g. to start the per-library caches of a side-by-side
+build (megafst, frames, motifs) before the studies' count tables are final; rerun with TRUE later.}
 }
 \value{
 invisible(NULL)

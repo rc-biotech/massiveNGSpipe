@@ -157,3 +157,18 @@ test_that("in_forked_child() is TRUE only in forked children (ofst_derive then r
   expect_false(in_forked_child())
   expect_true(run_forked(list(a = function() in_forked_child()), parallel = TRUE)$a)
 })
+
+test_that("collection with count_tables = FALSE writes the experiment only (side-by-side cache prebuild)", {
+  w <- fake_organism()
+  suppressMessages(pipeline_collection_org(w$config, pipelines = list(), done_experiments = w$done, path_suffix = "_csvonly",
+                                           BPPARAM = BiocParallel::SerialParam(), count_tables = FALSE))
+  df <- ORFik::read.experiment("all_samples-Homo_sapiens_csvonly", validate = FALSE, output.env = new.env())
+  expect_equal(nrow(df), 4L)
+  expect_false(any(file.exists(file.path(ORFik::QCfolder(df), paste0("countTable_", c("mrna", "cds"), ".qs")))))
+  # the later full run over the same build fills the count tables and keeps the experiment identical
+  suppressMessages(pipeline_collection_org(w$config, pipelines = list(), done_experiments = w$done, path_suffix = "_csvonly",
+                                           BPPARAM = BiocParallel::SerialParam()))
+  df2 <- ORFik::read.experiment("all_samples-Homo_sapiens_csvonly", validate = FALSE, output.env = new.env())
+  expect_equal(ORFik::filepath(df2, "default"), ORFik::filepath(df, "default"))
+  expect_true(file.exists(file.path(ORFik::QCfolder(df2), "countTable_cds.qs")))
+})

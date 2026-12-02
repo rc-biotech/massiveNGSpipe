@@ -305,6 +305,9 @@ pipeline_collection_master <- function(config, pipelines = pipeline_init_all(con
 
 #' Create the superset collection of all samples per organism
 #' @inheritParams pipeline_merge_org
+#' @param count_tables logical, default TRUE. Also column-bind the study count tables into the collection's
+#'  QC_STATS. FALSE writes only the collection experiment, e.g. to start the per-library caches of a side-by-side
+#'  build (megafst, frames, motifs) before the studies' count tables are final; rerun with TRUE later.
 #' @return invisible(NULL)
 #' @export
 #' @examples
@@ -333,7 +336,8 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
                                     done_organisms = unique(names(done_experiments)),
                                     path_suffix = "", BPPARAM = MulticoreParam(workers = resource_threads("collection", bpparam()$workers),
                                                                                exportglobals = FALSE,
-                                                                               log = FALSE, force.GC = FALSE, fallback = T)) {
+                                                                               log = FALSE, force.GC = FALSE, fallback = T),
+                                    count_tables = TRUE) {
   message("- Collection of all samples per organism")
   done_organisms <- unique(done_organisms)
   stopifnot(length(names(done_experiments)) > 0)
@@ -369,6 +373,10 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
                       files = df$filepath, result_folder = out_dir)
     message("--- Validating created collection")
     df <- read.experiment(exp_name, output.env = new.env())
+    if (!isTRUE(count_tables)) {
+      message("--- Count tables skipped (count_tables = FALSE)")
+      next
+    }
     message("--- CBind count tables from studies")
     count_folder <- QCfolder(df)
     dir.create(count_folder, recursive = TRUE, showWarnings = FALSE)
