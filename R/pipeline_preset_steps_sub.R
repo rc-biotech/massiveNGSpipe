@@ -1522,21 +1522,34 @@ pipeline_convert_bigwig <- function(df_list, config) {
   }
 }
 
+#' Library input type of the study count tables (pcounts step)
+#'
+#' RFP-like experiments count their P-site covRle ("cov": one count per read at its P site). RNA-seq covRle is
+#' full-read base coverage, so counting it gives reads x overlapped bases (70-280x the reads, 2026-12-02 finding);
+#' RNA experiments therefore count the aligned reads ("ofst", score weighted = read counts; collapsed rows carry their
+#' duplicate count in the score). \code{aligned/.rna_strand/count_unit.rds} (list with \code{lib_type = "ofst"|"cov"})
+#' still overrides the default for an RNA experiment.
+#' @param df an ORFik experiment
+#' @param lib_folder the experiment's library folder (holds .rna_strand/)
+#' @return "cov" or "ofst"
+#' @noRd
+pcounts_lib_type <- function(df, lib_folder = libFolder(df)) {
+  if (!all(toupper(as.character(df$libtype)) %in% c("RNA", "RNA-SEQ", "RNASEQ"))) return("cov")
+  unit_path <- file.path(lib_folder, ".rna_strand", "count_unit.rds")
+  if (file.exists(unit_path)) return(match.arg(readRDS(unit_path)$lib_type, c("ofst", "cov")))
+  "ofst"
+}
+
 #' @inheritParams pipeline_create_ofst
 pipeline_count_table_psites <- function(df_list, config) {
   for (df in df_list) {
     if (!step_is_next_not_done(config, "pcounts", name(df))) next
     BPPARAM <- bpparam_from_config(config, "pcounts")
-    count_type <- "cov"
-    unit_path <- file.path(libFolder(df), ".rna_strand", "count_unit.rds")
-    if (all(toupper(as.character(df$libtype)) %in% c("RNA", "RNA-SEQ", "RNASEQ")) && file.exists(unit_path)) {
-      policy <- readRDS(unit_path)
-      count_type <- match.arg(policy$lib_type, c("ofst", "cov"))
-    }
-    # covRle input: count parallel over libraries (identical tables, ~2x faster; count_regions_by_library()).
+    count_type <- pcounts_lib_type(df)
+    # Count parallel over libraries (identical tables, ~2x faster; count_regions_by_library()).
     # config$count_by_library = FALSE falls back to ORFik::countTable_regions().
-    count_fun <- function(d) if (count_type == "cov" && !isFALSE(config$count_by_library)) {
-      count_regions_by_library(d, BPPARAM = BPPARAM, count_cache = isTRUE(config$count_cache))
+    count_fun <- function(d) if (!isFALSE(config$count_by_library)) {
+      count_regions_by_library(d, BPPARAM = BPPARAM, count_cache = isTRUE(config$count_cache), lib.type = count_type)
     } else ORFik::countTable_regions(d, lib.type = count_type, forceRemake = TRUE, BPPARAM = BPPARAM)
     if (config$all_mappers) count_fun(df)
     if (config$split_unique_mappers) {
