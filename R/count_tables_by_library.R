@@ -13,11 +13,14 @@
 #' @param count_cache reuse validated per-sample coverage counts (default FALSE)
 #' @param lib.type "cov" (covRle, default; RFP P-site coverage) or "ofst" (aligned reads, counted score weighted like
 #'  ORFik's \code{countOverlapsW(weight = "score")}: read counts, used for RNA-seq)
+#' @param chunk_BPPARAM BiocParallel backend over the row chunks of one ofst library (default serial; masters: one
+#'  library of up to 2^31 reads)
 #' @return named list of SummarizedExperiment, one per region (invisible)
 #' @noRd
 count_regions_by_library <- function(df, out.dir = ORFik::libFolder(df), regions = c("mrna", "leaders", "cds", "trailers"),
                                      library.names = ORFik::bamVarName(df), BPPARAM = BiocParallel::SerialParam(),
-                                     count_cache = FALSE, lib.type = "cov") {
+                                     count_cache = FALSE, lib.type = "cov",
+                                     chunk_BPPARAM = BiocParallel::SerialParam()) {
   lib.type <- match.arg(lib.type, c("cov", "ofst"))
   paths <- ORFik::filepath(df, lib.type)
   stopifnot(length(paths) == length(library.names), all(file.exists(paths)))
@@ -65,9 +68,10 @@ count_regions_by_library <- function(df, out.dir = ORFik::libFolder(df), regions
         }, logical(1)))
       if (valid) return(entry$counts)
     }
-    lib <- if (lib.type == "cov") ORFik::fimport(paths[i], chrStyle = style, only_unique_mappers = um) else
-      ORFik::fimport(paths[i], chrStyle = style)
-    counts <- count_lib(lib)
+    # ofst (RNA reads): row chunks of the file, summed (count_ofst_reads(): same vectors, bounded memory, ORFik's
+    # one-sweep read counter when available)
+    counts <- if (lib.type == "cov") count_lib(ORFik::fimport(paths[i], chrStyle = style, only_unique_mappers = um)) else
+      count_ofst_reads(paths[i], ranges, chrStyle = style, chunk_BPPARAM = chunk_BPPARAM)
     if (count_cache) {
       tmp <- tempfile(tmpdir = cache_dir)
       on.exit(unlink(tmp), add = TRUE)
@@ -87,4 +91,55 @@ count_regions_by_library <- function(df, out.dir = ORFik::libFolder(df), regions
     qs2::qs_save(res[[j]], tmp); if (!file.rename(tmp, dest)) stop("Cannot write count table: ", dest)
   }
   invisible(res)
+}
+
+#' Read counts of regions from one aligned-reads OFST file, in row chunks
+#'
+#' Same vectors (values, type, names) as \code{lapply(ranges, ORFik::countOverlapsW, subject =
+#' ORFik::fimport(path, chrStyle = chrStyle), weight = "score" if present)}: a read counts once per transcript it
+#' overlaps (any reference block, strand aware; "unstranded" RNA libraries ignore strand), collapsed reads by their
+#' score. Counting is additive over reads, so row chunks of \code{chunk_rows} reads are counted separately and summed
+#' (bounded memory for libraries and masters of 10^8 - 2^31 reads). Per chunk ORFik's one-sweep counter
+#' \code{.ofst_regions_counts()} (ORFik >= 1.29.28: all regions in one C++ pass, 10-60x faster) is used when the loaded
+#' ORFik has it, else countOverlapsW per region (identical numbers).
+#' @param path an OFST file of aligned reads (columns seqnames, start, cigar, strand[, score])
+#' @param ranges named list of GRangesList (regions)
+#' @param chrStyle seqinfo / style as for \code{ORFik::fimport()}
+#' @param chunk_rows reads per chunk, default \code{getOption("massiveNGSpipe.count_chunk_rows", 5e7)}
+#' @param chunk_BPPARAM BiocParallel backend over chunks (each worker holds one chunk, ~3-4 GB per 5e7 reads)
+#' @return named list of count vectors, one per region
+#' @noRd
+count_ofst_reads <- function(path, ranges, chrStyle = NULL, chunk_rows = getOption("massiveNGSpipe.count_chunk_rows", 5e7),
+                             chunk_BPPARAM = BiocParallel::SerialParam()) {
+  o <- asNamespace("ORFik")
+  count_lib <- function(lib) {
+    w <- if ("score" %in% colnames(S4Vectors::mcols(lib))) "score" else NULL
+    if (exists(".ofst_regions_counts", o, inherits = FALSE)) {
+      res <- get(".ofst_regions_counts", o)(ranges, lib, weight = w)
+      names(res) <- names(ranges); res
+    } else lapply(ranges, function(x) ORFik::countOverlapsW(x, lib, weight = w))
+  }
+  meta <- fst::metadata_fst(path)
+  n <- meta$nrOfRows
+  # paired-end (cigar1/cigar2), GRanges-type or small files: the whole library as ORFik imports it
+  if (!("cigar" %in% meta$columnNames) || n <= chunk_rows) return(count_lib(ORFik::fimport(path, chrStyle = chrStyle)))
+  record <- get("rna_strand_record", o)(path)   # as fimport(): strand provenance of RNA OFSTs
+  if (!is.null(record) && !isTRUE(record$normalized)) stop("OFST RNA provenance is not normalized: ", path)
+  from <- seq(1, n, by = chunk_rows)
+  per_chunk <- BiocParallel::bplapply(from, function(a) {
+    d <- fst::read_fst(path, from = a, to = min(n, a + chunk_rows - 1), as.data.table = TRUE)
+    x <- get("matchSeqStyle", o)(get("getGAlignments", o)(d), chrStyle); d <- NULL
+    if (!is.null(record)) attr(x, "rna_strand") <- record$read_strand
+    count_lib(x)
+  }, BPPARAM = chunk_BPPARAM)
+  out <- lapply(seq_along(ranges), function(j) {
+    v <- lapply(per_chunk, `[[`, j)
+    acc <- Reduce(`+`, lapply(v, as.numeric))
+    # countOverlapsW type: integer for unweighted / integer scores (sum kept double if it leaves the integer range)
+    if (all(vapply(v, is.integer, logical(1))) && all(abs(acc) <= .Machine$integer.max)) acc <- as.integer(acc)
+    names(acc) <- names(v[[1]])
+    acc
+  })
+  names(out) <- names(ranges)
+  out
 }

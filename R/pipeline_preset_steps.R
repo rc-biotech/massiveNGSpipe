@@ -798,11 +798,17 @@ make_additional_formats_internal <- function(df, libtype_df_ref =
   }
   if (!(libtype_df_ref && make_point_covrle(df))) convert_to_covRleList(df)
   # bigWig and the count tables only read the covRle: run them concurrently (outputs identical to the serial order)
-  run_forked(list(bigwig = function() master_bigwig(df, parallel = parallel),
-                  counts = function() ORFik::countTable_regions(df, lib.type = "cov", forceRemake = TRUE,
-                    BPPARAM = if (parallel) BiocParallel::MulticoreParam(4, exportglobals = FALSE, log = FALSE)
-                              else SerialParam())),
-             parallel = parallel)
+  # Count tables: RFP (P sites) count the covRle (= P-site counts); RNA masters count READS (score-weighted ofst rows,
+  # each read once per transcript it overlaps, as the study tables since 715aeb7), not full-read base coverage
+  # (D00b, 2026-12-02): row chunks of the master OFST, summed (count_ofst_reads()).
+  counts <- if (libtype_df_ref) {
+    function() ORFik::countTable_regions(df, lib.type = "cov", forceRemake = TRUE,
+                                         BPPARAM = if (parallel) BiocParallel::MulticoreParam(4, exportglobals = FALSE, log = FALSE)
+                                                   else SerialParam())
+  } else function() count_regions_by_library(df, lib.type = "ofst",
+                                              chunk_BPPARAM = if (parallel) BiocParallel::MulticoreParam(4, exportglobals = FALSE, log = FALSE)
+                                                              else SerialParam())
+  run_forked(list(bigwig = function() master_bigwig(df, parallel = parallel), counts = counts), parallel = parallel)
   suppressWarnings(remove.experiments(df))
   return(invisible(NULL))
 }
