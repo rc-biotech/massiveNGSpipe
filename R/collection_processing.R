@@ -122,6 +122,10 @@ fst_megaformat_make <- function(all_exp = list.experiments(validate = FALSE, pat
 #' every library (name kept for compatibility)
 #' @param letters_vec character, amino acids whose ordered pairs are anchors
 #' @param BPPARAM BiocParallel param over libraries
+#' @param make_qc_flags logical, default TRUE: afterwards compute the per-library QC features v2 and review flags of RFP
+#' collections (\code{collection_qc_flags_update()}, QC_STATS/qc_flags_v2.csv; review only, never changes KEEP or
+#' offsets; a failure only warns). Needs the motif (TIS/TTS) tables built here.
+#' @param qc_metadata metadata for the QC flags (Run, INHIBITOR, FRACTION, ...); NULL reads the online FINAL_LIST.csv
 #' @param ... passed to meta_motif_update()
 #' @return invisible(NULL)
 meta_meta_motif_motif <- function(all_exp = list.experiments(validate = FALSE, pattern = "all_samples", libtypeExclusive = lib_type),
@@ -129,13 +133,27 @@ meta_meta_motif_motif <- function(all_exp = list.experiments(validate = FALSE, p
                                   organisms = unique(all_exp[!(organism %in% "all_species")][samples > 10][order(samples, decreasing = TRUE)]$name),
                                   force_remake_megacovrle = FALSE,
                                   letters_vec = c("P", "R"),
-                                  BPPARAM = BiocParallel::MulticoreParam(8, exportglobals = FALSE, log = FALSE), ...) {
+                                  BPPARAM = BiocParallel::MulticoreParam(8, exportglobals = FALSE, log = FALSE),
+                                  make_qc_flags = TRUE, qc_metadata = NULL, ...) {
   for (org in organisms) {
     df <- read.experiment(org, validate = FALSE)
     message("- ", gsub(" ", "_", tolower(organism(df))))
     res <- try(meta_motif_update(df, letters_vec = letters_vec, force = force_remake_megacovrle,
                                  BPPARAM = BPPARAM, ...))
     if (is(res, "try-error")) warning("meta-motif failed for ", org, ": ", as.character(res))
+    if (isTRUE(make_qc_flags) && identical(lib_type, "RFP") && all(df$libtype == "RFP")) {
+      tryCatch(collection_qc_flags_update_default(df, qc_metadata, BPPARAM),
+               error = function(e) warning("Collection QC flags v2 failed for ", org, ": ", conditionMessage(e)))
+    }
   }
   invisible(NULL)
+}
+
+# QC flags v2 with the online project files as defaults (FINAL_LIST.csv for labels, extended QC table if present).
+collection_qc_flags_update_default <- function(df, metadata = NULL, BPPARAM = BiocParallel::SerialParam()) {
+  proj <- file.path(dirname(ORFik::config()["bam"]), "NGS_pipeline")
+  if (is.null(metadata)) metadata <- data.table::fread(file.path(proj, "FINAL_LIST.csv"),
+    select = c("Run", "INHIBITOR", "FRACTION", "TISSUE", "CELL_LINE", "Experiment", "BioSample"))
+  xq <- file.path(proj, "metadata_done_samples_extended_qc.csv")
+  collection_qc_flags_update(df, metadata = metadata, extended_qc = if (file.exists(xq)) xq else NULL, BPPARAM = BPPARAM)
 }

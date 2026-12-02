@@ -13,6 +13,8 @@ meta_meta_motif_motif(
   force_remake_megacovrle = FALSE,
   letters_vec = c("P", "R"),
   BPPARAM = BiocParallel::MulticoreParam(8, exportglobals = FALSE, log = FALSE),
+  make_qc_flags = TRUE,
+  qc_metadata = NULL,
   ...
 )
 }
@@ -25,6 +27,12 @@ every library (name kept for compatibility)}
 \item{letters_vec}{character, amino acids whose ordered pairs are anchors}
 
 \item{BPPARAM}{BiocParallel param over libraries}
+
+\item{make_qc_flags}{logical, default TRUE: afterwards compute the per-library QC features v2 and review flags of RFP
+collections (\code{collection_qc_flags_update()}, QC_STATS/qc_flags_v2.csv; review only, never changes KEEP or
+offsets; a failure only warns). Needs the motif (TIS/TTS) tables built here.}
+
+\item{qc_metadata}{metadata for the QC flags (Run, INHIBITOR, FRACTION, ...); NULL reads the online FINAL_LIST.csv}
 
 \item{...}{passed to meta_motif_update()}
 }
