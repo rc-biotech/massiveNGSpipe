@@ -406,10 +406,15 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
       cd$study <- rep(study_ids, vapply(study_runs, length, integer(1)))
       SummarizedExperiment::colData(count_list) <- cd
       stopifnot(ncol(count_list) == sum(vapply(count_lists, ncol, integer(1))), !anyDuplicated(count_list$Run))
+      # temp file + rename: a reader (app, swap check) never sees a half-written table (review 2026-12-02)
       saveName <- file.path(count_folder, paste0("countTable_", region, ".qs"))
-      qs2::qs_save(count_list, file = saveName, nthreads = resource_threads("io", 5))
+      tmp <- paste0(saveName, ".tmp")
+      qs2::qs_save(count_list, file = tmp, nthreads = resource_threads("io", 5))
+      if (!file.rename(tmp, saveName)) stop("Cannot publish ", saveName)
       saveName <- file.path(count_folder, paste0("totalCounts_", region, ".rds"))
-      saveRDS(colSums(assay(count_list)), file = saveName)
+      tmp <- paste0(saveName, ".tmp")
+      saveRDS(colSums(assay(count_list)), file = tmp)
+      if (!file.rename(tmp, saveName)) stop("Cannot publish ", saveName)
     }
   }
 }
