@@ -126,6 +126,22 @@ test_that("a possible added T has a populated 5-prime interval", {
   expect_equal(result$calls$start_hi[1L], result$calls$start[1L] + 1L)
 })
 
+test_that("an anchored oligo(dT) primer base (D-Plex/CATS A10CA10) is not called insert", {
+  set.seed(64)
+  insert <- rep(paste0(insert_finder_random(200, 29), sample(c("C", "G", "T"), 200, TRUE)), 4)
+  n <- length(insert)
+  adapter <- "AGATCGGAAGAGCACACGTCTGAACTCCAGT"
+  # documented D-Plex read: 12 nt UMI + GGG + insert + [poly(A) tail] + AAAAAAAAAACAAAAAAAAAA + TruSeq
+  tails <- strrep("A", sample(0:12, n, replace = TRUE))
+  reads <- paste0("GGG", insert, tails, "AAAAAAAAAACAAAAAAAAAA", adapter)
+  result <- insert_finder_fixture(reads, withr::local_tempdir())
+  expect_equal(unique(result$calls$start), 3)
+  expect_equal(unique(result$calls$end), 33)     # 3 + 30: the insert's last base, not the anchor C
+  # an insert that really ends in a non-A after a short A run keeps its last base
+  plain <- paste0("GGG", insert, strrep("A", sample(10:30, n, replace = TRUE)), adapter)
+  expect_equal(unique(insert_finder_fixture(plain, withr::local_tempdir())$calls$end), 33)
+})
+
 test_that("the it07 poly(A) point drives the length and dimer filter", {
   set.seed(63)
   directory <- withr::local_tempdir()

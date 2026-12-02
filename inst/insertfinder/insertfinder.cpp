@@ -947,7 +947,18 @@ int poly_sequence_point(const string &seq, int lower, int stop) {
     if (pos > lower && seq[pos - 1] != 'A') --pos;
     const int run_end = pos;
     while (pos > lower && seq[pos - 1] == 'A') --pos;
-    return run_end - pos >= 6 ? pos : lower;
+    if (run_end - pos < 6) return lower;
+    // Anchored oligo(dT) RT primers put one non-A base between two A runs
+    // (D-Plex / CATS primer: A10 C A10 in read orientation). A single non-A
+    // with >= 6 As on both sides belongs to the primer, not to the insert:
+    // continue to the start of the upstream run (within the interval).
+    if (pos - 1 > lower && seq[pos - 1] != 'A') {
+        int q = pos - 1;
+        const int anchor_end = q;
+        while (q > lower && seq[q - 1] == 'A') --q;
+        if (anchor_end - q >= 6) return q;
+    }
+    return pos;
 }
 
 SampleEvidence fit_sample(const vector<string> &sample, const Layout &layout,
