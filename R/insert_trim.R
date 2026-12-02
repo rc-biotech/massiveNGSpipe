@@ -6,7 +6,9 @@
 #' \enumerate{
 #'  \item a row for the run in \code{trim/barcodes_manual.csv} or \code{trim/adapters_manual.csv}, a mate override or an
 #'   anchored front table: the classic trim with those values (manual overrides always win);
-#'  \item \code{insert_finder = "it07"} (default for new trims): the insert finder, with the genome-match gate;
+#'  \item \code{insert_finder = "it07"} (default for new trims): the insert finder, with the genome-match gate; since w66
+#'   (2026-12-02) its per-read calls are guarded by the classic detector's call (\code{insert_guard = "detector"},
+#'   default; \code{"off"} = unguarded it07 as before). If the finder abstains (mixed layout) the classic trim is used;
 #'  \item \code{insert_finder = "off"}: the classic adapter + barcode detector, with the genome-match gate on its cuts.
 #' }
 #' Genome-match gate (2026-11-30, w05_t1_and_mito_20261130/REPORT.md; manual rows and de novo adapters since
@@ -25,6 +27,20 @@
 #' @name insert_trim
 #' @noRd
 NULL
+
+#' Guard of the insert finder from the classic detector's row (insert_guard = "detector")
+#'
+#' @param barcode_dt one-row detector table (adapter, barcode5p_size, barcode3p_size)
+#' @return list(adapter, cut5, cut3) for \code{insert_guard_args()}; adapter "" unless an ACGT sequence of >= 5 nt
+#'   (poly(A) or a de novo adapter is kept); NULL when a barcode width is missing or invalid
+#' @noRd
+insert_detector_guard <- function(barcode_dt) {
+  a <- as.character(barcode_dt$adapter)
+  cut5 <- suppressWarnings(as.integer(barcode_dt$barcode5p_size))
+  cut3 <- suppressWarnings(as.integer(barcode_dt$barcode3p_size))
+  if (length(cut5) != 1L || length(cut3) != 1L || is.na(cut5) || is.na(cut3) || cut5 < 0L || cut3 < 0L) return(NULL)
+  list(adapter = if (length(a) == 1L && !is.na(a) && grepl("^[ACGT]{5,}$", a)) a else "", cut5 = cut5, cut3 = cut3)
+}
 
 #' Insert-finder and genome-gate settings of the trim stage, from the pipeline config
 #'
@@ -45,7 +61,7 @@ insert_trim_settings <- function(config = list()) {
             insert_min_length = get("insert_min_length", 19L),
             insert_keep_unresolved = get("insert_keep_unresolved", TRUE),
             insert_sample_reads = get("insert_sample_reads", 18000L),
-            insert_guard = get("insert_guard", "off"),
+            insert_guard = get("insert_guard", "detector"),
             genome_match_gate = get("genome_match_gate", TRUE),
             genome_match_gate_manual = get("genome_match_gate_manual", TRUE),
             genome_match_max_rate = get("genome_match_max_rate", 0.5),
@@ -441,9 +457,8 @@ insert_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir, 
   # insert_guard = "detector" (v3.2 option): the classic detector's call (barcode_dt) fixes the insert finder's widths
   guard0 <- NULL
   if (identical(settings$insert_guard, "detector")) {
-    a <- as.character(barcode_dt$adapter)
-    guard0 <- list(adapter = if (length(a) == 1L && grepl("^[ACGT]{5,}$", a)) a else "",
-                   cut5 = as.integer(barcode_dt$barcode5p_size), cut3 = as.integer(barcode_dt$barcode3p_size))
+    guard0 <- insert_detector_guard(barcode_dt)
+    if (is.null(guard0)) message("Insert finder: no usable detector call (barcode widths missing), unguarded it07")
   }
   message("Insert finder (it07", if (settings$insert_refine) " + refine", if (settings$insert_pool) " + pool",
           if (!is.null(guard0)) paste0(" + detector guard ", guard0$cut5, "/", guard0$cut3), "): ", run)

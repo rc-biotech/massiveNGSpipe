@@ -39,6 +39,7 @@ pipeline_config(
   insert_min_length = 19L,
   insert_keep_unresolved = TRUE,
   insert_sample_reads = 18000L,
+  insert_guard = c("detector", "off")[1],
   genome_match_gate = TRUE,
   genome_match_gate_manual = TRUE,
   genome_match_max_rate = 0.5,
@@ -256,6 +257,13 @@ the read, status right_unknown) are kept from their 5' cut to the read end, as f
 FALSE drops them (36-nt reads of short-adapter libraries are almost all right_unknown).}
 
 \item{insert_sample_reads}{integer, default 18000. Reads the insert finder learns the layout from.}
+
+\item{insert_guard}{character, default "detector" (w66, 2026-12-02): the insert finder's per-read calls are guarded
+by the classic detector's call of the run (its adapter and 5'/3' barcode widths fix the finder's widths; the
+genome-match gate can still give bases back). Beats both the classic detector and unguarded it07 on the it09
+holdout and testset_v4 (D-Plex 5' UMI+TSO blocks that unguarded it07 kept;
+detector_generalization_20261202/W66_DEFAULT_PROPOSAL.md). "off" = the previous default: unguarded it07 calls.
+Use \code{insert_finder = "off"} for the classic trim only.}
 
 \item{genome_match_gate}{logical, default TRUE. Before any 5'/3' cut is applied (insert finder, classic detector or,
 with \code{genome_match_gate_manual}, a \code{barcodes_manual.csv} row), the removed bases of the first \code{genome_match_reads} reads are compared with the

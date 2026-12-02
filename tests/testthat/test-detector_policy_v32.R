@@ -195,8 +195,9 @@ test_that("pilot_alignment_signature: no index gives NULL; STAR run on a tiny ge
   expect_false(dir.exists(file.path(d, "work")))
 })
 
-test_that("insert_trim_settings: insert_guard off (default) or detector", {
-  expect_identical(insert_trim_settings()$insert_guard, "off")
+test_that("insert_trim_settings: insert_guard detector (default since w66) or off", {
+  expect_identical(insert_trim_settings()$insert_guard, "detector")
+  expect_identical(insert_trim_settings(list(insert_guard = "off"))$insert_guard, "off")
   expect_identical(insert_trim_settings(list(insert_guard = "detector"))$insert_guard, "detector")
   expect_error(insert_trim_settings(list(insert_guard = "yes")), "insert_guard")
 })

@@ -105,7 +105,8 @@ test_that("insert_trim_pass trims a fixed 5' barcode and 3' adapter per read wit
   f <- it_write_fastq(reads, file.path(d, "SRRIT.fastq.gz"))
   trimmed <- file.path(d, "trim"); dir.create(trimmed)
   bdt <- data.table(id = "SRRIT", adapter = "passed", barcode_detected = FALSE, barcode5p_size = 0, barcode3p_size = 0)
-  withr::local_options(massiveNGSpipe.insert_trim = insert_trim_settings(list()),
+  # unguarded finder (insert_guard = "off"): the finder's own layout, not the (placeholder) detector row
+  withr::local_options(massiveNGSpipe.insert_trim = insert_trim_settings(list(insert_guard = "off")),
                        massiveNGSpipe.insert_reference = NULL)
   out <- insert_trim_pass(bdt, data.table(Run = "SRRIT", LIBRARYTYPE = "RFP"), d, trimmed, f)
   got <- it_collapsed(file.path(trimmed, "SINGLE", "collapsed_trimmed_SRRIT.fasta.gz"))
@@ -159,7 +160,8 @@ test_that("genome-match gate gives genomic 'barcode' bases back and keeps a rand
   part <- classic_genome_gate(copy(bdt)[, id := "SRRMIX"], f3, adapter, file.path(d, "trim"), s, ref)
   expect_equal(part$barcode5p_size, 4L)
   # (d) the insert-finder path runs the gate on its own cuts: a fixed 7-nt barcode passes and stays cut
-  withr::local_options(massiveNGSpipe.insert_trim = s, massiveNGSpipe.insert_reference = ref)
+  withr::local_options(massiveNGSpipe.insert_trim = modifyList(s, list(insert_guard = "off")),
+                       massiveNGSpipe.insert_reference = ref)
   f4 <- it_write_fastq(substr(paste0("GATCAGT", ins, adapter, strrep("C", 20)), 1, 50), file.path(d, "SRRFIX.fastq"))
   out <- insert_trim_pass(copy(bdt)[, id := "SRRFIX"], data.table(Run = "SRRFIX", LIBRARYTYPE = "RFP"), d,
                           file.path(d, "trim"), f4)
@@ -181,7 +183,8 @@ test_that("streamed calls (insert finder piped into trimcollapse) give the same 
   f <- it_write_fastq(reads, file.path(d, "SRRST.fastq.gz"))
   bdt <- data.table(id = "SRRST", adapter = "passed", barcode_detected = FALSE, barcode5p_size = 0, barcode3p_size = 0)
   ss <- data.table(Run = "SRRST", LIBRARYTYPE = "RFP")
-  withr::local_options(massiveNGSpipe.insert_trim = insert_trim_settings(list()), massiveNGSpipe.insert_reference = NULL)
+  withr::local_options(massiveNGSpipe.insert_trim = insert_trim_settings(list(insert_guard = "off")),
+                       massiveNGSpipe.insert_reference = NULL)
   res <- lapply(c(file = FALSE, stream = TRUE), function(stream) {
     withr::local_options(massiveNGSpipe.insert_stream = stream)
     od <- file.path(d, if (stream) "s" else "f"); trimmed <- file.path(od, "trim"); dir.create(trimmed, recursive = TRUE)
@@ -195,6 +198,58 @@ test_that("streamed calls (insert finder piped into trimcollapse) give the same 
   expect_identical(res$stream$layout, res$file$layout)
   expect_identical(res$stream$out, res$file$out)
   expect_equal(sum(res$stream$got), length(ins) - 50)
+})
+
+test_that("w66 default: the insert finder is guarded by the classic detector call; insert_guard = \"off\" restores it", {
+  expect_identical(insert_trim_settings(list())$insert_guard, "detector")
+  expect_identical(insert_trim_settings(list(insert_guard = "off"))$insert_guard, "off")
+  expect_identical(eval(formals(pipeline_config)$insert_guard), "detector")
+  expect_identical(eval(formals(pipeline_config)$insert_finder), "it07")
+  testthat::local_mocked_bindings(blas_set_num_threads = function(...) NULL, omp_set_num_threads = function(...) NULL,
+                                  .package = "RhpcBLASctl")
+  cfg <- pipeline_config(project_dir = tempfile("mNGSp_test_"), mode = "local", preset = "empty", verbose = FALSE,
+                         google_url = NULL)
+  s <- insert_trim_settings(cfg)
+  expect_identical(s$insert_finder, "it07"); expect_identical(s$insert_guard, "detector"); expect_true(s$genome_match_gate)
+  cfg_old <- pipeline_config(project_dir = tempfile("mNGSp_test_"), mode = "local", preset = "empty", verbose = FALSE,
+                             google_url = NULL, insert_guard = "off")
+  expect_identical(insert_trim_settings(cfg_old)$insert_guard, "off")
+  expect_error(insert_trim_settings(list(insert_guard = TRUE)), "insert_guard")
+  # guard from the detector row: ACGT adapters of >= 5 nt are kept, "passed"/missing adapters mean none
+  expect_identical(insert_detector_guard(data.table(adapter = "TGGAATTCTCGG", barcode5p_size = 4, barcode3p_size = 2)),
+                   list(adapter = "TGGAATTCTCGG", cut5 = 4L, cut3 = 2L))
+  expect_identical(insert_detector_guard(data.table(adapter = "AAAAAAAAAA", barcode5p_size = 16, barcode3p_size = 0))$adapter,
+                   "AAAAAAAAAA")
+  expect_identical(insert_detector_guard(data.table(adapter = "passed", barcode5p_size = 0, barcode3p_size = 0))$adapter, "")
+  expect_null(insert_detector_guard(data.table(adapter = "TGGAATTCTCGG", barcode5p_size = NA, barcode3p_size = 0)))
+})
+
+test_that("guarded insert_trim_pass (default) cuts the detector widths per read, same with streamed and file calls", {
+  skip_if(Sys.which("cc") == "" || Sys.which("g++") == "", "no compilers")
+  set.seed(75)
+  d <- withr::local_tempdir()
+  ins <- rep(it_random(400, 30), 3)
+  adapter <- "TGGAATTCTCGGGTGCCAAGGAACTCCAGTCAC"
+  reads <- substr(paste0(it_random(1200, 7), ins, adapter, strrep("A", 20)), 1, 52)
+  f <- it_write_fastq(reads, file.path(d, "SRRGD.fastq.gz"))
+  bdt <- data.table(id = "SRRGD", adapter = "TGGAATTCTCGGGTGCCAAGG", barcode_detected = TRUE,
+                    barcode5p_size = 7, barcode3p_size = 0)
+  ss <- data.table(Run = "SRRGD", LIBRARYTYPE = "RFP")
+  withr::local_options(massiveNGSpipe.insert_trim = insert_trim_settings(list()), massiveNGSpipe.insert_reference = NULL)
+  res <- lapply(c(file = FALSE, stream = TRUE), function(stream) {
+    withr::local_options(massiveNGSpipe.insert_stream = stream)
+    od <- file.path(d, if (stream) "s" else "f"); trimmed <- file.path(od, "trim"); dir.create(trimmed, recursive = TRUE)
+    msg <- capture_messages(out <- insert_trim_pass(bdt, ss, od, trimmed, f))
+    list(out = out, msg = msg, got = it_collapsed(file.path(trimmed, "SINGLE", "collapsed_trimmed_SRRGD.fasta.gz")))
+  })
+  expect_identical(res$stream$got, res$file$got)
+  expect_true(any(grepl("detector guard 7/0", res$stream$msg)))
+  got <- res$stream$got
+  expect_setequal(names(got), unique(ins))
+  expect_equal(sum(got), length(ins))
+  expect_equal(res$stream$out$trim_engine, "insert_finder_it07")
+  expect_equal(res$stream$out$barcode5p_size, 7L)
+  expect_equal(res$stream$out$classic_barcode5p_size, 7)
 })
 
 test_that("trimcollapse cuts_command fails loudly when the calls command fails", {

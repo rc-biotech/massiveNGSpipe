@@ -18,6 +18,7 @@ trimcollapse_run(
   json = NULL,
   cuts = NULL,
   cuts_keep_unresolved = TRUE,
+  cuts_command = NULL,
   threads = resource_threads("trimcollapse",
     getOption("massiveNGSpipe.trimcollapse_threads", min(16L, parallel::detectCores())))
 )
@@ -49,6 +50,10 @@ only labels the report}
 
 \item{cuts_keep_unresolved}{logical, with \code{cuts}: keep \code{right_unknown} reads (no 3' end seen) from their
 start to the raw end, as fastp keeps a read without adapter. FALSE drops them}
+
+\item{cuts_command}{character or NULL, a shell command whose standard output is the calls TSV (instead of a
+\code{cuts} file): it runs in one pipeline with trimcollapse (\code{set -o pipefail}; the calls are never written to
+disk and both programs run at the same time). Its stderr goes to the log; a failure of either program stops.}
 
 \item{threads}{integer, worker threads (default: option \code{massiveNGSpipe.trimcollapse_threads}, else up to 16)}
 }
