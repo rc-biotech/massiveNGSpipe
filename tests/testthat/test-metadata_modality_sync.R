@@ -76,3 +76,19 @@ test_that("online and local families never mix", {
   expect_true(all(grepl("^local_pipeline", modality_homes("local"))))
   expect_identical(modality_other_project("local"), "local_pipeline_other")
 })
+
+test_that("append never blanks values whose column is logical (all empty) in the destination", {
+  base <- tempfile("modality_types"); dir.create(file.path(base, "NGS_pipeline_RNA"), recursive = TRUE)
+  dest <- data.table(Run = c("A1", "A2"), LIBRARYTYPE = "RNA", TIMEPOINT = NA, BATCH = NA, REPLICATE = 1:2)
+  fwrite(dest, file.path(base, "NGS_pipeline_RNA", "next_round_manual.csv"))
+  rows <- data.table(Run = c("B1", "B2"), LIBRARYTYPE = "RNA", TIMEPOINT = c("24h", ""), BATCH = c("1", "b2"),
+                     REPLICATE = c("3", "4"))
+  suppressMessages(massiveNGSpipe:::modality_append("NGS_pipeline_RNA", rows, base, use_google = FALSE))
+  out <- fread(file.path(base, "NGS_pipeline_RNA", "next_round_manual.csv"), colClasses = "character")
+  expect_identical(out$Run, c("A1", "A2", "B1", "B2"))
+  expect_identical(out[Run == "B1"]$TIMEPOINT, "24h")
+  expect_identical(out[Run == "B2"]$BATCH, "b2")
+  expect_identical(out[Run == "B1"]$BATCH, "1")
+  expect_identical(out$REPLICATE, c("1", "2", "3", "4"))
+  expect_identical(out[Run %in% c("A1", "A2")]$TIMEPOINT, c("", ""))
+})

@@ -216,6 +216,10 @@ modality_rows <- function(sheets, plan_part) {
 }
 
 #' Same column types as the destination, then append; existing rows must stay unchanged
+#'
+#' A new row's value is converted to the destination column type only when that is lossless; otherwise
+#' (e.g. "24h" into a destination TIMEPOINT column that is all empty and therefore read as logical) both
+#' columns become character, so no appended value is blanked.
 #' @noRd
 modality_append <- function(project, rows, base_dir, use_google) {
   current <- modality_read(project, base_dir, use_google)            # fresh read right before writing
@@ -223,15 +227,29 @@ modality_append <- function(project, rows, base_dir, use_google) {
   if (!nrow(rows)) return(invisible(current))
   extra <- setdiff(names(rows), names(current))
   if (nrow(current) && length(extra)) rows[, (extra) := NULL]
+  as_txt <- function(x) { x <- as.character(x); x[is.na(x)] <- ""; x }
+  current_txt <- lapply(current, as_txt)                              # reference for the unchanged-rows check
+  rows <- copy(rows)
   for (cl in intersect(names(rows), names(current))) {
-    if (!identical(class(rows[[cl]]), class(current[[cl]])))
-      set(rows, j = cl, value = methods::as(rows[[cl]], class(current[[cl]])[1]))
+    if (!identical(class(rows[[cl]]), class(current[[cl]]))) {
+      conv <- tryCatch(suppressWarnings(methods::as(rows[[cl]], class(current[[cl]])[1])), error = function(e) NULL)
+      if (!is.null(conv) && identical(as_txt(conv), as_txt(rows[[cl]]))) {
+        set(rows, j = cl, value = conv)
+      } else {                                                        # lossy: widen both to character
+        set(rows, j = cl, value = as.character(rows[[cl]]))
+        set(current, j = cl, value = as.character(current[[cl]]))
+      }
+    }
   }
   updated <- rbindlist(list(current, rows), fill = TRUE)
   # existing rows must keep their values (compared as text: a type can widen for the new rows)
-  as_txt <- function(x) { x <- as.character(x); x[is.na(x)] <- ""; x }
+  new_txt <- vapply(names(rows), function(cl) identical(as_txt(updated[[cl]][nrow(current) + seq_len(nrow(rows))]),
+                                                        as_txt(rows[[cl]])), logical(1))
+  if (!all(new_txt))
+    stop("Appending to ", project, " would change appended values (", paste(names(rows)[!new_txt], collapse = ", "),
+         "); nothing written")
   changed <- names(current)[vapply(names(current), function(cl)
-    !identical(as_txt(updated[[cl]][seq_len(nrow(current))]), as_txt(current[[cl]])), logical(1))]
+    !identical(as_txt(updated[[cl]][seq_len(nrow(current))]), current_txt[[cl]]), logical(1))]
   if (nrow(updated) != nrow(current) + nrow(rows) || length(changed))
     stop("Appending to ", project, " would change existing rows (", paste(changed, collapse = ", "),
          "); nothing written")
