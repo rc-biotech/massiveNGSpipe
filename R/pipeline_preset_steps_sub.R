@@ -863,6 +863,10 @@ pipeline_cleanup <- function(pipeline, config) {
 }
 
 #' Create ORFik experiment from config study and bam files
+#'
+#' Returns NULL (nothing to do yet) while any organism of the study has neither its "exp" step done nor its
+#' prerequisites done. With \code{pipeline_config(skip_failed_organisms = TRUE)} an organism in that state whose
+#' experiment or study has an error record in this session is left out instead, so the other organisms continue.
 #' @inheritParams pipeline_download
 pipeline_create_experiment <- function(pipeline, config) {
     df_list <- list()
@@ -870,7 +874,18 @@ pipeline_create_experiment <- function(pipeline, config) {
         conf <- pipeline$organisms[[organism]]$conf
         experiment <- conf["exp"]
         if (!step_is_next_not_done(config, "exp", experiment)) {
-          if (!step_is_done(config, "exp", conf["exp"])) return(NULL)
+          if (!step_is_done(config, "exp", conf["exp"])) {
+            if (isTRUE(config$skip_failed_organisms) && !is.null(config$error_dir) &&
+                exp_or_study_failed(config, unname(experiment), pipeline$accession)) {
+              message("skip_failed_organisms: leaving out ", experiment, " (failed upstream this session; ",
+                      "the other organisms of ", pipeline$accession, " continue)")
+              error_event_emit(config, list(event = "organism_skipped_upstream", exp = unname(experiment), step = "exp",
+                                            message = "organism failed upstream; left out of the study's experiment step",
+                                            hint = ""))
+              next
+            }
+            return(NULL)
+          }
           df_list <- c(df_list, read.experiment(conf["exp"],
                                                 output.env = new.env()))
           next

@@ -306,7 +306,10 @@ save_report <- function(status_per_study_list) {
 
   if (file.exists(file.path(report_dir, "FINAL_LIST.csv"))) {
     valid_runs <- fread(file.path(report_dir, "FINAL_LIST.csv"))
-    dt_temp <- dt[gsub("collapsed_trimmed_|trimmed_|trimmed2_", "", sample) %in% valid_runs$Run]
+    # dt has no 'sample' column when no alignment stats were found (empty data.table): 'sample' then resolved to
+    # base::sample and gsub() failed with "cannot coerce type 'closure' to vector of type 'character'"
+    # (rna-strand-rebuild-b1/b2/b3-20261201, after every finished study session).
+    dt_temp <- if ("sample" %in% colnames(dt)) dt[gsub("collapsed_trimmed_|trimmed_|trimmed2_", "", dt$sample) %in% valid_runs$Run] else dt
     if (nrow(dt.trim) > 0) {
       if (nrow(dt_temp) > 0) dt <- dt_temp
       dt_temp <- dt.trim[raw_library %in% valid_runs$Run]

@@ -12,5 +12,7 @@ pipeline_create_experiment(pipeline, config)
 \item{config}{the mNGSp config object from \link{pipeline_config}}
 }
 \description{
-Create ORFik experiment from config study and bam files
+Returns NULL (nothing to do yet) while any organism of the study has neither its "exp" step done nor its
+prerequisites done. With \code{pipeline_config(skip_failed_organisms = TRUE)} an organism in that state whose
+experiment or study has an error record in this session is left out instead, so the other organisms continue.
 }

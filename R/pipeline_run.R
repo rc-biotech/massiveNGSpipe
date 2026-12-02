@@ -102,6 +102,7 @@ parallel_wrap <- function(function_call, pipelines, config, steps, wait = 10,
   exps <- pipelines_names(pipelines)
   steps_done <- all_substeps_done_all(config, steps, exps)
   n_iter <- 0L
+  repeat {
   while(!all(steps_done) && !stop_requested(config) && !all_pending_failed(config, pending_exps(config, steps, exps))) {
     # Per-study errors are caught inside function_call (report_failed_pipe()); anything that escapes is a stage
     # crash. Record it from inside this (forked) worker, whose console output may never reach the parent, then
@@ -123,6 +124,19 @@ parallel_wrap <- function(function_call, pipelines, config, steps, wait = 10,
       pipeline_checklist(pipelines, config)
     }
   }
+  # pipeline_config(wait_for_upstream_stages = TRUE): do not exit while an earlier stage loop of this session can
+  # still reset this stage's flags (e.g. rna_strand_invalidate() in the ofst step); see upstream_stages_running().
+  if (!isTRUE(config$wait_for_upstream_stages) || !all(steps_done) || stop_requested(config)) break
+  upstream <- upstream_stages_running(config, stage_name)
+  steps_done <- all_substeps_done_all(config, steps, exps)
+  if (!all(steps_done)) {
+    message("Upstream stage reset flags of step pipeline (", steps_merged, "), running it again")
+    next
+  }
+  if (!length(upstream)) break  # every earlier stage has exited and the flags are still set: done
+  stage_heartbeat_write(config, stage_name, "idle", n_iter, steps_done, exps)
+  Sys.sleep(wait)
+  }
   if (!all(steps_done) && all_pending_failed(config, pending_exps(config, steps, exps))) {
     pend <- pending_exps(config, steps, exps)
     message("Giving up step pipeline (all remaining studies have error records this session):\n", steps_merged,
@@ -141,6 +155,23 @@ parallel_wrap <- function(function_call, pipelines, config, steps, wait = 10,
   } else {
     message("Done for step pipeline:\n", steps_merged)
   }
+}
+
+#' Earlier stage loops of this session that have not exited yet
+#'
+#' Stage order is the order of \code{config$flag_steps} (pipeline order). A stage loop has exited when its
+#' \code{mark_stage_exited()} marker exists in the session directory. Used by \code{parallel_wrap()} with
+#' \code{pipeline_config(wait_for_upstream_stages = TRUE)}.
+#' @param config the mNGSp config object
+#' @param stage_name character, this stage-group's name (NULL or unknown: none)
+#' @return character, names of the earlier stage-groups still running
+#' @noRd
+upstream_stages_running <- function(config, stage_name) {
+  stages <- names(config$flag_steps)
+  i <- if (is.null(stage_name)) NA_integer_ else match(stage_name, stages)
+  if (is.na(i) || i <= 1) return(character())
+  up <- stages[seq_len(i - 1)]
+  up[!file.exists(file.path(pipeline_log_base(config), "stage_stopped", paste0(up, ".rds")))]
 }
 
 #' Write this stage loop's heartbeat file

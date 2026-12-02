@@ -135,6 +135,24 @@
 #' sessions are left out of \code{run_pipeline()}: 1 = the last session, 2 = the second last, c(1, 2) = both (session
 #' index as in \code{\link{pipeline_errors}}, newest first), or a start time ("2026-10-25" / POSIXct) = every session
 #' started at or after it. Avoids re-failing known errors on restart; clear or fix them and set 0 to retry.
+#' @param wait_for_upstream_stages logical, default FALSE (option \code{massiveNGSpipe.wait_for_upstream_stages}).
+#' \code{run_pipeline()} runs all stage loops at once, and a stage loop exits as soon as its own flags are set. An
+#' upstream stage can still clear those flags later in the same session: the ofst step of RNA-seq studies retires
+#' ofst, covRLE, bigwig and count tables and resets their flags when the detected strand changed
+#' (\code{rna_strand_invalidate()}). With FALSE (previous behaviour) the downstream loops may already have exited, so
+#' the session ends "finished early" with those outputs missing (RNA strand rebuild 2026-12-01: 71 experiments).
+#' TRUE: a stage loop whose steps are all done keeps polling (every \code{wait} seconds) until every earlier stage loop
+#' of the session has exited, then checks its flags once more and runs again for any experiment whose flags were reset.
+#' A rebuild then only needs to remove the flag of the first step to redo.
+#' @param skip_failed_organisms logical, default FALSE (option \code{massiveNGSpipe.skip_failed_organisms}).
+#' Multi-organism studies: \code{pipeline_create_experiment()} waits for the "exp" step of every organism of the study
+#' before any of them gets an experiment and ofst files. With FALSE (previous behaviour) one organism that failed
+#' upstream (e.g. alignment) keeps the exp/ofst stage loop polling for the whole session, because its siblings have no
+#' error record (PRJNA143627, pan_paniscus align error, 2026-12-02: rna-strand-rebuild-b3 hung for 4 h).
+#' TRUE: an organism whose own experiment, or whose study, has an error record in this session is left out (message
+#' plus an "organism_skipped_upstream" event in the error events log); the other organisms continue, and the failed
+#' organism ends the stage loops through the usual error-record check. Organisms that are only not finished yet are
+#' still waited for.
 #' @param max_ram_wait_minutes numeric, default 120 (10 before 2026-10-23: with the shared-budget reserve, waits of
 #'  20+ minutes for ~115 GB free are normal on the shared server, and 10 failed PRJNA627881). See
 #' R/pipeline_align_memory.R: when a sample's estimated STAR BAM-sort RAM
@@ -274,6 +292,8 @@ pipeline_config <- function(project_dir = file.path(dirname(config)[1], "NGS_pip
                             ssd_min_free_gb = 50,
                             max_ram_wait_minutes = 120,
                             skip_failed_sessions = 0,
+                            wait_for_upstream_stages = getOption("massiveNGSpipe.wait_for_upstream_stages", FALSE),
+                            skip_failed_organisms = getOption("massiveNGSpipe.skip_failed_organisms", FALSE),
                             auto_footprint_mate = TRUE,
                             adapter_detection = c("scan", "fastqc")[1],
                             insert_finder = c("it07", "off")[1],
@@ -356,6 +376,8 @@ pipeline_config <- function(project_dir = file.path(dirname(config)[1], "NGS_pip
             is.logical(keep_unaligned_genome) & is.logical(compress_raw_data) &
             is.logical(split_unique_mappers) & is.logical(all_mappers))
   stopifnot(all_mappers | split_unique_mappers)
+  stopifnot(isTRUE(wait_for_upstream_stages) || isFALSE(wait_for_upstream_stages),
+            isTRUE(skip_failed_organisms) || isFALSE(skip_failed_organisms))
   stopifnot(is(pipeline_steps, "list"))
   if (preset == "empty") message("Using empty preset, now add your steps: using add_step_to_pipeline()")
   if (preset != "empty") stopifnot(is(pipeline_steps[[1]], "function"))
@@ -389,6 +411,8 @@ pipeline_config <- function(project_dir = file.path(dirname(config)[1], "NGS_pip
               ssd_min_free_gb = ssd_min_free_gb,
               max_ram_wait_minutes = max_ram_wait_minutes,
               skip_failed_sessions = skip_failed_sessions,
+              wait_for_upstream_stages = wait_for_upstream_stages,
+              skip_failed_organisms = skip_failed_organisms,
               auto_footprint_mate = auto_footprint_mate,
               adapter_detection = adapter_detection,
               insert_finder = insert_finder, insert_refine = insert_refine, insert_pool = insert_pool,
