@@ -18,10 +18,11 @@ test_that("derive_master_formats: option off, several libraries, FALSE and error
   expect_equal(calls, 0L)
 
   withr::local_options(massiveNGSpipe.ofst_derive = TRUE)
-  expect_false(derive_master_formats(data.frame(x = 1:2)))   # group tracks: separate steps
-  expect_equal(calls, 0L)
+  multi <- utils::packageVersion("ORFik") >= "1.29.25"     # group tracks: one pass per library from ORFik 1.29.25
+  expect_false(derive_master_formats(data.frame(x = 1:2)))   # (here the mock returns FALSE: separate steps)
+  expect_equal(calls, as.integer(multi))
   expect_false(derive_master_formats(one))                   # not sorted point data
-  expect_equal(calls, 1L)
+  expect_equal(calls, 1L + multi)
   result <- "error"
   expect_warning(expect_false(derive_master_formats(one)), "using the separate steps")
   result <- invisible(list(counts = list()))

@@ -172,3 +172,31 @@ test_that("collection with count_tables = FALSE writes the experiment only (side
   expect_equal(ORFik::filepath(df2, "default"), ORFik::filepath(df, "default"))
   expect_true(file.exists(file.path(ORFik::QCfolder(df2), "countTable_cds.qs")))
 })
+
+test_that("group tracks (several libraries): one-pass derive equals the separate steps", {
+  skip_if(utils::packageVersion("ORFik") < "1.29.25", "multi-library ofst_derive needs ORFik >= 1.29.25")
+  tmpl <- ORFik::ORFik.template.experiment()
+  rfp <- tmpl[tmpl$libtype == "RFP", ][1:2, ]
+  run <- function(opt) {
+    d <- file.path(tempfile(paste0("grp_", opt)), "exp"); dir.create(d, recursive = TRUE)
+    for (i in 1:2) {
+      x <- fst::read_fst(ORFik::filepath(rfp[i, ], "default"), as.data.table = TRUE)
+      x <- x[, .(score = sum(score)), keyby = .(seqnames, start, strand, size)]; data.table::setkey(x, NULL)
+      fst::write_fst(x, file.path(d, paste0("grp", i, ".ofst")))
+    }
+    ORFik::create.experiment(d, exper = paste0("grp_", opt), txdb = tmpl@txdb, fa = tmpl@fafile, libtype = "RFP",
+                             condition = c("grp1", "grp2"), organism = "Homo sapiens", saveDir = d)
+    df <- ORFik::read.experiment(file.path(d, paste0("grp_", opt, ".csv")), output.env = new.env())
+    withr::with_options(list(massiveNGSpipe.ofst_derive = opt), suppressMessages(make_additional_formats_internal(df, parallel = FALSE)))
+    d
+  }
+  a <- run(TRUE); b <- run(FALSE)
+  withr::defer({unlink(dirname(a), recursive = TRUE); unlink(dirname(b), recursive = TRUE)})
+  fa <- sort(setdiff(list.files(a, recursive = TRUE), "grp_TRUE.csv")); fb <- sort(setdiff(list.files(b, recursive = TRUE), "grp_FALSE.csv"))
+  expect_identical(fa, fb)
+  for (f in fa[grepl("\\.(covqs|qs)$", fa)]) expect_equal(ORFik:::read_RDSQS(file.path(a, f)), ORFik:::read_RDSQS(file.path(b, f)), info = f)
+  for (f in fa[grepl("\\.bigWig$", fa)]) {
+    x <- rtracklayer::import.bw(file.path(a, f)); y <- rtracklayer::import.bw(file.path(b, f))
+    expect_equal(sum(x$score * BiocGenerics::width(x)), sum(y$score * BiocGenerics::width(y)), info = f)
+  }
+})

@@ -810,12 +810,14 @@ make_additional_formats_internal <- function(df, libtype_df_ref =
 #' Set \code{options(massiveNGSpipe.ofst_derive = FALSE)} to use the separate steps. Threads: chosen per call
 #' by \code{derive_threads_dynamic()} from the idle CPUs and free memory (a fixed \code{ORFik.derive_threads}
 #' option overrides it).
-#' @param df a one-library ORFik experiment (merged master)
+#' @param df an ORFik experiment of point OFST libraries: a merged master (one library) or group tracks (one library per
+#'  group; ORFik >= 1.29.25 derives each library in one pass and binds the count tables, older ORFik returns FALSE)
 #' @return TRUE if all files were written, FALSE when the caller must run the separate steps (option off, ORFik
-#'  without ofst_derive, several libraries, not sorted point data, unstranded, or an error)
+#'  without ofst_derive, several libraries on ORFik < 1.29.25, not sorted point data, unstranded, or an error)
 #' @noRd
 derive_master_formats <- function(df) {
-  if (!derive_master_available() || nrow(df) != 1) return(FALSE)
+  if (!derive_master_available() || nrow(df) < 1) return(FALSE)
+  if (nrow(df) > 1 && utils::packageVersion("ORFik") < "1.29.25") return(FALSE)
   derive <- utils::getFromNamespace("ofst_derive_experiment", "ORFik")
   # OpenMP teams of > 1 thread deadlock in a forked child (libgomp is not fork-safe): one thread there
   th <- if (in_forked_child()) 1L else derive_threads_dynamic()
