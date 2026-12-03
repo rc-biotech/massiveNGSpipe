@@ -172,7 +172,7 @@ collection_frames_study <- function(libs, exons, annotation, txdb, cache_dir, ex
 
     qc <- NULL
     qc_loaded <- FALSE
-    shifted_info <- file.info(shifted)
+    shifted_info <- file_sig(shifted)
     raw_info <- file.info(raw)
     mapper_cache <- file.path(cache_dir, experiment, mapper)
     dir.create(mapper_cache, recursive = TRUE, showWarnings = FALSE)
@@ -198,16 +198,19 @@ collection_frames_study <- function(libs, exons, annotation, txdb, cache_dir, ex
       # Every source is derived from the P-shifted file and the offsets, so these key the cache.
       sig <- list(version = COLLECTION_FRAMES_VERSION, annotation = annotation, offsets = offsets,
                   files = shifted[i], size = shifted_info$size[i],
-                  mtime = as.numeric(shifted_info$mtime[i]))
+                  mtime = shifted_info$mtime[i], ctime = shifted_info$ctime[i], inode = shifted_info$inode[i])
       cache <- file.path(mapper_cache, paste0(run, ".rds"))
       old <- if (!force && file.exists(cache)) tryCatch(readRDS(cache), error = function(e) NULL)
-      cached <- identical(old$sig, sig)
+      cached <- identical(old$sig, sig) || frames_legacy_sig_ok(old$sig, sig, cache)
       if (cached) {
         counts <- old$counts
         source <- old$source
       } else {
         usable <- function(post) !is.null(post) && nrow(post) > 0
-        fresh <- function(path) isTRUE(file.mtime(path) >= shifted_info$mtime[i])
+        # QC file must be at least as new as the P-shifted file by mtime AND ctime (a preserved-mtime import
+        # of the P-shifted file has a new ctime, which makes older QC stale)
+        fresh <- function(path) isTRUE(file.mtime(path) >= shifted_info$mtime[i]) &&
+          isTRUE(file_sig(path)$ctime >= shifted_info$ctime[i])
         post <- NULL
         source <- "sample_qc"
         sample_qc <- file.path(sample_dir, paste0(run, "_frames.csv"))
@@ -232,8 +235,9 @@ collection_frames_study <- function(libs, exons, annotation, txdb, cache_dir, ex
                   " read length(s) without a P-site offset dropped (", paste(dropped, collapse = ","),
                   "); the shifting table may not match the P-shifted file", call. = FALSE)
         # Rewritten while counting: no cache entry, no rows. collection_frames_update() reports it as pending.
-        if (!identical(sig$size, file.info(sig$files)$size) ||
-            !identical(sig$mtime, as.numeric(file.mtime(sig$files))))
+        now <- file_sig(sig$files)
+        if (!identical(sig$size, now$size) || !identical(sig$mtime, now$mtime) ||
+            !identical(sig$ctime, now$ctime) || !identical(sig$inode, now$inode))
           return(NULL)
         pshift_atomic_record(list(sig = sig, counts = counts, source = source), cache)
       }
@@ -340,4 +344,12 @@ collection_frames_count <- function(post, offsets) {
   }
   if (length(dropped)) data.table::setattr(counts, "dropped_lengths", dropped)
   counts
+}
+
+#' Frames cache entry written before ctime/inode were in the signature: valid if the cache file is newer than the input's ctime
+#' @noRd
+frames_legacy_sig_ok <- function(old_sig, sig, cache) {
+  if (is.null(old_sig) || !is.null(old_sig$ctime)) return(FALSE)
+  keep <- setdiff(names(sig), c("ctime", "inode"))
+  identical(old_sig[keep], sig[keep]) && isTRUE(file.mtime(cache) > sig$ctime)
 }

@@ -8,7 +8,7 @@
 #
 # * Libraries are streamed in batches straight from their per-library covRle files; the page
 #   writer does not need the whole-collection megacovrle in memory.
-# * A manifest (Run, covRle path, mtime, size) records what each page set contains. On rerun only
+# * A manifest (Run, covRle path, mtime, size, ctime, inode) records what each page set contains. On rerun only
 #   new libraries are appended (fst fork append_columns_fst, no rewrite of existing columns) and
 #   libraries whose covRle changed are replaced (replace_existing_columns). Removed libraries,
 #   changed layout or accumulated replacement garbage trigger a full rebuild.
@@ -72,9 +72,9 @@ wait_for_memory <- function(needed_gb, what, keep_free_gb = 32, timeout_minutes 
 #' @noRd
 megafst_library_table <- function(runs, cov_paths) {
   stopifnot(length(runs) == length(cov_paths), !anyDuplicated(runs), all(file.exists(cov_paths)))
-  info <- file.info(cov_paths)
-  data.table(Run = runs, cov_path = normalizePath(cov_paths), cov_mtime = as.numeric(info$mtime),
-             cov_size = as.numeric(info$size))
+  sig <- file_sig(cov_paths)
+  data.table(Run = runs, cov_path = normalizePath(cov_paths), cov_mtime = sig$mtime,
+             cov_size = sig$size, cov_ctime = sig$ctime, cov_inode = sig$inode)
 }
 
 #' Page layout of a collection, identical to the original fst_megaformat_make() order and names
@@ -125,8 +125,7 @@ megafst_plan <- function(old, new, params_old, params_new, compact_fraction = 0.
   m <- merge(new, old, by = "Run", all.x = TRUE, suffixes = c("", "_old"), sort = FALSE)
   revived <- intersect(m[is.na(cov_path_old)]$Run, tomb_old)   # column still in the pages: overwrite it
   add <- setdiff(m[is.na(cov_path_old)]$Run, revived)
-  replace <- c(m[!is.na(cov_path_old) & (cov_path != cov_path_old | cov_mtime != cov_mtime_old |
-                                            cov_size != cov_size_old)]$Run, revived)
+  replace <- c(m[!is.na(cov_path_old) & sig_changed(m)]$Run, revived)
   tombstones <- union(setdiff(tomb_old, revived), removed)
   replaced_total <- (params_old$replaced_since_full %||% 0) + length(replace)
   if (replaced_total + length(tombstones) > compact_fraction * nrow(new)) {
@@ -160,11 +159,13 @@ megafst_plan <- function(old, new, params_old, params_new, compact_fraction = 0.
 #' @param pages data.table from megafst_page_table() with page files in the target directory
 #' @param op "add" or "replace"
 #' @param compress fst compression
+#' @param refresh character, Runs (op "add" only) whose columns may already exist from an interrupted pass with an
+#' older input: where present they are replaced, where absent added (restart safety, see megafst_update)
 #' @param BPPARAM BiocParallel param for pages of one chromosome (forked workers share covs)
 #' @return invisible(NULL)
 #' @noRd
 megafst_write_batch <- function(covs, pages, op = c("add", "replace"), compress = 50,
-                                BPPARAM = BiocParallel::SerialParam()) {
+                                BPPARAM = BiocParallel::SerialParam(), refresh = character()) {
   op <- match.arg(op)
   runs <- names(covs)
   stopifnot(length(runs) == length(covs), !anyDuplicated(runs), !anyNA(runs))
@@ -175,12 +176,19 @@ megafst_write_batch <- function(covs, pages, op = c("add", "replace"), compress 
   write_page <- function(i, pages, strand_list, runs, file_col, op, compress) {
     file <- pages[[file_col]][i]
     present <- if (file.exists(file)) fst::metadata_fst(file)$columnNames else character()
+    if (op == "add" && length(stale <- intersect(intersect(runs, refresh), present))) {
+      write_cols(i, pages, strand_list, file, stale, "replace", present)   # stale columns of an interrupted pass
+      present <- fst::metadata_fst(file)$columnNames
+    }
     todo <- if (op == "add") setdiff(runs, present) else intersect(runs, present)
     if (op == "replace" && length(todo) != length(runs)) {
       stop("Cannot replace libraries missing from page ", file, ": ",
            paste(setdiff(runs, present), collapse = ", "))
     }
     if (!length(todo)) return(invisible(NULL))
+    write_cols(i, pages, strand_list, file, todo, op, present)
+  }
+  write_cols <- function(i, pages, strand_list, file, todo, op, present) {
     chr <- pages$chr[i]
     if (use_rle) {
       # C++ path (fst fork >= 0.9.9.9006): each library's runs are decoded into one reused buffer
@@ -300,7 +308,8 @@ megafst_validate_pages <- function(pages, runs, tombstones = character()) {
 #' @noRd
 megafst_stream_libraries <- function(lib, pages, op, batch_size, compress, BPPARAM,
                                      covrle_memory_ratio = 11, keep_free_gb = 32,
-                                     timeout_minutes = 120, workers = resource_threads("collection", BiocParallel::bpnworkers(BPPARAM))) {
+                                     timeout_minutes = 120, workers = resource_threads("collection", BiocParallel::bpnworkers(BPPARAM)),
+                                     refresh = character()) {
   if (!nrow(lib)) return(invisible(NULL))
   batches <- split(seq_len(nrow(lib)), ceiling(seq_len(nrow(lib)) / batch_size))
   max_page_rows <- max(pages$end - pages$start + 1)
@@ -322,7 +331,7 @@ megafst_stream_libraries <- function(lib, pages, op, batch_size, compress, BPPAR
                     op, b, length(batches), length(rows), n_workers, per_worker_gb, avail))
     covs <- lapply(lib$cov_path[rows], ORFik:::read_RDSQS, nthread = 5)
     names(covs) <- lib$Run[rows]
-    megafst_write_batch(covs, pages, op, compress, bp)
+    megafst_write_batch(covs, pages, op, compress, bp, refresh = refresh)
     rm(covs); gc(FALSE)
   }
   invisible(NULL)
@@ -361,8 +370,6 @@ megafst_update <- function(runs, cov_paths, seqinfo, output_dir, tile_size = 2e6
 
   # Under the lock no other builder writes here, so any *.tmp is left by an interrupted run
   megafst_remove_stale_tmp(c(output_dir, paste0(output_dir, ".staging")))
-  manifest_path <- file.path(output_dir, "megafst_manifest.fst")
-  params_path <- file.path(output_dir, "megafst_params.rds")
   index_path <- file.path(output_dir, "coverage_index.fst")
   lib <- megafst_library_table(runs, cov_paths)
   pages <- megafst_page_table(seqinfo, tile_size, output_dir, bp2)
@@ -370,8 +377,9 @@ megafst_update <- function(runs, cov_paths, seqinfo, output_dir, tile_size = 2e6
                  compress = as.numeric(compress), seq_names = unique(pages$chr),
                  seq_lengths = as.numeric(pages[, max(end), by = chr]$V1), replaced_since_full = 0,
                  appends_since_full = 0)
-  old <- if (file.exists(manifest_path)) fst::read_fst(manifest_path, as.data.table = TRUE) else NULL
-  params_old <- if (file.exists(params_path)) readRDS(params_path) else NULL
+  state <- megafst_load_state(output_dir)
+  old <- sig_upgrade_legacy(state$old, lib, state$written_at); params_old <- state$params
+  has_state <- !is.null(state$old)
 
   if (is.null(old) && adopt_existing && !force && file.exists(index_path)) {
     adopted <- megafst_try_adopt(lib, pages, index_path, params)
@@ -386,32 +394,38 @@ megafst_update <- function(runs, cov_paths, seqinfo, output_dir, tile_size = 2e6
   if (plan$mode != "full" && dir.exists(staging)) unlink(staging, recursive = TRUE)  # stale partial full build
   if (plan$mode == "none") {
     params$tombstones <- plan$tombstones
-    if (!file.exists(manifest_path)) megafst_save_state(lib, params, manifest_path, params_path)  # persist adoption
+    if (!has_state || !is.null(state$legacy)) megafst_save_state(lib, params, output_dir)  # persist adoption / migrate
     return(invisible(list(plan = plan, output_dir = output_dir)))
   }
 
   if (plan$mode == "incremental") {
     params$replaced_since_full <- (params_old$replaced_since_full %||% 0) + length(plan$replace)
     params$appends_since_full <- (params_old$appends_since_full %||% 0) + plan$passes
+    # Pending-pass journal: the signatures of the libraries this pass writes. After a crash, a library whose input
+    # changed since the journal was written may already have the OLD values in some pages: rewrite it everywhere.
+    refresh <- megafst_pending_begin(output_dir, lib[Run %in% c(plan$add, plan$replace)])
     megafst_stream_libraries(lib[Run %in% plan$replace], pages, "replace", batch_size, compress, BPPARAM,
                              covrle_memory_ratio, keep_free_gb, timeout_minutes)
     megafst_stream_libraries(lib[Run %in% plan$add], pages, "add", batch_size, compress, BPPARAM,
-                             covrle_memory_ratio, keep_free_gb, timeout_minutes)
+                             covrle_memory_ratio, keep_free_gb, timeout_minutes, refresh = refresh)
     if (length(plan$removed)) megafst_zero_columns(pages, plan$removed, compress, BPPARAM)
     params$tombstones <- plan$tombstones
     megafst_validate_pages(pages, lib$Run, params$tombstones)
-    megafst_save_state(lib, params, manifest_path, params_path)
     if (!file.exists(index_path)) fst::write_fst(pages, index_path)
+    megafst_save_state(lib, params, output_dir)   # commit point, then the journal goes
+    unlink(megafst_pending_path(output_dir))
     return(invisible(list(plan = plan, output_dir = output_dir)))
   }
 
-  # Full rebuild in staging (resumable: existing staging pages keep their columns)
-  dir.create(staging, showWarnings = FALSE)
+  # Full rebuild in staging (resumable). staging/megafst_staging.rds records the signatures the staged pages were
+  # written from: unusable staging (no record, other layout, extra libraries) is wiped, changed inputs are rewritten.
+  refresh <- megafst_staging_prepare(staging, lib, params)
   staging_pages <- copy(pages)
   staging_pages[, file_forward := file.path(staging, basename(file_forward))]
   staging_pages[, file_reverse := file.path(staging, basename(file_reverse))]
   megafst_stream_libraries(lib, staging_pages, "add", batch_size, compress, BPPARAM,
-                           covrle_memory_ratio, keep_free_gb, timeout_minutes)
+                           covrle_memory_ratio, keep_free_gb, timeout_minutes, refresh = refresh)
+  megafst_staging_record(staging, lib, params)   # staged pages now match `lib`
   megafst_validate_pages(staging_pages, lib$Run)
   # Publish: rename each page into place (atomic per file), drop stale pages, index + state last
   new_files <- c(staging_pages$file_forward, staging_pages$file_reverse)
@@ -421,7 +435,8 @@ megafst_update <- function(runs, cov_paths, seqinfo, output_dir, tile_size = 2e6
   if (length(stale)) unlink(file.path(output_dir, stale))
   tmp_index <- paste0(index_path, ".tmp"); fst::write_fst(pages, tmp_index)
   stopifnot(file.rename(tmp_index, index_path))
-  megafst_save_state(lib, params, manifest_path, params_path)
+  megafst_save_state(lib, params, output_dir)
+  unlink(megafst_pending_path(output_dir))
   unlink(staging, recursive = TRUE)
   invisible(list(plan = plan, output_dir = output_dir))
 }
@@ -439,10 +454,82 @@ megafst_remove_stale_tmp <- function(dirs) {
   invisible(tmp)
 }
 
-megafst_save_state <- function(lib, params, manifest_path, params_path) {
-  tmp <- paste0(manifest_path, ".tmp"); fst::write_fst(lib, tmp); stopifnot(file.rename(tmp, manifest_path))
-  tmp <- paste0(params_path, ".tmp"); saveRDS(params, tmp); stopifnot(file.rename(tmp, params_path))
+megafst_state_path <- function(output_dir) file.path(output_dir, "megafst_state.rds")
+megafst_pending_path <- function(output_dir) file.path(output_dir, "megafst_pending.rds")
+
+#' Read the collection state: one file (libs + params + tombstones + counters) committed with a single rename
+#'
+#' Before 2026-12 the manifest (fst) and params (rds) were two files: a crash between the two renames lost the
+#' tombstones and counters (review M4). Legacy pairs are still read (`legacy` = TRUE) and migrated on the next save.
+#' @return list(old, params, written_at, legacy); old and params are NULL when absent
+#' @noRd
+megafst_load_state <- function(output_dir) {
+  sp <- megafst_state_path(output_dir)
+  if (file.exists(sp)) {
+    st <- readRDS(sp)
+    return(list(old = data.table::as.data.table(st$lib), params = st$params, written_at = as.numeric(file.mtime(sp)),
+                legacy = NULL))
+  }
+  mp <- file.path(output_dir, "megafst_manifest.fst"); pp <- file.path(output_dir, "megafst_params.rds")
+  list(old = if (file.exists(mp)) fst::read_fst(mp, as.data.table = TRUE),
+       params = if (file.exists(pp)) readRDS(pp), written_at = if (file.exists(mp)) as.numeric(file.mtime(mp)) else NA_real_,
+       legacy = if (file.exists(mp)) TRUE)
+}
+
+megafst_save_state <- function(lib, params, output_dir) {
+  sp <- megafst_state_path(output_dir)
+  tmp <- paste0(sp, ".tmp"); saveRDS(list(lib = lib, params = params, version = 2L), tmp)
+  stopifnot(file.rename(tmp, sp))   # the single commit point
+  unlink(file.path(output_dir, c("megafst_manifest.fst", "megafst_params.rds")))   # legacy pair, superseded
   invisible(NULL)
+}
+
+#' Journal the signatures of the libraries a pass is about to write; return the Runs to rewrite everywhere
+#'
+#' If a journal from an interrupted pass exists, Runs in it whose input signature differs from the journal's may
+#' have old values in some pages (added before the crash). Journal entries of still-listed Runs keep their OLDEST
+#' signature until the pass commits, so repeated crashes stay detected.
+#' @param lib data.table, libraries of this pass
+#' @return character, Runs to refresh
+#' @noRd
+megafst_pending_begin <- function(output_dir, lib) {
+  path <- megafst_pending_path(output_dir)
+  prev <- if (file.exists(path)) tryCatch(readRDS(path), error = function(e) NULL)
+  refresh <- character()
+  journal <- lib
+  if (!is.null(prev) && nrow(prev)) {
+    m <- merge(lib, prev, by = "Run", all.x = FALSE, suffixes = c("", "_old"), sort = FALSE)
+    refresh <- m[sig_changed(m)]$Run
+    journal <- rbind(prev[Run %in% lib$Run], lib[!Run %in% prev$Run], fill = TRUE)
+    if (length(refresh)) message("-- ", length(refresh), " librar(ies) changed since an interrupted pass: rewriting all pages")
+  }
+  tmp <- paste0(path, ".tmp"); saveRDS(journal, tmp); stopifnot(file.rename(tmp, path))
+  refresh
+}
+
+#' Validate staging from an interrupted full build; return the Runs whose staged columns are stale
+#' @return character, Runs to rewrite in staging (changed or unrecorded input)
+#' @noRd
+megafst_staging_prepare <- function(staging, lib, params) {
+  rec_path <- file.path(staging, "megafst_staging.rds")
+  layout_keys <- c("format_version", "tile_size", "compress", "seq_names", "seq_lengths")
+  rec <- if (file.exists(rec_path)) tryCatch(readRDS(rec_path), error = function(e) NULL)
+  usable <- !is.null(rec) && identical(rec$params[layout_keys], params[layout_keys]) && all(rec$lib$Run %in% lib$Run)
+  if (dir.exists(staging) && !usable) {
+    message("-- Discarding unusable staging from an interrupted full build")
+    unlink(staging, recursive = TRUE)
+  }
+  dir.create(staging, showWarnings = FALSE)
+  if (!usable) { megafst_staging_record(staging, lib, params); return(character()) }
+  m <- merge(lib, rec$lib, by = "Run", all.x = TRUE, suffixes = c("", "_old"), sort = FALSE)
+  refresh <- m[sig_changed(m)]$Run
+  if (length(refresh)) message("-- ", length(refresh), " staged librar(ies) changed or unrecorded: rewriting them")
+  refresh
+}
+
+megafst_staging_record <- function(staging, lib, params) {
+  path <- file.path(staging, "megafst_staging.rds")
+  tmp <- paste0(path, ".tmp"); saveRDS(list(lib = lib, params = params), tmp); stopifnot(file.rename(tmp, path))
 }
 
 #' Use pre-caching pages as the baseline if they match the current libraries and layout
@@ -462,8 +549,9 @@ megafst_try_adopt <- function(lib, pages, index_path, params) {
   if (!all(vapply(files, function(f) setequal(fst::metadata_fst(f)$columnNames, cols), logical(1)))) return(NULL)
   oldest_page <- min(as.numeric(file.info(files)$mtime))
   old <- copy(lib[match(cols, Run)])
-  # A library whose covRle is newer than the oldest page may not be reflected: mark it changed
-  old[cov_mtime > oldest_page, cov_mtime := -1]
+  # A library whose covRle is newer than the oldest page (by mtime, or by ctime: preserved-mtime imports) may not
+  # be reflected: mark it changed
+  old[cov_mtime > oldest_page | cov_ctime > oldest_page, cov_mtime := -1]
   list(old = old, params = params)
 }
 
@@ -489,13 +577,13 @@ megacovrle_update <- function(runs, cov_paths, file_paths, force = FALSE, covrle
   megafst_remove_stale_tmp(dirname(file_paths[1]))
   lib <- megafst_library_table(runs, cov_paths)
   old <- if (file.exists(manifest_path) && all(file.exists(file_paths)) && !force)
-    fst::read_fst(manifest_path, as.data.table = TRUE) else NULL
+    sig_upgrade_legacy(fst::read_fst(manifest_path, as.data.table = TRUE), lib, file.mtime(manifest_path)) else NULL
   # Adopt pre-caching files (unnamed, collection order) without loading them, if they are newer
   # than the collection definition and every covRle: names come from the manifest on next load.
   if (is.null(old) && !force && all(file.exists(file_paths)) && !is.null(collection_csv) &&
       file.exists(collection_csv)) {
     built <- min(as.numeric(file.info(file_paths)$mtime))
-    if (built > as.numeric(file.info(collection_csv)$mtime) && built > max(lib$cov_mtime)) {
+    if (built > as.numeric(file.info(collection_csv)$mtime) && built > max(lib$cov_mtime, lib$cov_ctime)) {
       tmp <- paste0(manifest_path, ".tmp"); fst::write_fst(lib, tmp); stopifnot(file.rename(tmp, manifest_path))
       message("-- Adopted existing megacovrle as cache baseline (", nrow(lib), " libraries)")
       return(invisible("adopted"))
@@ -505,8 +593,7 @@ megacovrle_update <- function(runs, cov_paths, file_paths, force = FALSE, covrle
     mode <- "full"; read_runs <- lib$Run; removed <- character()
   } else {
     m <- merge(lib, old, by = "Run", all.x = TRUE, suffixes = c("", "_old"), sort = FALSE)
-    read_runs <- m[is.na(cov_path_old) | cov_path != cov_path_old | cov_mtime != cov_mtime_old |
-                     cov_size != cov_size_old]$Run
+    read_runs <- m[sig_changed(m)]$Run
     removed <- setdiff(old$Run, lib$Run)
     mode <- if (length(read_runs) || length(removed) || !identical(old$Run, lib$Run)) "incremental" else "none"
   }

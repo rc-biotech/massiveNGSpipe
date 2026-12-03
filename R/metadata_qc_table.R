@@ -149,9 +149,11 @@ qc_study_features <- function(study, runs) {
   fr <- rbindlist(lapply(which(rid %in% base$Run), function(i) {
     run <- rid[i]
     sample <- sample_paths[i]
-    post <- if (isTRUE(file.mtime(sample) >= file.mtime(shifted[i])))
+    post <- if (isTRUE(file.mtime(sample) >= file.mtime(shifted[i])) &&
+                isTRUE(file_sig(sample)$ctime >= file_sig(shifted[i])$ctime))
       collection_frames_sample_qc(sample, df@txdb)
-    if (is.null(post) && isTRUE(file.mtime(fr_f) >= file.mtime(shifted[i])))
+    if (is.null(post) && isTRUE(file.mtime(fr_f) >= file.mtime(shifted[i])) &&
+        isTRUE(file_sig(fr_f)$ctime >= file_sig(shifted[i])$ctime))
       post <- study_frames[[run]]
     if (is.null(post) || !nrow(post) || sum(post$score) <= 0) return(NULL)
     post[, .(Run = run, length = fraction, frame, score)]
@@ -206,7 +208,7 @@ qc_study_features_all <- function(study_runs, cache_dir, workers, motif_orgs = c
       sig <- tryCatch(paste(QC_STUDY_CACHE_VERSION, paste(qc_file_sig(qc_study_inputs(sr$study[i])), collapse = ";")),
                       error = function(e) NA_character_)
       old <- if (file.exists(sr$cache[i])) tryCatch(readRDS(sr$cache[i]), error = function(e) NULL)
-      list(sig = sig, tab = if (!is.na(sig) && !is.null(old) && identical(old$sig, sig)) old$tab)
+      list(sig = sig, tab = if (!is.null(old) && qc_sig_match(old$sig, sig, as.numeric(file.mtime(sr$cache[i])))) old$tab)
     }), BPPARAM = BiocParallel::MulticoreParam(workers = workers)), recursive = FALSE)
   } else list()
   sr[, sig := vapply(chk, `[[`, "", "sig")]
@@ -242,7 +244,7 @@ qc_motif_features_cached <- function(org, cache_dir) {
   if (!all(file.exists(f))) return(qc_motif_features(org))
   sig <- paste(qc_file_sig(f), collapse = ";"); cache <- file.path(cache_dir, paste0("_motif_", gsub(" ", "_", org), ".rds"))
   old <- if (file.exists(cache)) tryCatch(readRDS(cache), error = function(e) NULL)
-  if (!is.null(old) && identical(old$sig, sig)) return(old$tab)
+  if (!is.null(old) && qc_sig_match(old$sig, sig, as.numeric(file.mtime(cache)))) return(old$tab)
   tab <- qc_motif_features(org)
   if (!is.null(tab)) saveRDS(list(sig = sig, tab = tab), cache)
   tab
@@ -275,8 +277,25 @@ qc_read_caches <- function(files, workers) {
 #' File signature for cache invalidation
 #' @noRd
 qc_file_sig <- function(f) {
-  i <- file.info(f)
-  paste(ifelse(is.na(i$size), "NA", i$size), ifelse(is.na(i$mtime), "NA", format(as.numeric(i$mtime), digits = 15)))
+  i <- file_sig(f)
+  fmt <- function(x) ifelse(is.na(x), "NA", format(x, digits = 15, scientific = FALSE, trim = TRUE))
+  paste0(ifelse(is.na(i$size), "NA", i$size), " ", fmt(i$mtime), " c", fmt(i$ctime), " i", ifelse(is.na(i$inode), "NA", i$inode))
+}
+
+#' Does a cached signature still match? Accepts signatures written before ctime/inode were added
+#'
+#' A legacy cache entry (size + mtime only) is valid when it equals the current signature without ctime/inode AND the
+#' cache file was written after every input's ctime, i.e. no input was replaced since (avoids one full QC recompute).
+#' @param old,new character signatures, @param cache_mtime numeric, mtime of the cache file
+#' @noRd
+qc_sig_match <- function(old, new, cache_mtime = NA_real_) {
+  if (is.null(old) || is.na(new)) return(FALSE)
+  if (identical(old, new)) return(TRUE)
+  pat <- " c[^ ;]+ i[^ ;]+"
+  if (!identical(old, gsub(pat, "", new))) return(FALSE)
+  m <- regmatches(new, gregexpr(" c[^ ;]+", new))[[1]]
+  ct <- suppressWarnings(as.numeric(sub(" c", "", m)))
+  is.finite(cache_mtime) && !anyNA(ct) && cache_mtime > max(ct)
 }
 
 #' Heavy per-run features (coverage biotype metrics cached per run; BAM metrics via qc_bam_features)
@@ -291,7 +310,7 @@ qc_heavy_features <- function(st, org, cache_dir, workers, prefetched = NULL) {
   if (!is.null(ann) && grepl("\\.gff3?(\\.gz)?$", ann)) runs[, sig := paste(sig, "gff3key")]
   runs[, cache := file.path(cache_dir, experiment, paste0(Run, ".rds"))]
   cached <- qc_cached(runs$cache, prefetched$cov, workers)
-  ok <- vapply(seq_along(cached), function(i) !is.null(cached[[i]]) && identical(cached[[i]]$sig, runs$sig[i]), logical(1))
+  ok <- vapply(seq_along(cached), function(i) !is.null(cached[[i]]) && qc_sig_match(cached[[i]]$sig, runs$sig[i], as.numeric(file.mtime(runs$cache[i]))), logical(1))
   todo <- runs[!ok]
   message("-- heavy QC: ", sum(ok), " cached, ", nrow(todo), " to compute")
   if (nrow(todo)) {
@@ -322,7 +341,7 @@ qc_bam_features <- function(runs, cache_dir, workers, prefetched = NULL) {
   runs[, bsig := paste(QC_BAM_CACHE_VERSION, qc_file_sig(bam))]
   runs[, bcache := file.path(cache_dir, experiment, paste0(Run, "_bam.rds"))]
   cached <- qc_cached(runs$bcache, prefetched, workers)
-  ok <- vapply(seq_along(cached), function(i) !is.null(cached[[i]]) && identical(cached[[i]]$sig, runs$bsig[i]), logical(1))
+  ok <- vapply(seq_along(cached), function(i) !is.null(cached[[i]]) && qc_sig_match(cached[[i]]$sig, runs$bsig[i], as.numeric(file.mtime(runs$bcache[i]))), logical(1))
   todo <- runs[!ok]
   message("-- BAM QC: ", sum(ok), " cached, ", nrow(todo), " to compute")
   res <- if (nrow(todo)) BiocParallel::bplapply(seq_len(nrow(todo)), function(i) {

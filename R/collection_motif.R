@@ -134,13 +134,12 @@ meta_motif_update <- function(df, letters_vec = c("P", "R"), extension = 300, ma
     tmp <- paste0(regions_path, ".tmp"); qs2::qs_save(windows, tmp); stopifnot(file.rename(tmp, regions_path))
   }
   old <- if (regions_valid && file.exists(manifest_path) && all(file.exists(files)))
-    fst::read_fst(manifest_path, as.data.table = TRUE) else NULL
+    sig_upgrade_legacy(fst::read_fst(manifest_path, as.data.table = TRUE), lib, file.mtime(manifest_path)) else NULL
   if (is.null(old)) {
     mode <- "full"; todo <- lib$Run; keep <- character()
   } else {
     m <- merge(lib, old, by = "Run", all.x = TRUE, suffixes = c("", "_old"), sort = FALSE)
-    todo <- m[is.na(cov_path_old) | cov_path != cov_path_old | cov_mtime != cov_mtime_old |
-                cov_size != cov_size_old]$Run
+    todo <- m[sig_changed(m)]$Run
     keep <- setdiff(intersect(lib$Run, old$Run), todo)
     mode <- if (length(todo) || !setequal(old$Run, lib$Run) || !identical(old$Run, lib$Run)) "incremental" else "none"
   }

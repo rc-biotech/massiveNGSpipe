@@ -1,38 +1,5 @@
 # Unit tests for R/collection_megafst.R on small synthetic covRle libraries (no production data).
-# Reference values come from the original page writer save_coverage_tiles().
-
-fake_covrle_files <- function(dir, runs, lens = c(chrA = 5500L, chrB = 2300L), seed = 1) {
-  set.seed(seed)
-  vapply(runs, function(run) {
-    mk <- function() IRanges::RleList(lapply(lens, function(L) {
-      S4Vectors::Rle(as.numeric(stats::rpois(L, 0.3) * sample(c(0, 1, 3), L, replace = TRUE)))
-    }), compress = FALSE)
-    path <- file.path(dir, paste0(run, ".covqs"))
-    qs2::qs_save(ORFik::covRle(mk(), mk()), path)
-    path
-  }, character(1))
-}
-
-fake_seqinfo <- function(lens = c(chrA = 5500L, chrB = 2300L)) GenomeInfoDb::Seqinfo(names(lens), lens)
-
-read_pages <- function(dir) {
-  idx <- fst::read_fst(file.path(dir, "coverage_index.fst"), as.data.table = TRUE)
-  files <- file.path(dir, basename(c(idx$file_forward, idx$file_reverse)))
-  stats::setNames(lapply(files, fst::read_fst, as.data.table = TRUE), basename(files))
-}
-
-legacy_pages <- function(cov, runs, si, dir, tile) {
-  dir.create(dir, showWarnings = FALSE)
-  covs <- lapply(cov, ORFik:::read_RDSQS)
-  fp <- file.path(dir, c("fwd.qs", "rev.qs"))
-  fl <- lapply(covs, ORFik::f); attr(fl, "strand") <- "+"; qs2::qs_save(fl, fp[1])
-  rl <- lapply(covs, ORFik::r); attr(rl, "strand") <- "-"; qs2::qs_save(rl, fp[2])
-  pt <- megafst_page_table(si, tile, dir); chrs <- unique(pt$chr)
-  for (p in fp) save_coverage_tiles(p, chrs, GenomeInfoDb::seqlengths(si)[chrs], dir, tile, runs,
-                                    verbose = FALSE, remake = TRUE, BPPARAM = NULL)
-  fst::write_fst(pt, file.path(dir, "coverage_index.fst"))
-  read_pages(dir)
-}
+# Helpers (fake_covrle_files, legacy_pages, ...): helper-collection_megafst.R
 
 test_that("megafst_update full build is cell-identical to the original page writer", {
   dir <- withr::local_tempdir(); runs <- paste0("SRR", 1:6)
@@ -145,7 +112,7 @@ test_that("pre-caching pages holding a subset of libraries are adopted and exten
   expect_false(dir.exists(paste0(old, ".staging")))
   exact <- file.path(dir, "exact"); legacy_pages(cov, runs, si, exact, tile = 2000)
   expect_identical(megafst_update(runs, cov, si, exact, tile_size = 2000, BPPARAM = sp)$plan$mode, "none")
-  expect_true(file.exists(file.path(exact, "megafst_manifest.fst")))   # adoption persisted
+  expect_true(file.exists(file.path(exact, "megafst_state.rds")))   # adoption persisted
   # a library present in the pages but removed from the collection cannot be adopted
   rm_dir <- file.path(dir, "rm"); legacy_pages(cov, runs, si, rm_dir, tile = 2000)
   expect_identical(megafst_update(runs[-2], cov[-2], si, rm_dir, tile_size = 2000, BPPARAM = sp)$plan$mode, "full")
@@ -212,14 +179,14 @@ test_that("removed libraries are tombstoned (zeroed, kept) instead of forcing a 
     expect_true(all(pages[[nm]]$SRR3 == 0L))                               # tombstone zeroed
     expect_identical(pages[[nm]][, -"SRR3"], ref[[nm]][, -"SRR3"])        # all other columns untouched
   }
-  expect_identical(readRDS(file.path(out, "megafst_params.rds"))$tombstones, "SRR3")
-  expect_false("SRR3" %in% fst::read_fst(file.path(out, "megafst_manifest.fst"))$Run)
+  expect_identical(megafst_load_state(out)$params$tombstones, "SRR3")
+  expect_false("SRR3" %in% megafst_load_state(out)$old$Run)
   expect_identical(megafst_update(runs[-3], cov[-3], si, out, tile_size = 2000, BPPARAM = sp)$plan$mode, "none")
   # the library comes back: its existing column is overwritten (replace), pages equal a full build again
   res <- megafst_update(runs, cov, si, out, tile_size = 2000, BPPARAM = sp)
   expect_identical(res$plan$replace, "SRR3"); expect_length(res$plan$add, 0)
   expect_identical(read_pages(out), ref)
-  expect_length(readRDS(file.path(out, "megafst_params.rds"))$tombstones, 0)
+  expect_length(megafst_load_state(out)$params$tombstones, 0)
 })
 
 test_that("tombstones count toward the compaction threshold", {
