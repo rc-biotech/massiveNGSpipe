@@ -1,5 +1,14 @@
 # Cache the adapter decision for the actual Run/mate being aligned. A study
 # can mix long RNA-seq libraries with fragmented small-RNA-kit inputs.
+#' Minimum % of reads with an adapter before an RNA-seq library is trimmed inline.
+#' Option \code{massiveNGSpipe.rna_adapter_min_percent}, default 50 (old behaviour).
+#' @noRd
+rna_adapter_min_percent <- function() {
+  x <- getOption("massiveNGSpipe.rna_adapter_min_percent", 50)
+  stopifnot(is.numeric(x), length(x) == 1L, !is.na(x), x > 0, x <= 100)
+  x
+}
+
 rna_inline_adapter <- function(file, run, output_dir) {
   stopifnot(length(file) == 1L, file.exists(file),
             length(run) == 1L, grepl("^[A-Za-z0-9_-]+$", run))
@@ -9,11 +18,14 @@ rna_inline_adapter <- function(file, run, output_dir) {
   if (!is.na(manual)) return(manual)
   signature <- list(path = normalizePath(file), size = file.info(file)$size,
                     mtime = as.numeric(file.info(file)$mtime), version = 1L)
+  min_percent <- rna_adapter_min_percent()
+  # Only non-default thresholds enter the signature, so existing caches stay valid
+  if (min_percent != 50) signature$min_percent <- min_percent
   cache_dir <- file.path(output_dir, "aligned", ".inline_trim")
   cache <- file.path(cache_dir, paste0(run, "_adapter.rds"))
   old <- if (file.exists(cache)) readRDS(cache) else NULL
   if (!is.null(old) && identical(old$signature, signature)) return(old$adapter)
-  adapter <- short_insert_adapter(file)
+  adapter <- if (min_percent == 50) short_insert_adapter(file) else short_insert_adapter(file, min_percent = min_percent)
   dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
   tmp <- tempfile(tmpdir = cache_dir)
   on.exit(unlink(tmp), add = TRUE)
