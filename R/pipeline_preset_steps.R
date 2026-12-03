@@ -553,6 +553,12 @@ safe_se_cbind <- function(count_lists) {
 #' @param parallel_mappers logical, default TRUE. Merge and convert the all- and unique-mapper tracks in parallel
 #'  (forked processes; about twice the peak memory of one branch) and run bigWig, both strands and the count-table
 #'  regions concurrently. FALSE gives the sequential order; the output files are identical.
+#' @param merge_filter NULL (default: today's mergeLibs call) or a list opting an over-cap RNA master into the
+#'  ORFik fold rescue, e.g. \code{list(filter_method = "fold", remove_softclips = TRUE, fold_engine = "units",
+#'  scratch = "/home/rstudio/livemount/ssd/tmp/<job>")}. Applied only when \code{libtype_to_merge == "RNA"} and the
+#'  summed input rows of a mapper branch exceed \code{2^31 - 2}; otherwise ignored (with a message), so Ribo-seq,
+#'  disome, SSU and RNA masters under the cap keep the default call. \code{scratch} becomes filter_tmpdir
+#'  (per mapper subfolder); the master folder is the fallback scratch.
 #' @return invisible(NULL)
 #' @export
 #' @examples
@@ -567,7 +573,7 @@ pipeline_merge_org <- function(config, pipelines = pipeline_init_all(config, onl
                                libtype_to_merge = libtype_long_to_short(config$preset),
                                suffix = "",
                                out_dir_base = config$config["bam"],
-                               exclude_inhibitors = NULL, parallel_mappers = TRUE) {
+                               exclude_inhibitors = NULL, parallel_mappers = TRUE, merge_filter = NULL) {
   message("- Merge all samples per organism")
   done_organisms <- unique(done_organisms)
   stopifnot(length(names(done_experiments)) > 0)
@@ -622,9 +628,15 @@ pipeline_merge_org <- function(config, pipelines = pipeline_init_all(config, onl
     for (mp in names(paths)) input_inventory[[mp]] <- merge_input_file_inventory(paths[[mp]], mp)
     out_dirs <- c(all = out_dir, unique = file.path(out_dir, "unique_mappers"))
     message("--- Merging ", paste(names(paths), collapse = " + "), " mappers", if (parallel_mappers && length(paths) > 1) " (in parallel)")
-    run_forked(lapply(setNames(names(paths), names(paths)), function(mp) function()
-      ORFik::mergeLibs(merge_df, out_dirs[[mp]], "all", "default", FALSE, paths = paths[[mp]],
-                       lib_names_full = merge_names, filter_chunk_rows = 5e8)),
+    run_forked(lapply(setNames(names(paths), names(paths)), function(mp) function() {
+      extra <- merge_filter_args(merge_filter, libtype_to_merge, paths[[mp]], mp, out_dirs[[mp]])
+      if (!is.null(extra$fold_engine)) {
+        old <- options(ORFik.ofst_fold_engine = extra$fold_engine); on.exit(options(old), add = TRUE)
+        extra$fold_engine <- NULL
+      }
+      do.call(ORFik::mergeLibs, c(list(merge_df, out_dirs[[mp]], "all", "default", FALSE, paths = paths[[mp]],
+                                       lib_names_full = merge_names, filter_chunk_rows = 5e8), extra))
+    }),
       parallel = parallel_mappers && length(paths) > 1)
     if (length(paths)) {
       df_merged <- make_merged_experiment(merge_df[1, ], exp_name, out_dir)
@@ -1064,4 +1076,32 @@ pipeline_merge_exp_modalities <- function(all_exp = list.experiments(validate = 
     df <- read.experiment(exp_name, output.env = new.env())
   }
   return(invisible(NULL))
+}
+
+# Extra mergeLibs arguments for an opted-in over-cap RNA master (see pipeline_merge_org(merge_filter)); empty list
+# = today's call. Only RNA, only when the summed input rows exceed the 32-bit row cap.
+merge_filter_args <- function(merge_filter, libtype, paths, mapper, out_dir, cap = 2^31 - 2) {
+  if (is.null(merge_filter)) return(list())
+  if (!identical(libtype, "RNA")) {
+    message("merge_filter ignored: only RNA masters opt in (libtype ", libtype, ")")
+    return(list())
+  }
+  rows <- sum(vapply(paths, function(p) as.double(fst::metadata_fst(p)$nrOfRows), 0))
+  if (rows <= cap) {
+    message("merge_filter ignored for ", mapper, " mappers: ", format(rows, big.mark = ","), " input rows <= cap")
+    return(list())
+  }
+  allowed <- c("filter_method", "remove_softclips", "fold_engine", "scratch", "filter_seed", "max_filter_score")
+  bad <- setdiff(names(merge_filter), allowed)
+  if (length(bad)) stop("merge_filter: unknown fields ", paste(bad, collapse = ", "))
+  extra <- merge_filter[intersect(names(merge_filter), setdiff(allowed, "scratch"))]
+  if (!is.null(merge_filter$scratch)) {
+    tmp <- file.path(merge_filter$scratch, mapper)
+    dir.create(tmp, recursive = TRUE, showWarnings = FALSE)
+    extra$filter_tmpdir <- tmp
+    extra$filter_fallback_dir <- out_dir
+  }
+  message("merge_filter applied for ", mapper, " mappers (", format(rows, big.mark = ","), " input rows): ",
+          paste(names(extra), unlist(lapply(extra, as.character)), sep = "=", collapse = ", "))
+  extra
 }
