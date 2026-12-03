@@ -389,12 +389,21 @@ megafst_update <- function(runs, cov_paths, seqinfo, output_dir, tile_size = 2e6
   plan <- if (force) list(mode = "full", reason = "forced", add = lib$Run, replace = character(),
                          removed = character(), tombstones = character()) else
     megafst_plan(old, lib, params_old, params, compact_fraction, max_appends, batch_size)
+  # An interrupted incremental pass may have added columns of libraries that are neither listed now nor in the state
+  # (not tombstones either): the pages would then fail validation forever. Rebuild in that case.
+  orphans <- setdiff(megafst_pending_read(output_dir)$Run, c(lib$Run, old$Run, params_old$tombstones))
+  if (plan$mode != "full" && length(orphans)) {
+    plan <- list(mode = "full", reason = paste0("interrupted pass left columns of ", length(orphans),
+                                                " libraries no longer listed"),
+                 add = lib$Run, replace = character(), removed = character(), tombstones = character())
+  }
   message("-- megafst plan: ", plan$mode, " (", plan$reason, ")")
   staging <- paste0(output_dir, ".staging")
   if (plan$mode != "full" && dir.exists(staging)) unlink(staging, recursive = TRUE)  # stale partial full build
   if (plan$mode == "none") {
     params$tombstones <- plan$tombstones
-    if (!has_state || !is.null(state$legacy)) megafst_save_state(lib, params, output_dir)  # persist adoption / migrate
+    if (!has_state || !is.null(state$legacy) || isTRUE(state$compat_stale))
+      megafst_save_state(lib, params, output_dir)  # persist adoption / migrate / repair the compatibility copy
     return(invisible(list(plan = plan, output_dir = output_dir)))
   }
 
@@ -461,26 +470,48 @@ megafst_pending_path <- function(output_dir) file.path(output_dir, "megafst_pend
 #'
 #' Before 2026-12 the manifest (fst) and params (rds) were two files: a crash between the two renames lost the
 #' tombstones and counters (review M4). Legacy pairs are still read (`legacy` = TRUE) and migrated on the next save.
+#' The pair is still written after each commit as a compatibility copy for scripts that read the manifest directly;
+#' if a newer copy disagrees with the state, an older package version wrote it and the pair is used.
 #' @return list(old, params, written_at, legacy); old and params are NULL when absent
 #' @noRd
 megafst_load_state <- function(output_dir) {
   sp <- megafst_state_path(output_dir)
+  mp <- file.path(output_dir, "megafst_manifest.fst"); pp <- file.path(output_dir, "megafst_params.rds")
   if (file.exists(sp)) {
     st <- readRDS(sp)
-    return(list(old = data.table::as.data.table(st$lib), params = st$params, written_at = as.numeric(file.mtime(sp)),
-                legacy = NULL))
+    old <- data.table::as.data.table(st$lib)
+    # The compatibility manifest is a copy of the state. If it differs, an older package version (which only knows
+    # the manifest + params pair) updated the pages after this state was written: trust the pair, not the state.
+    compat_ok <- !file.exists(mp) || isTRUE(tryCatch({
+      man <- fst::read_fst(mp, columns = MEGAFST_COMPAT_COLS, as.data.table = TRUE)
+      isTRUE(all.equal(man, old[, MEGAFST_COMPAT_COLS, with = FALSE], check.attributes = FALSE))
+    }, error = function(e) FALSE))
+    # A differing manifest OLDER than the state is a crash between the state commit and the copy: trust the state
+    # (the copy is rewritten on the next save, see `compat_stale`).
+    if (compat_ok || file.mtime(mp) < file.mtime(sp))
+      return(list(old = old, params = st$params, written_at = as.numeric(file.mtime(sp)), legacy = NULL,
+                  compat_stale = !compat_ok || !file.exists(pp)))
+    message("-- megafst_manifest.fst differs from megafst_state.rds (written by an older version): using the manifest")
   }
-  mp <- file.path(output_dir, "megafst_manifest.fst"); pp <- file.path(output_dir, "megafst_params.rds")
   list(old = if (file.exists(mp)) fst::read_fst(mp, as.data.table = TRUE),
        params = if (file.exists(pp)) readRDS(pp), written_at = if (file.exists(mp)) as.numeric(file.mtime(mp)) else NA_real_,
        legacy = if (file.exists(mp)) TRUE)
 }
 
+#' Columns of the legacy manifest that the compatibility copy must match (readers: analysis scripts that check
+#' covRle paths/sizes/mtimes, e.g. artefact_gs_codex.R, culprit_finder.R)
+#' @noRd
+MEGAFST_COMPAT_COLS <- c("Run", "cov_path", "cov_mtime", "cov_size")
+
 megafst_save_state <- function(lib, params, output_dir) {
   sp <- megafst_state_path(output_dir)
   tmp <- paste0(sp, ".tmp"); saveRDS(list(lib = lib, params = params, version = 2L), tmp)
   stopifnot(file.rename(tmp, sp))   # the single commit point
-  unlink(file.path(output_dir, c("megafst_manifest.fst", "megafst_params.rds")))   # legacy pair, superseded
+  # Compatibility copies for readers of the old pair (scripts read megafst_manifest.fst directly). Written after the
+  # commit; megafst_load_state() only trusts the state while the manifest copy agrees with it.
+  mp <- file.path(output_dir, "megafst_manifest.fst"); pp <- file.path(output_dir, "megafst_params.rds")
+  tmp <- paste0(mp, ".tmp"); fst::write_fst(lib, tmp); stopifnot(file.rename(tmp, mp))
+  tmp <- paste0(pp, ".tmp"); saveRDS(params, tmp); stopifnot(file.rename(tmp, pp))
   invisible(NULL)
 }
 
@@ -492,9 +523,14 @@ megafst_save_state <- function(lib, params, output_dir) {
 #' @param lib data.table, libraries of this pass
 #' @return character, Runs to refresh
 #' @noRd
+megafst_pending_read <- function(output_dir) {
+  path <- megafst_pending_path(output_dir)
+  if (file.exists(path)) tryCatch(readRDS(path), error = function(e) NULL)
+}
+
 megafst_pending_begin <- function(output_dir, lib) {
   path <- megafst_pending_path(output_dir)
-  prev <- if (file.exists(path)) tryCatch(readRDS(path), error = function(e) NULL)
+  prev <- megafst_pending_read(output_dir)
   refresh <- character()
   journal <- lib
   if (!is.null(prev) && nrow(prev)) {
@@ -523,6 +559,10 @@ megafst_staging_prepare <- function(staging, lib, params) {
   if (!usable) { megafst_staging_record(staging, lib, params); return(character()) }
   m <- merge(lib, rec$lib, by = "Run", all.x = TRUE, suffixes = c("", "_old"), sort = FALSE)
   refresh <- m[sig_changed(m)]$Run
+  # Record libraries new to this attempt before writing them (with their signature now), so a later attempt that
+  # no longer lists them sees them as extra and wipes staging instead of failing validation on their columns.
+  new_runs <- setdiff(lib$Run, rec$lib$Run)
+  if (length(new_runs)) megafst_staging_record(staging, rbind(rec$lib, lib[Run %in% new_runs], fill = TRUE), params)
   if (length(refresh)) message("-- ", length(refresh), " staged librar(ies) changed or unrecorded: rewriting them")
   refresh
 }

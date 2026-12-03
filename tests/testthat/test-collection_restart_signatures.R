@@ -56,7 +56,8 @@ test_that("a manifest without ctime/inode is upgraded, not rebuilt; only inputs 
   saveRDS(st$params, file.path(out, "megafst_params.rds")); unlink(file.path(out, "megafst_state.rds"))
   expect_identical(upd(x, x$runs, out)$plan$mode, "none")
   expect_true(file.exists(file.path(out, "megafst_state.rds")))                     # migrated to the single file
-  expect_false(any(file.exists(file.path(out, c("megafst_manifest.fst", "megafst_params.rds")))))
+  man <- fst::read_fst(file.path(out, "megafst_manifest.fst"), as.data.table = TRUE)  # + compatibility copy
+  expect_true(all(c("cov_ctime", "cov_inode") %in% names(man)))
   # legacy manifest again; one input replaced afterwards with its old mtime restored
   fst::write_fst(st$old[, .(Run, cov_path, cov_mtime, cov_size)], file.path(out, "megafst_manifest.fst"))
   saveRDS(st$params, file.path(out, "megafst_params.rds")); unlink(file.path(out, "megafst_state.rds"))
@@ -119,11 +120,16 @@ test_that("staged full rebuild: crash, then a library is removed: staging is wip
   expect_identical(read_pages(out2), full_reference(x, x$runs))
 })
 
-test_that("state is one file: tombstones and counters survive; no manifest/params pair remains (M4)", {
+test_that("state is one file: tombstones and counters survive; the manifest/params pair is a compatible copy (M4)", {
   skip_if_not(megafst_rle_available())
   x <- setup_collection(n = 10); out <- file.path(x$dir, "m")
   upd(x, x$runs, out); upd(x, x$runs[-3], out)
-  expect_identical(list.files(out, "^megafst_(state|manifest|params)"), "megafst_state.rds")
+  expect_identical(list.files(out, "^megafst_(state|manifest|params)"),
+                   c("megafst_manifest.fst", "megafst_params.rds", "megafst_state.rds"))
+  man <- fst::read_fst(file.path(out, "megafst_manifest.fst"), as.data.table = TRUE)
+  expect_identical(man[, .(Run, cov_path, cov_mtime, cov_size)],
+                   megafst_load_state(out)$old[, .(Run, cov_path, cov_mtime, cov_size)])
+  expect_identical(readRDS(file.path(out, "megafst_params.rds"))$tombstones, "SRR3")
   st <- megafst_load_state(out)
   expect_identical(st$params$tombstones, "SRR3"); expect_false("SRR3" %in% st$old$Run)
   expect_true(all(c("cov_ctime", "cov_inode") %in% names(st$old)))
@@ -163,4 +169,46 @@ test_that("frames cache: legacy signatures (no ctime/inode) are accepted only wh
   sig$ctime <- as.numeric(file.mtime(cache)) - 5; expect_true(frames_legacy_sig_ok(old, sig, cache))
   sig$ctime <- as.numeric(file.mtime(cache)) + 5; expect_false(frames_legacy_sig_ok(old, sig, cache))
   sig$ctime <- 0; expect_false(frames_legacy_sig_ok(c(old, ctime = 1), sig, cache))   # new-format entries compare by identical()
+})
+
+test_that("compatibility copy: an older version's newer manifest wins; a crash before the copy keeps the state", {
+  skip_if_not(megafst_rle_available())
+  x <- setup_collection(n = 6); out <- file.path(x$dir, "m")
+  upd(x, x$runs[1:5], out)
+  st <- megafst_load_state(out); mp <- file.path(out, "megafst_manifest.fst")
+  # crash between the state commit and the copy: manifest older and different -> state used, copy repaired
+  fst::write_fst(st$old[1:4], mp); Sys.setFileTime(mp, file.mtime(megafst_state_path(out)) - 60)
+  expect_identical(megafst_load_state(out)$old$Run, st$old$Run)
+  expect_identical(upd(x, x$runs[1:5], out)$plan$mode, "none")
+  expect_identical(fst::read_fst(mp)$Run, st$old$Run)
+  # an older package version appended SRR6 and wrote only the pair (newer than the state): the pair is used
+  old_pages <- upd(x, x$runs, out); new_st <- megafst_load_state(out)
+  saveRDS(list(lib = st$old, params = st$params, version = 2L), megafst_state_path(out))   # state left behind
+  Sys.setFileTime(megafst_state_path(out), file.mtime(mp) - 60)
+  expect_identical(megafst_load_state(out)$old$Run, x$runs)
+  expect_identical(upd(x, x$runs, out)$plan$mode, "none")
+  expect_identical(read_pages(out), full_reference(x, x$runs))
+})
+
+test_that("crash during an incremental add, then that library is dropped: rebuild, not stuck validation", {
+  skip_if_not(megafst_rle_available())
+  x <- setup_collection(n = 8); out <- file.path(x$dir, "m")
+  upd(x, x$runs[1:6], out)
+  local({ crash_after("append_rle_columns_fst", 2); expect_error(upd(x, x$runs, out), "injected crash") })
+  runs <- x$runs[-8]
+  res <- upd(x, runs, out)
+  expect_identical(res$plan$mode, "full")
+  expect_identical(read_pages(out), full_reference(x, runs))
+  expect_false(file.exists(megafst_pending_path(out)))
+  expect_identical(upd(x, runs, out)$plan$mode, "none")
+})
+
+test_that("staged full rebuild: a library first written by a resumed attempt, then dropped, wipes staging", {
+  skip_if_not(megafst_rle_available())
+  x <- setup_collection(n = 6); out <- file.path(x$dir, "m")
+  local({ crash_after("write_rle_columns_fst", 3); expect_error(upd(x, x$runs[1:5], out, force = TRUE), "injected crash") })
+  local({ crash_after("write_rle_columns_fst", 6); expect_error(upd(x, x$runs, out, force = TRUE), "injected crash") })
+  expect_true("SRR6" %in% readRDS(file.path(paste0(out, ".staging"), "megafst_staging.rds"))$lib$Run)
+  expect_no_error(upd(x, x$runs[1:5], out, force = TRUE))
+  expect_identical(read_pages(out), full_reference(x, x$runs[1:5]))
 })
