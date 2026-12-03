@@ -140,11 +140,7 @@ make_mixed_genome <- function(species, custom_sequences, custom_gtfs = make_gtf_
       txdb <- loadTxdb(txdb)
       tx <- loadRegion(txdb, "tx")
       tx <- tx[!(names(tx) %in% symbols$ensembl_tx_name)]
-      symbols_append <- data.table(ensembl_gene_id = txNamesToGeneNames(names(tx), txdb),
-                                   external_gene_name = as.character(NA),
-                                   ensembl_tx_name = names(tx),
-                                   uniprot_id = as.character(NA))
-      symbols <- rbindlist(list(symbols, symbols_append))
+      symbols <- append_symbols(symbols, txNamesToGeneNames(names(tx), txdb), names(tx))
       fst::write_fst(symbols, file.path(mix_species_folder, "gene_symbol_tx_table.fst"))
 
     }
@@ -219,3 +215,15 @@ make_gtf_from_sequences <- function(fasta_files, type = "cds_only", strand = "+"
   return(gtfs)
 }
 
+
+
+# Append transcripts without symbols (e.g. virus) to a host symbol table.
+# Columns the host table has that the appended rows lack (uniprot_id,
+# symbol_source, ...) become NA.
+append_symbols <- function(symbols, gene_ids, tx_names) {
+  symbols_append <- data.table(ensembl_gene_id = gene_ids,
+                               external_gene_name = as.character(NA),
+                               ensembl_tx_name = tx_names,
+                               uniprot_id = as.character(NA))
+  rbindlist(list(symbols, symbols_append), use.names = TRUE, fill = TRUE)
+}
