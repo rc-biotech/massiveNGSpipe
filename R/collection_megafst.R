@@ -352,12 +352,14 @@ megafst_stream_libraries <- function(lib, pages, op, batch_size, compress, BPPAR
 #' @param adopt_existing logical, if no manifest exists but the live pages hold a subset of these
 #' libraries with the same layout, use them as the baseline instead of rebuilding (missing libraries
 #' are appended, those whose covRle is newer than the pages are replaced). Avoids a full rebuild when first enabling caching.
-#' @param seed_dir character or NULL, megafst directory whose pages may seed a full rebuild (default: the
-#' existing pages of \code{output_dir}). A full rebuild (no manifest, compaction, side-by-side build) then copies the
+#' @param seed_dir FALSE (default), NULL or character: megafst directory whose pages may seed a full rebuild (NULL: the
+#' existing pages of \code{output_dir}). Off by default: measured 2026-12-04 on C. elegans (361 libraries, 106 pages),
+#' copying dense page columns was ~4x slower per library than the C++ run-length writer from covRle (seeded 2.9 min vs
+#' 1.7 min full, values identical); it only pays off when covRle files are slow to read or no longer exist. A full rebuild (no manifest, compaction, side-by-side build) then copies the
 #' columns of libraries whose covRle signature (path, mtime, size, ctime, inode) is unchanged since the seed was
 #' written straight from the seed pages (read page columns, write the new page) and computes only new and changed
 #' libraries from covRle. Removed and tombstoned libraries are dropped. The seed must have the same page layout;
-#' otherwise (or with \code{force = TRUE}, or \code{seed_dir = FALSE}) every library is read from covRle. Column order of
+#' otherwise (and with \code{force = TRUE}) every library is read from covRle. Column order of
 #' a seeded build: seeded libraries first, then computed ones (readers select columns by Run).
 #' @inheritParams megafst_stream_libraries
 #' @return list(plan, output_dir), invisibly
@@ -367,7 +369,7 @@ megafst_update <- function(runs, cov_paths, seqinfo, output_dir, tile_size = 2e6
                            adopt_existing = TRUE, covrle_memory_ratio = 11, keep_free_gb = 32,
                            timeout_minutes = 120,
                            BPPARAM = BiocParallel::MulticoreParam(4, exportglobals = FALSE, log = FALSE),
-                           bp2 = 5, seed_dir = NULL) {
+                           bp2 = 5, seed_dir = FALSE) {
   output_dir <- sub("/+$", "", output_dir)
   dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
   lock <- filelock::lock(file.path(dirname(output_dir), paste0(".", basename(output_dir), ".lock")),

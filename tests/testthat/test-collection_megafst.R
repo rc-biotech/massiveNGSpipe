@@ -207,7 +207,7 @@ test_that("seeded full rebuild reuses unchanged columns and equals a covRle-only
   Sys.setFileTime(cov[3], Sys.time() + 10)             # changed library: must come from covRle
   new_runs <- runs[-1]                                 # SRR1 removed, SRR6/7 new
   ref <- file.path(dir, "ref")
-  megafst_update(new_runs, cov[-1], si, ref, tile_size = 2000, batch_size = 2, BPPARAM = sp, seed_dir = FALSE)
+  megafst_update(new_runs, cov[-1], si, ref, tile_size = 2000, batch_size = 2, BPPARAM = sp)
   out <- file.path(dir, "build")
   msgs <- testthat::capture_messages(
     plan <- megafst_update(new_runs, cov[-1], si, out, tile_size = 2000, batch_size = 2, BPPARAM = sp, seed_dir = seed)$plan)
@@ -216,7 +216,7 @@ test_that("seeded full rebuild reuses unchanged columns and equals a covRle-only
   expect_identical(ord(read_pages(out)), ord(read_pages(ref)))
   expect_identical(megafst_update(new_runs, cov[-1], si, out, tile_size = 2000, BPPARAM = sp)$plan$mode, "none")
   # compaction in place: the old pages of output_dir seed the rebuild (removal + tombstones dropped)
-  plan <- megafst_update(new_runs[-1], cov[-(1:2)], si, out, tile_size = 2000, compact_fraction = 0, BPPARAM = sp)$plan
+  plan <- megafst_update(new_runs[-1], cov[-(1:2)], si, out, tile_size = 2000, compact_fraction = 0, BPPARAM = sp, seed_dir = NULL)$plan
   expect_identical(plan$mode, "full")
   expect_identical(ord(read_pages(out)), ord(lapply(read_pages(ref), function(x) x[, -"SRR2"])))
   # another layout: seed ignored, still correct
