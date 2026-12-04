@@ -62,3 +62,13 @@ test_that("existing table is the first source on rebuild; nothing written over w
   expect_identical(unname(s[c("ENSG00000000001", "ENSG00000000010")]), c("OLDNAME", "MALAT1"))
   expect_identical(fst::read_fst(p)$external_gene_name, "OLDNAME")  # write = FALSE leaves the file
 })
+
+test_that("biomart source (mocked martservice) fills genes after the GTF; NCBI annotations skip BioMart", {
+  lo <- make_ref(genes10(c(TRUE, rep(FALSE, 9))))
+  local_mocked_bindings(biomart_gene_names = function(host, schema, dataset, ...)
+    if (host == "www.ensembl.org") data.table::data.table(gene_id = sprintf("ENSG%011d", 1:3), symbol = c("NOTME", "XBP1", "GAPDH")))
+  r <- suppressWarnings(get_symbols(lo$db, file.path(lo$dir, "s.fst"), org = "Homo sapiens", sources = c("gtf", "biomart"), write = FALSE))
+  s <- setNames(r$table$external_gene_name, r$table$ensembl_gene_id)
+  expect_identical(unname(s[sprintf("ENSG%011d", 1:3)]), c("ATF4", "XBP1", "GAPDH"))
+  expect_equal(r$coverage[biotype == "ALL", n_biomart], 2)
+})

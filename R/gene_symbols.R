@@ -121,8 +121,8 @@ symbol_source_table <- function(src, txdb, gtf, path, org, extra, uniprot_id, fo
            old <- fst::read_fst(path, as.data.table = TRUE)
            if (all(c("ensembl_gene_id", "external_gene_name") %in% names(old))) per_gene(old) else NULL
          },
-         gtf = if (!is.na(gtf) && file.exists(gtf)) per_gene(symbols_from_gtf(gtf)),
-         biomart = per_gene(symbols_from_biomart(txdb, org, path, uniprot_id, force)),
+         gtf = if (!is.na(gtf) && file.exists(gtf)) symbols_from_gtf_genes(gtf),
+         biomart = symbols_from_biomart(txdb, org, path, uniprot_id, force),
          stop("Unknown symbol source: ", src))
 }
 
@@ -134,19 +134,55 @@ symbols_from_biomart <- function(txdb, org, path, uniprot_id = FALSE, force = FA
   if (grepl("refseq|GCF_|genbank", basename(gtf), ignore.case = TRUE)) {
     message("BioMart skipped: NCBI annotation (gene ids are not Ensembl ids)"); return(NULL)
   }
-  name <- paste0(tolower(substr(org, 1, 1)), gsub(".* ", replacement = "", org), "_gene_ensembl")
-  if (name %in% biomartr::getDatasets("ENSEMBL_MART_ENSEMBL")$dataset)
-    return(geneToSymbol(txdb, include_tx_ids = TRUE, force = TRUE, uniprot_id = uniprot_id))
-  marts <- setDT(biomartr::getMarts())[grep("_mart", mart)]
-  name <- paste0(tolower(substr(org, 1, 1)), gsub(".* ", replacement = "", org), "_eg_gene")
-  for (mart in marts$mart) {
-    test <- try(biomartr::getDatasets(mart, TRUE), silent = TRUE)
-    if (!is(test, "try-error") && name %in% test$dataset) {
-      m <- biomaRt::useEnsemblGenomes(mart, name)
-      return(geneToSymbol(txdb, include_tx_ids = TRUE, ensembl = m, force = TRUE, uniprot_id = uniprot_id))
-    }
+  short <- paste0(tolower(substr(org, 1, 1)), tolower(gsub(".* ", replacement = "", org)))
+  # Direct martservice queries (the biomaRt / biomartr registry lookups hang or fail on this server):
+  # Ensembl (vertebrates) first, then the Ensembl Genomes divisions
+  hosts <- list(c("www.ensembl.org", "default", "_gene_ensembl"), c("plants.ensembl.org", "plants_mart", "_eg_gene"),
+                c("fungi.ensembl.org", "fungi_mart", "_eg_gene"), c("protists.ensembl.org", "protists_mart", "_eg_gene"),
+                c("metazoa.ensembl.org", "metazoa_mart", "_eg_gene"))
+  for (h in hosts) {
+    d <- biomart_gene_names(h[1], h[2], paste0(short, h[3]))
+    if (!is.null(d)) return(d)
   }
+  message("BioMart: no data set for ", org)
   NULL
+}
+
+#' One BioMart martservice query: gene id + external gene name, NULL if the data set does not exist
+#' @noRd
+biomart_gene_names <- function(host, schema, dataset, timeout = 300) {
+  q <- paste0('<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE Query><Query virtualSchemaName="', schema,
+              '" formatter="TSV" header="0" uniqueRows="1"><Dataset name="', dataset,
+              '" interface="default"><Attribute name="ensembl_gene_id"/><Attribute name="external_gene_name"/></Dataset></Query>')
+  f <- tempfile(fileext = ".tsv"); on.exit(unlink(f))
+  old <- options(timeout = timeout); on.exit(options(old), add = TRUE)
+  ok <- tryCatch(utils::download.file(paste0("https://", host, "/biomart/martservice?query=", utils::URLencode(q, reserved = TRUE)),
+                                      f, quiet = TRUE, method = "libcurl"), error = function(e) 1L)
+  if (ok != 0 || !file.exists(f) || !file.size(f)) return(NULL)
+  first <- readLines(f, n = 1, warn = FALSE)
+  if (!length(first) || grepl("ERROR|Exception|<html", first, ignore.case = TRUE)) return(NULL)
+  d <- data.table::fread(f, header = FALSE, sep = "\t", col.names = c("gene_id", "symbol"), colClasses = "character", fill = TRUE)
+  d[!is.na(symbol) & symbol != "" & symbol != gene_id]
+}
+
+#' Gene-level names from the annotation file (gene records; transcript / mRNA records if there are none)
+#' Same rules as symbols_from_gtf(), but needs no transcript_id (NCBI bacterial GFF3: gene -> CDS only).
+#' @return data.table(gene_id, symbol)
+#' @noRd
+symbols_from_gtf_genes <- function(gtf_path) {
+  tags <- c("gene_id", "gene_name", "gene_symbol", "gene", "Name", "locus_tag", "old_locus_tag", "ID")
+  m <- data.table::as.data.table(rtracklayer::readGFF(gtf_path, columns = "type", tags = tags, filter = list(type = "gene")))
+  if (!nrow(m)) m <- data.table::as.data.table(rtracklayer::readGFF(gtf_path, columns = "type", tags = tags,
+                                                                   filter = list(type = c("transcript", "mRNA"))))
+  pick <- function(cl) if (cl %in% names(m)) as.character(m[[cl]]) else rep(NA_character_, nrow(m))
+  id <- sub("^gene[:-]", "", data.table::fcoalesce(pick("gene_id"), pick("ID")))
+  locus <- data.table::fcoalesce(pick("locus_tag"), pick("old_locus_tag"))
+  name <- data.table::fcoalesce(pick("gene_name"), pick("gene_symbol"), pick("gene"), pick("Name"))
+  name[symbol_is_placeholder(name, locus) | (!is.na(name) & name == id & symbol_is_stable_id(id))] <- NA
+  self <- is.na(name) & !symbol_is_placeholder(id, locus) & grepl("^[A-Za-z][A-Za-z0-9.-]{1,15}$", id) &
+    !symbol_is_stable_id(id)
+  name[self] <- id[self]
+  unique(data.table(gene_id = id, symbol = name)[!is.na(gene_id)], by = "gene_id")
 }
 
 #' Gene biotype per gene id from the annotation (gene_biotype / gene_type / biotype), "unknown" if absent

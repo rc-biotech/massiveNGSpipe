@@ -263,11 +263,20 @@ symbols_from_gtf <- function(gtf_path) {
   name <- data.table::fcoalesce(pick(gn, "gene_name"), pick(gn, "gene_symbol"), pick(gn, "gene"), pick(gn, "Name"))
   name[symbol_is_placeholder(name, locus) | (!is.na(name) & name == id & grepl("^[A-Z]{1,3}[0-9]+_", id))] <- NA
   self <- is.na(name) & !symbol_is_placeholder(id, locus) & grepl("^[A-Za-z][A-Za-z0-9.-]{1,15}$", id) &
-    !grepl("^[A-Z]{1,3}[0-9]+_", id) & !grepl("[0-9]{5,}", id)  # stable ids (Zm00001eb000010, AT1G01010) are not symbols
+    !grepl("^[A-Z]{1,3}[0-9]+_", id) & !symbol_is_stable_id(id)
   name[self] <- id[self]
   sym <- name[match(tx$gene_id, id)]
   data.table::data.table(ensembl_gene_id = tx$gene_id, external_gene_name = sym, ensembl_tx_name = tx$tx,
                          uniprot_id = NA_character_, symbol_source = ifelse(is.na(sym), "none", "gtf"))
+}
+
+#' TRUE for gene ids that are stable / systematic ids, not symbols (used before taking a gene_id as its symbol):
+#' 5+ digit runs (Zm00001eb000010), underscores (SKDI_04G7090, NCAS_0A03510), locus-style ids ending in 4+ digits,
+#' yeast systematic names (YDR157W) and plant AGI-like ids (AT1G01010, Os01g0100100)
+#' @noRd
+symbol_is_stable_id <- function(id) {
+  grepl("[0-9]{5,}|_", id) | grepl("^[A-Za-z]{1,6}[0-9]*[A-Za-z]?[0-9]{4,}$", id) |
+    grepl("^Y[A-P][LR][0-9]{3}[WC](-[A-Z])?$", id) | grepl("^[A-Za-z]{2}[0-9]{1,2}[Gg][0-9]{4,}", id)
 }
 
 #' TRUE for names that are not gene symbols: NA/empty, NCBI LOC placeholders, locus tags, stable ids

@@ -30,3 +30,16 @@ test_that("stable-id-like gene ids are not used as symbols", {
   s <- symbols_from_gtf(gtf)
   expect_identical(s$external_gene_name[match(c("Zm00001eb000010_T001", "NM_9.1"), s$ensembl_tx_name)], c(NA, "HAC1"))
 })
+
+test_that("systematic / locus ids are not symbols; gene-level names work without transcript_id", {
+  expect_true(all(symbol_is_stable_id(c("SKDI_04G7090", "NCAS_0A03510", "YDR157W", "AT1G01010", "Zm00001eb000010", "SAOUHSC_00001", "Os01g0100100"))))
+  expect_false(any(symbol_is_stable_id(c("ATF4", "XBP1", "GAPDH", "dnaK", "HAC1", "Tnnt3", "C1qtnf12", "rps13"))))
+  gff <- tempfile(fileext = ".gff3")
+  writeLines(c("##gff-version 3",
+    "NC_1\tRefSeq\tgene\t1\t300\t.\t+\t.\tID=gene-SAOUHSC_00001;Name=dnaA;gene=dnaA;locus_tag=SAOUHSC_00001",
+    "NC_1\tRefSeq\tCDS\t1\t300\t.\t+\t0\tID=cds-1;Parent=gene-SAOUHSC_00001",
+    "NC_1\tRefSeq\tgene\t400\t700\t.\t+\t.\tID=gene-SAOUHSC_00002;Name=SAOUHSC_00002;locus_tag=SAOUHSC_00002",
+    "NC_1\tRefSeq\tCDS\t400\t700\t.\t+\t0\tID=cds-2;Parent=gene-SAOUHSC_00002"), gff)
+  g <- symbols_from_gtf_genes(gff)
+  expect_identical(g$symbol[match(c("SAOUHSC_00001", "SAOUHSC_00002"), g$gene_id)], c("dnaA", NA))
+})
