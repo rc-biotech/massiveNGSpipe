@@ -284,20 +284,63 @@ get_symbols <- function(txdb, path = file.path(dirname(ORFik:::getGtfPathFromTxd
         saveRDS(FALSE, not_supported_by_biomart)
       }
     }
-  } else dt <- geneToSymbol(txdb, include_tx_ids = TRUE, force = force,
-                            uniprot_id = uniprot_id)
-  if (is(dt, "data.table")) fst::write_fst(dt, path)
+  } else dt <- try(geneToSymbol(txdb, include_tx_ids = TRUE, force = force,
+                                uniprot_id = uniprot_id))
+  no_symbols <- !is(dt, "data.table") || !nrow(dt) ||
+    all(is.na(dt$external_gene_name) | dt$external_gene_name == "")
+  if (no_symbols) {
+    gtf_dt <- try(symbols_from_gtf(ORFik:::getGtfPathFromTxdb(txdb)), silent = TRUE)
+    if (is(gtf_dt, "data.table")) dt <- gtf_dt
+  }
+  if (is(dt, "data.table") && nrow(dt)) fst::write_fst(dt, path)
   return(invisible(NULL))
 }
 
-symbols_from_gtf <- function(gtf_path, gtf = import(gtf_path)) {
+#' Gene symbols per transcript from the annotation file itself (no biomaRt)
+#'
+#' Used when biomaRt has no data set for the organism or returns no symbols (e.g. NCBI RefSeq references of
+#' species that Ensembl also has, such as gorilla: their RefSeq gene ids do not match Ensembl ids).
+#' Name priority: gene_name, gene_symbol, gene, Name. NCBI placeholders (LOC123), locus tags and
+#' stable-id-like names are set to NA. When a gene has no name attribute but its gene_id is itself a symbol
+#' (NCBI GTF: gene_id "ATF4"), the gene_id is used.
+#' @param gtf_path path to GTF / GFF3
+#' @return data.table(ensembl_gene_id, external_gene_name, ensembl_tx_name, uniprot_id, symbol_source),
+#'  one row per transcript, same columns as ORFik::makeSymbols()
+#' @noRd
+symbols_from_gtf <- function(gtf_path) {
   stopifnot(file.exists(gtf_path))
-  stopifnot(is(gtf, "GRanges"))
-  dt <- as.data.table(gtf)
-  stopifnot(c("gene_id", "transcript_id", "gene") %in% colnames(dt))
+  tags <- c("gene_id", "transcript_id", "gene_name", "gene_symbol", "gene", "Name", "locus_tag", "old_locus_tag", "ID")
+  rd <- function(types) data.table::as.data.table(rtracklayer::readGFF(gtf_path, columns = "type", tags = tags,
+                                                                     filter = list(type = types)))
+  m <- rd(c("gene", "transcript", "mRNA"))
+  if (!any(m$type %in% c("transcript", "mRNA"))) m <- rbind(m, rd("exon"), fill = TRUE)
+  m[, type := as.character(type)]
+  pick <- function(d, cl) if (cl %in% names(d)) as.character(d[[cl]]) else rep(NA_character_, nrow(d))
+  if (all(is.na(pick(m, "gene_id")))) m[, gene_id := sub("^gene[:-]", "", pick(m, "ID"))]
+  tx <- m[!is.na(pick(m, "transcript_id")) & type %in% c("transcript", "mRNA", "exon")]
+  tx <- unique(tx[, .(gene_id = as.character(gene_id), tx = as.character(transcript_id))], by = "tx")
+  if (!nrow(tx)) stop("No transcripts with gene_id and transcript_id in: ", gtf_path)
+  gn <- m[type == "gene"]
+  if (!nrow(gn)) gn <- unique(m, by = "gene_id")
+  id <- as.character(gn$gene_id)
+  locus <- data.table::fcoalesce(pick(gn, "locus_tag"), pick(gn, "old_locus_tag"))
+  name <- data.table::fcoalesce(pick(gn, "gene_name"), pick(gn, "gene_symbol"), pick(gn, "gene"), pick(gn, "Name"))
+  name[symbol_is_placeholder(name, locus) | (!is.na(name) & name == id & grepl("^[A-Z]{1,3}[0-9]+_", id))] <- NA
+  self <- is.na(name) & !symbol_is_placeholder(id, locus) & grepl("^[A-Za-z][A-Za-z0-9.-]{1,15}$", id) &
+    !grepl("^[A-Z]{1,3}[0-9]+_", id)
+  name[self] <- id[self]
+  sym <- name[match(tx$gene_id, id)]
+  data.table::data.table(ensembl_gene_id = tx$gene_id, external_gene_name = sym, ensembl_tx_name = tx$tx,
+                         uniprot_id = NA_character_, symbol_source = ifelse(is.na(sym), "none", "gtf"))
+}
 
-  dt <- dt[type != "gene" & !duplicated(transcript_id)][, .(gene_id, transcript_id, gene, protein_id)]
-  colnames(dt) <- c("ensembl_gene_id", "external_gene_name", "ensembl_tx_name", "uniprot_id")
+#' TRUE for names that are not gene symbols: NA/empty, NCBI LOC placeholders, locus tags, stable ids
+#' @noRd
+symbol_is_placeholder <- function(x, locus = NULL) {
+  bad <- is.na(x) | x == "" | grepl("^LOC[0-9]+$", x) | grepl("^[A-Za-z]+_?[A-Za-z]*[0-9]{4,}(\\.[0-9]+)?$", x) |
+    grepl("^(ENS[A-Z]*G|FBgn|WBGene|AT[1-5CM]G|gene-)", x)
+  if (!is.null(locus)) bad <- bad | (!is.na(locus) & x == locus)
+  bad
 }
 
 update_path_per_sample <- function(df, libtype_df, rel_dir = "pshifted_merged",
