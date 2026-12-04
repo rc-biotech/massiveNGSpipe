@@ -232,70 +232,6 @@ get_annotation <- function(organism,
   return(annotation)
 }
 
-#' @import fst biomartr
-get_symbols <- function(txdb, path = file.path(dirname(ORFik:::getGtfPathFromTxdb(txdb)), "gene_symbol_tx_table.fst"),
-                        org = organism(txdb), force = FALSE, verbose = FALSE,
-                        uniprot_id = FALSE) {
-  dt <- NULL
-  if (file.exists(path) & !force) {
-    if (verbose) message("Loading pre-existing symbols from file")
-    return(invisible(NULL))
-  }
-  not_supported_by_biomart <- file.path(dirname(path), "no_symbols_found.rds")
-  if (file.exists(not_supported_by_biomart))
-    return(invisible(NULL))
-
-  organism <- org
-  name <- paste0(tolower(substr(organism,
-                                1, 1)), gsub(".* ", replacement = "", organism),
-                 "_gene_ensembl")
-
-  vertebrate_list <- biomartr::getDatasets("ENSEMBL_MART_ENSEMBL")$dataset
-  non_vertebrate <- !(name %in% vertebrate_list)
-
-  if (non_vertebrate) {
-    ensembl_genomes_marts <- setDT(biomartr::getMarts())[grep("_mart", mart)]
-    name <- paste0(tolower(substr(organism,
-                                  1, 1)), gsub(".* ", replacement = "", organism), "_eg_gene")
-    valid_mart <- NULL
-    for (mart in ensembl_genomes_marts$mart) {
-      test <- try(biomartr::getDatasets(mart, TRUE), silent = TRUE)
-      is_in_biomart <- !is(test, "try-error") & (name %in% test$dataset)
-      if (is_in_biomart) {
-        valid_mart <- try(biomaRt::useEnsemblGenomes(mart, name))
-        if (is(dt, "try-error")) message("Error was catched and ignored, report on github")
-        break
-      }
-    }
-    failed_fetch <- TRUE
-    if (is_in_biomart) {
-      dt <- try(geneToSymbol(txdb, include_tx_ids = TRUE, ensembl = valid_mart,
-                         force = force, uniprot_id = uniprot_id))
-      if (is(dt, "try-error")) {
-        message("Error was catched and ignored, most likely no gene names exist,
-                if not the case report on massiveNGSpipe github issue page")
-      } else failed_fetch <- FALSE
-    }
-    if (failed_fetch) {
-      dt <- try(symbols_from_gtf(ORFik:::getGtfPathFromTxdb(txdb)), silent = TRUE)
-      if (is(dt, "try-error")) {
-        warning("Species had no supported symbols on ensembl mart or in the annotation file,
-                ignoring symbols!")
-        saveRDS(FALSE, not_supported_by_biomart)
-      }
-    }
-  } else dt <- try(geneToSymbol(txdb, include_tx_ids = TRUE, force = force,
-                                uniprot_id = uniprot_id))
-  no_symbols <- !is(dt, "data.table") || !nrow(dt) ||
-    all(is.na(dt$external_gene_name) | dt$external_gene_name == "")
-  if (no_symbols) {
-    gtf_dt <- try(symbols_from_gtf(ORFik:::getGtfPathFromTxdb(txdb)), silent = TRUE)
-    if (is(gtf_dt, "data.table")) dt <- gtf_dt
-  }
-  if (is(dt, "data.table") && nrow(dt)) fst::write_fst(dt, path)
-  return(invisible(NULL))
-}
-
 #' Gene symbols per transcript from the annotation file itself (no biomaRt)
 #'
 #' Used when biomaRt has no data set for the organism or returns no symbols (e.g. NCBI RefSeq references of
@@ -327,7 +263,7 @@ symbols_from_gtf <- function(gtf_path) {
   name <- data.table::fcoalesce(pick(gn, "gene_name"), pick(gn, "gene_symbol"), pick(gn, "gene"), pick(gn, "Name"))
   name[symbol_is_placeholder(name, locus) | (!is.na(name) & name == id & grepl("^[A-Z]{1,3}[0-9]+_", id))] <- NA
   self <- is.na(name) & !symbol_is_placeholder(id, locus) & grepl("^[A-Za-z][A-Za-z0-9.-]{1,15}$", id) &
-    !grepl("^[A-Z]{1,3}[0-9]+_", id)
+    !grepl("^[A-Z]{1,3}[0-9]+_", id) & !grepl("[0-9]{5,}", id)  # stable ids (Zm00001eb000010, AT1G01010) are not symbols
   name[self] <- id[self]
   sym <- name[match(tx$gene_id, id)]
   data.table::data.table(ensembl_gene_id = tx$gene_id, external_gene_name = sym, ensembl_tx_name = tx$tx,

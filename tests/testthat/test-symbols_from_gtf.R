@@ -19,3 +19,14 @@ test_that("symbols_from_gtf reads NCBI and Ensembl style names, drops placeholde
                    c("ATF4", NA, "dnaK", NA, "XBP1"))
   expect_identical(s$symbol_source[s$ensembl_tx_name == "XM_2.1"], "none")
 })
+
+test_that("stable-id-like gene ids are not used as symbols", {
+  gtf <- tempfile(fileext = ".gtf")
+  writeLines(c(
+    'chr1\tensembl\tgene\t1\t100\t.\t+\t.\tgene_id "Zm00001eb000010"; gene_biotype "protein_coding";',
+    'chr1\tensembl\ttranscript\t1\t100\t.\t+\t.\tgene_id "Zm00001eb000010"; transcript_id "Zm00001eb000010_T001";',
+    'chr1\tBestRefSeq\tgene\t200\t300\t.\t+\t.\tgene_id "HAC1";',
+    'chr1\tBestRefSeq\ttranscript\t200\t300\t.\t+\t.\tgene_id "HAC1"; transcript_id "NM_9.1";'), gtf)
+  s <- symbols_from_gtf(gtf)
+  expect_identical(s$external_gene_name[match(c("Zm00001eb000010_T001", "NM_9.1"), s$ensembl_tx_name)], c(NA, "HAC1"))
+})
