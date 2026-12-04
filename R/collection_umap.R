@@ -26,6 +26,9 @@
 #'   independent embeddings are not interchangeable.
 #' @param threads threads for the uwot neighbour search
 #' @param force logical, recompute even if the cached embedding is valid
+#' @param out_dir character or NULL, output directory (default \code{<refFolder>/UMAP}, read by the app). Side-by-side
+#' builds write to their own folder (e.g. \code{<build resFolder>/UMAP}), installed into the reference at the swap.
+#' With several organisms, a vector of the same length (one directory per organism).
 #' @return invisible(NULL), files are written
 UMAP_by_gene_counts <- function(all_exp = list.experiments(validate = FALSE, pattern = "all_samples", libtypeExclusive = lib_type),
                                 lib_type = "RFP",
@@ -33,12 +36,16 @@ UMAP_by_gene_counts <- function(all_exp = list.experiments(validate = FALSE, pat
                                 meta_rc = fread("~/livemount/Bio_data/NGS_pipeline/FINAL_LIST.csv"),
                                 min_samples = 10, ntop = 500, n_neighbors = 30, min_dist = 2,
                                 seed = 1L, threads = 8, force = FALSE,
-                                n_components = 2L) {
+                                n_components = 2L, out_dir = NULL) {
   if (!requireNamespace("uwot", quietly = TRUE)) stop("Package 'uwot' is needed for UMAP_by_gene_counts")
   if (!length(n_components) || anyNA(n_components) || any(n_components < 2) ||
       any(n_components != as.integer(n_components)) || anyDuplicated(n_components))
     stop("n_components must be distinct integers of at least 2")
   n_components <- as.integer(n_components)
+  if (!is.null(out_dir)) {
+    stopifnot(length(out_dir) == length(unique(organisms)))
+    names(out_dir) <- unique(organisms)
+  }
   for (org in unique(organisms)) {
     df_all <- read.experiment(org, validate = FALSE)
     message("- ", organism(df_all))
@@ -46,7 +53,7 @@ UMAP_by_gene_counts <- function(all_exp = list.experiments(validate = FALSE, pat
       message("-- Too few samples to make UMAP, must be at least ", min_samples, "!")
       next
     }
-    dir <- file.path(refFolder(df_all), "UMAP")
+    dir <- if (is.null(out_dir)) file.path(refFolder(df_all), "UMAP") else out_dir[[org]]
     type <- ifelse(lib_type == "RFP", "", paste0("_", lib_type))
     srrs <- ORFik::runIDs(df_all)
     counts <- umap_canonical_counts(df_all)
@@ -181,11 +188,13 @@ umap_sample_metadata <- function(srrs, meta_rc) {
 #' @param min_study_samples studies with fewer samples are left out of the within-study correlation
 #' @param weak absolute correlation below which an association is marked weak
 #' @param min_gene_fraction minimum fraction of module genes present in the counts
+#' @param out_dir character, folder of the embeddings and of the axis tables (default \code{<refFolder>/UMAP})
 #' @return invisible data.table of all associations
 #' @export
 UMAP_axis_annotations <- function(df_all, n_components = 2:6, modules = umap_marker_modules(),
-                                  min_study_samples = 3, weak = 0.2, min_gene_fraction = 0.5) {
-  dir <- file.path(refFolder(df_all), "UMAP")
+                                  min_study_samples = 3, weak = 0.2, min_gene_fraction = 0.5,
+                                  out_dir = file.path(refFolder(df_all), "UMAP")) {
+  dir <- out_dir
   counts <- umap_canonical_counts(df_all)
   colnames(counts) <- ORFik::runIDs(df_all)   # same order, see UMAP_by_gene_counts
   sym <- symbols(df_all)

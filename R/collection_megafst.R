@@ -352,6 +352,13 @@ megafst_stream_libraries <- function(lib, pages, op, batch_size, compress, BPPAR
 #' @param adopt_existing logical, if no manifest exists but the live pages hold a subset of these
 #' libraries with the same layout, use them as the baseline instead of rebuilding (missing libraries
 #' are appended, those whose covRle is newer than the pages are replaced). Avoids a full rebuild when first enabling caching.
+#' @param seed_dir character or NULL, megafst directory whose pages may seed a full rebuild (default: the
+#' existing pages of \code{output_dir}). A full rebuild (no manifest, compaction, side-by-side build) then copies the
+#' columns of libraries whose covRle signature (path, mtime, size, ctime, inode) is unchanged since the seed was
+#' written straight from the seed pages (read page columns, write the new page) and computes only new and changed
+#' libraries from covRle. Removed and tombstoned libraries are dropped. The seed must have the same page layout;
+#' otherwise (or with \code{force = TRUE}, or \code{seed_dir = FALSE}) every library is read from covRle. Column order of
+#' a seeded build: seeded libraries first, then computed ones (readers select columns by Run).
 #' @inheritParams megafst_stream_libraries
 #' @return list(plan, output_dir), invisibly
 #' @export
@@ -360,7 +367,7 @@ megafst_update <- function(runs, cov_paths, seqinfo, output_dir, tile_size = 2e6
                            adopt_existing = TRUE, covrle_memory_ratio = 11, keep_free_gb = 32,
                            timeout_minutes = 120,
                            BPPARAM = BiocParallel::MulticoreParam(4, exportglobals = FALSE, log = FALSE),
-                           bp2 = 5) {
+                           bp2 = 5, seed_dir = NULL) {
   output_dir <- sub("/+$", "", output_dir)
   dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
   lock <- filelock::lock(file.path(dirname(output_dir), paste0(".", basename(output_dir), ".lock")),
@@ -432,7 +439,17 @@ megafst_update <- function(runs, cov_paths, seqinfo, output_dir, tile_size = 2e6
   staging_pages <- copy(pages)
   staging_pages[, file_forward := file.path(staging, basename(file_forward))]
   staging_pages[, file_reverse := file.path(staging, basename(file_reverse))]
-  megafst_stream_libraries(lib, staging_pages, "add", batch_size, compress, BPPARAM,
+  seeded <- character()
+  if (!force && !isFALSE(seed_dir)) {
+    seed <- megafst_seed_runs(if (is.null(seed_dir)) output_dir else seed_dir, lib, pages, params)
+    seeded <- setdiff(seed$runs, refresh)
+    if (length(seeded)) {
+      message(sprintf("-- Seeded full rebuild: %d of %d libraries copied from %s, %d from covRle",
+                      length(seeded), nrow(lib), seed$dir, nrow(lib) - length(seeded)))
+      megafst_copy_columns(seed$dir, seeded, staging_pages, batch_size, compress, BPPARAM, keep_free_gb, timeout_minutes)
+    }
+  }
+  megafst_stream_libraries(lib[!Run %in% seeded], staging_pages, "add", batch_size, compress, BPPARAM,
                            covrle_memory_ratio, keep_free_gb, timeout_minutes, refresh = refresh)
   megafst_staging_record(staging, lib, params)   # staged pages now match `lib`
   megafst_validate_pages(staging_pages, lib$Run)
@@ -448,6 +465,78 @@ megafst_update <- function(runs, cov_paths, seqinfo, output_dir, tile_size = 2e6
   unlink(megafst_pending_path(output_dir))
   unlink(staging, recursive = TRUE)
   invisible(list(plan = plan, output_dir = output_dir))
+}
+
+#' Libraries whose seed-page columns can be reused unchanged in a full rebuild
+#'
+#' @param seed_dir character, megafst directory with a manifest (state or legacy manifest + params)
+#' @param lib data.table, megafst_library_table() of the rebuild
+#' @param pages page table of the rebuild
+#' @param params layout parameters of the rebuild
+#' @return list(dir, runs): runs (in \code{lib} order) whose signature equals the seed manifest's and whose column is in
+#' every seed page; runs is empty when the seed is missing, unreadable or has another layout
+#' @noRd
+megafst_seed_runs <- function(seed_dir, lib, pages, params) {
+  none <- list(dir = seed_dir, runs = character())
+  seed_dir <- sub("/+$", "", seed_dir)
+  if (!dir.exists(seed_dir)) return(none)
+  st <- tryCatch(megafst_load_state(seed_dir), error = function(e) NULL)
+  if (is.null(st) || is.null(st$old) || is.null(st$params)) return(none)
+  layout_keys <- c("format_version", "tile_size", "compress", "seq_names", "seq_lengths")
+  if (!identical(st$params[layout_keys], params[layout_keys])) {
+    message("-- Seed ", seed_dir, " has another page layout: not used"); return(none)
+  }
+  files <- file.path(seed_dir, basename(c(pages$file_forward, pages$file_reverse)))
+  if (!all(file.exists(files))) { message("-- Seed ", seed_dir, " lacks pages: not used"); return(none) }
+  old <- sig_upgrade_legacy(st$old, lib, st$written_at)
+  m <- merge(lib, old, by = "Run", all.x = FALSE, suffixes = c("", "_old"), sort = FALSE)
+  runs <- setdiff(m[!sig_changed(m)]$Run, st$params$tombstones)
+  present <- Reduce(intersect, lapply(files, function(f) fst::metadata_fst(f)$columnNames))
+  list(dir = seed_dir, runs = lib$Run[lib$Run %in% intersect(runs, present)])
+}
+
+#' Copy library columns from seed pages into (staging) pages, in RAM-checked column batches
+#'
+#' Per page: read the batch's columns from the seed page, write them as a new page or append them (one column segment
+#' per batch, as a covRle batch). Columns already present (interrupted run) are skipped, so this resumes.
+#' @param seed_dir character, directory of the seed pages (same basenames as \code{pages})
+#' @param runs character, columns to copy
+#' @inheritParams megafst_stream_libraries
+#' @return invisible(NULL)
+#' @noRd
+megafst_copy_columns <- function(seed_dir, runs, pages, batch_size, compress, BPPARAM, keep_free_gb = 32,
+                                 timeout_minutes = 120,
+                                 workers = resource_threads("collection", BiocParallel::bpnworkers(BPPARAM))) {
+  if (!length(runs)) return(invisible(NULL))
+  batches <- split(runs, ceiling(seq_along(runs) / batch_size))
+  max_page_rows <- max(pages$end - pages$start + 1)
+  copy_page <- function(i, pages, file_col, cols) {
+    dst <- pages[[file_col]][i]
+    present <- if (file.exists(dst)) fst::metadata_fst(dst)$columnNames else character()
+    todo <- setdiff(cols, present)
+    if (!length(todo)) return(invisible(NULL))
+    dt <- fst::read_fst(file.path(seed_dir, basename(dst)), columns = todo, as.data.table = TRUE)
+    if (!length(present)) {
+      tmp <- paste0(dst, ".tmp"); fst::write_fst(dt, tmp, compress = compress); stopifnot(file.rename(tmp, dst))
+    } else fst::append_columns_fst(dt, dst, compress = compress)
+    invisible(NULL)
+  }
+  for (b in seq_along(batches)) {
+    cols <- batches[[b]]
+    per_worker_gb <- 1.5 * max_page_rows * length(cols) * 4 * 2 / 1024^3   # dense page batch + write buffer
+    label <- sprintf("megafst seed copy batch %d/%d (%d libraries)", b, length(batches), length(cols))
+    wait_for_memory(per_worker_gb, label, keep_free_gb, timeout_minutes)
+    avail <- megafst_memory_available_gb()
+    fit <- if (is.na(avail)) workers else floor((avail - keep_free_gb) / per_worker_gb)
+    n_workers <- max(1L, min(workers, fit))
+    bp <- if (n_workers == workers || !is(BPPARAM, "MulticoreParam")) BPPARAM else
+      BiocParallel::MulticoreParam(n_workers, exportglobals = FALSE, log = FALSE)
+    message(sprintf("--- seed copy batch %d/%d: %d libraries, %d workers", b, length(batches), length(cols), n_workers))
+    for (file_col in c("file_forward", "file_reverse"))
+      BiocParallel::bplapply(seq_len(nrow(pages)), copy_page, pages = pages, file_col = file_col, cols = cols,
+                             BPPARAM = bp)
+  }
+  invisible(NULL)
 }
 
 #' Delete *.tmp files left by an interrupted write (call only while holding the collection lock)

@@ -197,3 +197,31 @@ test_that("tombstones count toward the compaction threshold", {
   p$tombstones <- c("X1", "X2")
   expect_identical(megafst_plan(lib, lib[-1], p, p)$mode, "full")                   # 3 tombstones > 25% of 7
 })
+
+test_that("seeded full rebuild reuses unchanged columns and equals a covRle-only rebuild", {
+  dir <- withr::local_tempdir(); runs <- paste0("SRR", 1:7)
+  cov <- fake_covrle_files(dir, runs); si <- fake_seqinfo(); sp <- BiocParallel::SerialParam()
+  ord <- function(p) lapply(p, function(x) { data.table::setcolorder(x, sort(names(x))); x })
+  seed <- file.path(dir, "seed")                       # e.g. the live collection's pages
+  megafst_update(runs[1:5], cov[1:5], si, seed, tile_size = 2000, batch_size = 2, BPPARAM = sp)
+  Sys.setFileTime(cov[3], Sys.time() + 10)             # changed library: must come from covRle
+  new_runs <- runs[-1]                                 # SRR1 removed, SRR6/7 new
+  ref <- file.path(dir, "ref")
+  megafst_update(new_runs, cov[-1], si, ref, tile_size = 2000, batch_size = 2, BPPARAM = sp, seed_dir = FALSE)
+  out <- file.path(dir, "build")
+  msgs <- testthat::capture_messages(
+    plan <- megafst_update(new_runs, cov[-1], si, out, tile_size = 2000, batch_size = 2, BPPARAM = sp, seed_dir = seed)$plan)
+  expect_identical(plan$mode, "full")
+  expect_true(any(grepl("Seeded full rebuild: 3 of 6 libraries", msgs)))   # SRR2, SRR4, SRR5
+  expect_identical(ord(read_pages(out)), ord(read_pages(ref)))
+  expect_identical(megafst_update(new_runs, cov[-1], si, out, tile_size = 2000, BPPARAM = sp)$plan$mode, "none")
+  # compaction in place: the old pages of output_dir seed the rebuild (removal + tombstones dropped)
+  plan <- megafst_update(new_runs[-1], cov[-(1:2)], si, out, tile_size = 2000, compact_fraction = 0, BPPARAM = sp)$plan
+  expect_identical(plan$mode, "full")
+  expect_identical(ord(read_pages(out)), ord(lapply(read_pages(ref), function(x) x[, -"SRR2"])))
+  # another layout: seed ignored, still correct
+  out2 <- file.path(dir, "other")
+  megafst_update(new_runs, cov[-1], si, out2, tile_size = 1000, BPPARAM = sp, seed_dir = seed)
+  expect_identical(sum(sapply(read_pages(out2), function(x) sum(as.numeric(colSums(x))))),
+                   sum(sapply(read_pages(ref), function(x) sum(as.numeric(colSums(x))))))
+})
