@@ -69,6 +69,7 @@ get_symbols <- function(txdb, path = file.path(dirname(ORFik:::getGtfPathFromTxd
                  ensembl_tx_name)]
   dt[, uniprot_id := genes$uniprot_id[match(ensembl_gene_id, genes$gene_id)]]
   dt[, symbol_source := genes$source[match(ensembl_gene_id, genes$gene_id)]]
+  if ("existing" %in% tried) dt <- symbols_keep_existing_rows(dt, path)
   coverage <- symbol_coverage_report(genes, biotype, tried, accept_coverage)
   final <- coverage[biotype == "ALL", pct_named]
   if (final < 100 * warn_coverage)
@@ -211,4 +212,18 @@ symbol_coverage_report <- function(genes, biotype, tried, accept_coverage) {
   rbind(one(g, "ALL"), rbindlist(lapply(split(g, g$biotype), function(d) one(d, d$biotype[1]))))[
     , `:=`(sources_tried = paste(tried, collapse = ";"), accept_coverage = accept_coverage,
            date = format(Sys.time(), "%Y-%m-%d %H:%M"))][]
+}
+
+#' Transcripts named by the existing table keep its exact row (name, uniprot_id, original symbol_source)
+#' @noRd
+symbols_keep_existing_rows <- function(dt, path) {
+  if (!file.exists(path)) return(dt)
+  old <- fst::read_fst(path, as.data.table = TRUE)
+  need <- c("ensembl_gene_id", "external_gene_name", "ensembl_tx_name", "uniprot_id", "symbol_source")
+  if (!all(need %in% names(old))) return(dt)
+  i <- match(dt$ensembl_tx_name, old$ensembl_tx_name)
+  use <- dt$symbol_source == "existing" & !is.na(i)
+  dt[use, `:=`(external_gene_name = old$external_gene_name[i[use]], uniprot_id = old$uniprot_id[i[use]],
+               symbol_source = old$symbol_source[i[use]])]
+  dt
 }

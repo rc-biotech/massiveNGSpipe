@@ -72,3 +72,14 @@ test_that("biomart source (mocked martservice) fills genes after the GTF; NCBI a
   expect_identical(unname(s[sprintf("ENSG%011d", 1:3)]), c("ATF4", "XBP1", "GAPDH"))
   expect_equal(r$coverage[biotype == "ALL", n_biomart], 2)
 })
+
+test_that("rebuild keeps the existing rows exactly (uniprot, original source)", {
+  lo <- make_ref(genes10(c(rep(FALSE, 9), TRUE)))
+  p <- file.path(lo$dir, "gene_symbol_tx_table.fst")
+  fst::write_fst(data.table::data.table(ensembl_gene_id = sprintf("ENSG%011d", 1), external_gene_name = "OLD",
+    ensembl_tx_name = paste0("ENST", sprintf("ENSG%011d", 1)), uniprot_id = "P1", symbol_source = "biomart"), p)
+  r <- suppressWarnings(get_symbols(lo$db, p, org = "Homo sapiens", force = TRUE, sources = c("existing", "gtf"), write = FALSE))
+  x <- r$table[ensembl_gene_id == sprintf("ENSG%011d", 1)]
+  expect_identical(c(x$external_gene_name, x$uniprot_id, x$symbol_source), c("OLD", "P1", "biomart"))
+  expect_identical(r$table[ensembl_gene_id == sprintf("ENSG%011d", 10)]$symbol_source, "gtf")
+})
