@@ -57,6 +57,8 @@ UMAP_by_gene_counts <- function(all_exp = list.experiments(validate = FALSE, pat
     type <- ifelse(lib_type == "RFP", "", paste0("_", lib_type))
     srrs <- ORFik::runIDs(df_all)
     counts <- umap_canonical_counts(df_all)
+    zero <- umap_drop_zero_samples(counts, srrs, dir)
+    counts <- zero$counts; srrs <- zero$srrs
     counts_hash <- digest::digest(counts, algo="xxhash64")
     for (n_dim in n_components) {
       dim_suffix <- if (n_dim == 2L) "" else paste0("_", n_dim, "d")
@@ -105,6 +107,28 @@ umap_canonical_counts <- function(df_all) {
   if (ncol(counts) != nrow(df_all))
     stop("Count table has ", ncol(counts), " samples, experiment has ", nrow(df_all))
   counts
+}
+
+#' Drop samples without counts in canonical genes (e.g. genome-reduced strains)
+#'
+#' Warns, and records the dropped samples in \code{dir/UMAP_flagged_zero_count_samples.csv}
+#' (removed again when none are flagged) so they are not silently lost.
+#' @return list(counts, srrs) without the zero-count samples
+#' @noRd
+umap_drop_zero_samples <- function(counts, srrs, dir) {
+  flag_file <- file.path(dir, "UMAP_flagged_zero_count_samples.csv")
+  zero <- colSums(counts, na.rm = TRUE) <= 0
+  if (!any(zero)) {
+    if (file.exists(flag_file)) file.remove(flag_file)
+    return(list(counts = counts, srrs = srrs))
+  }
+  flagged <- srrs[zero]
+  warning("Dropping ", length(flagged), " sample(s) with zero counts in canonical genes from UMAP: ",
+          paste(flagged, collapse = ", "), call. = FALSE)
+  dir.create(dir, FALSE, TRUE)
+  data.table::fwrite(data.table(sample = flagged, column = colnames(counts)[zero],
+                                reason = "zero total counts in canonical genes"), flag_file)
+  list(counts = counts[, !zero, drop = FALSE], srrs = srrs[!zero])
 }
 
 #' Log-normalise, PCA on top variable genes, UMAP

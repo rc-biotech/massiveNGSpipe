@@ -63,3 +63,17 @@ test_that("UMAP axis annotation scores modules and labels axes by within-study c
   expect_identical(umap_axis_label(c("a", "b"), c(0.1, -0.15)), "b (-; weak), a (+; weak)")
   expect_error(umap_module_scores(counts[-(1:12), ], genes[-(1:12)], modules), "housekeeping")
 })
+
+test_that("umap_drop_zero_samples drops and records zero-count samples", {
+  counts <- matrix(c(1L, 2L, 0L, 0L, 3L, 4L), 2, 3, dimnames = list(c("a", "b"), c("x", "y", "z")))
+  counts[, 2] <- 0L
+  d <- tempfile(); on.exit(unlink(d, recursive = TRUE))
+  expect_warning(res <- umap_drop_zero_samples(counts, c("R1", "R2", "R3"), d), "R2")
+  expect_identical(res$srrs, c("R1", "R3"))
+  expect_identical(colnames(res$counts), c("x", "z"))
+  fl <- data.table::fread(file.path(d, "UMAP_flagged_zero_count_samples.csv"))
+  expect_identical(fl$sample, "R2")
+  expect_silent(res2 <- umap_drop_zero_samples(counts[, -2], c("R1", "R3"), d))
+  expect_false(file.exists(file.path(d, "UMAP_flagged_zero_count_samples.csv")))
+  expect_identical(res2$srrs, c("R1", "R3"))
+})
