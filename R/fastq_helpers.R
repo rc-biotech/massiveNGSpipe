@@ -902,7 +902,8 @@ barcode_detector_mode <- function() {
 #' panel: median 0.05, up to 0.34 in libraries with many PCR copies (copies of one molecule agree at its UMI);
 #' first footprint positions: 0.51 or more
 #' @param kappa_partial a position after the cut with kappa at or below this is reported (not cut)
-#' @param kappa_single a flank of a single non-fixed position is cut only when its kappa is at or below this; NULL: 0.1
+#' @param kappa_single a 3' flank of a single non-fixed position is cut only when its kappa is at or below this (detector
+#' v4: a single non-fixed 5' position is never cut, see the code); NULL: 0.1
 #' at the 5' end, 0.2 at the 3' end (a 5' over-cut moves the P-site anchor, a 3' over-cut only shortens the read). kappa
 #' is about the squared templated share, so a base added to 30-50\% of the reads (untemplated RT addition) reaches
 #' 0.1-0.3, while single random bases score about 0 (RealSeq SRR22990340 5': 0.01)
@@ -1070,8 +1071,13 @@ end_barcode_call <- function(seqs, side = c("5p", "3p"), max_k = 18L, min_fixed_
   }
   if (!supported && length(cand)) status <- "unsupported"
   if (!supported && length(cand) && !is.na(sig_k) && sig_k > f) k <- sig_used("no supported boundary", sig_k)
-  if (k - f == 1L && !fixed[k] && isTRUE(kappa[k] > kappa_single)) {
-    review <- c(review, paste0("single non-templated position ", k, " (kappa ", round(kappa[k], 2), " > ", kappa_single,
+  # v4 (F1): a single 5' position that is not fixed in nearly all reads is never cut, whatever its kappa. A base added
+  # to part of the reads (untemplated +1 of the RT: 15-65 % of the reads) shows kappa 0-0.3 depending on the share, so
+  # kappa cannot tell it from a 1 nt random tag, and cutting it for all reads removes an insert base from the others.
+  # Tags below 5 nt are cut only when very sure (Hakon 2026-12-05); a 1 nt leftover is soft-clipped by STAR.
+  if (k - f == 1L && !fixed[k] && (side == "5p" || isTRUE(kappa[k] > kappa_single))) {
+    review <- c(review, paste0("single non-templated position ", k, " (kappa ", round(kappa[k], 2),
+                               if (side == "5p") ", not fixed in the reads" else paste0(" > ", kappa_single),
                                "): a base added to part of the reads, not cut"))
     k <- f; status <- "single_rejected"
   }

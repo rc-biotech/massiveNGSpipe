@@ -119,8 +119,10 @@ test_that("end_barcode_call on real reads (12k-read samples of 1M-read ENA prefi
   expect_equal(sum(end_call(read_fixture_reads("SRR24083061"), "3p")), 4L)
   expect_equal(sum(end_call(read_fixture_reads("SRR12407385"), "5p")), 4L)
   expect_equal(sum(end_call(read_fixture_reads("SRR12407385"), "3p")), 4L)
-  # one non-templated 5' base (RealSeq-AC), nothing at 3'
-  expect_equal(sum(end_call(read_fixture_reads("SRR22990340"), "5p")), 1L)
+  # one non-templated 5' base (RealSeq-AC), nothing at 3'. Detector v4 (F1): a single non-fixed 5' position is not
+  # cut (kappa cannot tell a 1 nt random tag from an untemplated base added to part of the reads; the 1 nt left is
+  # soft-clipped by STAR, while a cut removes an insert base from every read without the addition)
+  expect_equal(sum(end_call(read_fixture_reads("SRR22990340"), "5p")), 0L)
   expect_equal(sum(end_call(read_fixture_reads("SRR22990340"), "3p")), 0L)
 })
 
