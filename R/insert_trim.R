@@ -44,6 +44,9 @@ insert_detector_guard <- function(barcode_dt) {
   # detector v4 (F2): mixed adapters ("A1,A2,..."): the insert finder cuts each read at the adapter it carries
   m <- barcode_dt[["adapter_mixed"]]
   if (nzchar(adapter) && length(m) == 1L && !is.na(m) && grepl("^[ACGT]{5,}(,[ACGT]{5,})+$", m)) adapter <- m
+  # detector v4 (F3): no adapter found, but a known adapter prefix is enriched at the 3' end of short reads
+  pa <- barcode_dt[["adapter_partial"]]
+  if (!nzchar(adapter) && length(pa) == 1L && !is.na(pa) && grepl("^[ACGT]{5,}$", pa)) adapter <- pa
   list(adapter = adapter, cut5 = cut5, cut3 = cut3)
 }
 

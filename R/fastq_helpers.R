@@ -1491,6 +1491,13 @@ barcode_detection_for_trim <- function(study_sample, source_dir, target_dir, tri
       tryCatch(mixed_adapter_scan(raw, barcode_dt$adapter[1]), error = function(e) NULL)
     if (length(mixed)) barcode_dt[, adapter_mixed := paste(mixed, collapse = ",")]
   }
+  # detector v4 (F3): no adapter found in short reads: a known adapter prefix enriched at the read 3' end -> column
+  # adapter_partial, the insert finder's guard adapter (>= 5 nt overlaps are cut, insert-less reads are dimers)
+  if (!identical(study_sample$LibraryLayout, "PAIRED") && !grepl("^[ACGT]{5,}$", barcode_dt$adapter[1])) {
+    raw <- tryCatch(run_files_organizer(study_sample, source_dir)[[1]][1], error = function(e) NA_character_)
+    partial <- if (!is.na(raw) && file.exists(raw)) tryCatch(partial_adapter_scan(raw), error = function(e) NULL)
+    if (length(partial)) barcode_dt[, adapter_partial := unname(partial)]
+  }
   barcode_dt
 }
 
@@ -2078,6 +2085,41 @@ mixed_adapter_scan <- function(file, primary, n = 1e5, min_share = 0.1, max_over
   message("- Mixed adapters (", length(s), " reads): ", paste(sprintf("%s %.1f%%", cand$name[acc], 100 * frac[acc]),
                                                               collapse = ", "), ": each read is cut at its own adapter")
   cand$value[acc]
+}
+
+#' Known adapter seen only as a short prefix at the 3' end of short reads (detector v4, F3)
+#'
+#' In short reads (36-50 cycles) of long inserts only 1-7 nt of the adapter are ever visible, so the adapter scan (a
+#' full 12-mer) finds none and the insert finder got no 3' anchor (coverageSim p03_short40: 28 \% of the reads kept
+#' >= 5 adapter nt, all adapter dimers kept). Counts, per known adapter, the reads that end in its first k bases
+#' (k = \code{ks}) and the same k-mers 10 nt inside the reads (chance). The adapter with the largest read-end share is
+#' returned when that share is at least \code{min_share} and \code{min_enrich} times the inside share (and 4^-k).
+#' Only for untrimmed runs of at most \code{max_cycles} cycles (most reads at full length).
+#' @return the adapter (named), or NULL
+#' @noRd
+partial_adapter_scan <- function(file, n = 1e5, ks = 3:8, min_share = 0.05, min_enrich = 5, max_cycles = 50L) {
+  con <- if (grepl("\\.gz$", file)) gzfile(file, "r") else file(file, "r"); on.exit(close(con))
+  l <- readLines(con, n = 4 * n); s <- l[seq(2, length(l), by = 4)]
+  if (length(s) < 1000L) return(NULL)
+  w <- nchar(s); cycles <- max(w)
+  if (cycles > max_cycles || mean(w == cycles) < 0.5) return(NULL)
+  s <- s[w == cycles]
+  cand <- adapter_list()
+  cand <- cand[!(cand$name %in% c("polyA", "polyT", "polyN")), ]
+  score <- vapply(cand$value, function(a) {
+    end <- inside <- 0
+    for (k in ks) {
+      pre <- substr(a, 1, k)
+      end <- end + mean(substr(s, cycles - k + 1L, cycles) == pre)
+      inside <- inside + max(mean(substr(s, cycles - k - 9L, cycles - 10L) == pre), 4^-k)
+    }
+    c(end, inside)
+  }, numeric(2))
+  best <- which.max(score[1, ])
+  if (score[1, best] < min_share || score[1, best] < min_enrich * score[2, best]) return(NULL)
+  message("- Partial adapter at the read 3' end: ", cand$name[best], " prefix in ", round(100 * score[1, best], 1),
+          "% of the reads (", round(score[1, best] / score[2, best], 1), "x the read inside)")
+  stats::setNames(cand$value[best], cand$name[best])
 }
 
 #' Adapter of a raw fastq: manual table, else read scan (default) or FastQC

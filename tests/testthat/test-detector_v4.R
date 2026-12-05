@@ -70,3 +70,29 @@ test_that("F2 v4: mixed adapters in one library: each read is cut at the adapter
   one <- substr(paste0(ins, "CTGTAGGCACCATCAAT", truseq), 1, 75)
   expect_null(suppressMessages(mixed_adapter_scan(v4_write_fastq(one, file.path(dir, "one.fastq")), "CTGTAGGCACCA")))
 })
+
+test_that("F3 v4: short reads with only 1-7 nt of a known adapter: adapter found, >= 5 nt cut, dimers dropped", {
+  set.seed(43)
+  dir <- withr::local_tempdir()
+  n <- 6000
+  ad <- "TCGTATGCCGTCTTCTGCTTG"
+  ins <- v4_footprints(3000, n, 33:39)
+  reads <- substr(paste0(ins, ad), 1, 40)
+  dimer <- seq_len(n) %% 50 == 0
+  reads[dimer] <- substr(paste0(ad, strrep("A", 40)), 1, 40)
+  fq <- v4_write_fastq(reads, file.path(dir, "short.fastq"))
+  pa <- suppressMessages(partial_adapter_scan(fq))
+  expect_equal(unname(pa), "TCGTATGCCGTC")
+  guard <- insert_detector_guard(data.table::data.table(adapter = "passed", barcode5p_size = 0L, barcode3p_size = 0L,
+                                                        adapter_partial = unname(pa)))
+  expect_equal(guard$adapter, "TCGTATGCCGTC")
+  find_read_inserts(fq, file.path(dir, "calls.tsv"), file.path(dir, "layout.tsv"), guarded = guard)
+  calls <- read.delim(file.path(dir, "calls.tsv"))
+  left <- 40 - nchar(ins)                               # adapter bases in the read
+  cut <- !dimer & left >= 5
+  expect_gte(mean(calls$end[cut] == nchar(ins)[cut]), 0.99)
+  expect_true(all(calls$keep[dimer] == 0))
+  # clean 40 nt reads of long inserts (no adapter in the read): nothing found
+  clean <- substr(v4_footprints(3000, n, 41:45), 1, 40)
+  expect_null(suppressMessages(partial_adapter_scan(v4_write_fastq(clean, file.path(dir, "clean.fastq")))))
+})
