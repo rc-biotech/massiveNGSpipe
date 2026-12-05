@@ -39,3 +39,34 @@ test_that("F4 v4: pre-trimmed reads keep a 3' 5N + barcode block with 0-2 nt ada
   expect_equal(sum(v4_call(copies, "3p")), 0L)
   expect_equal(sum(v4_call(copies, "5p")), 0L)
 })
+
+v4_write_fastq <- function(reads, file) {
+  writeLines(as.vector(rbind(paste0("@r", seq_along(reads)), reads, "+", strrep("I", nchar(reads)))), file)
+  file
+}
+
+test_that("F2 v4: mixed adapters in one library: each read is cut at the adapter it carries", {
+  set.seed(42)
+  dir <- withr::local_tempdir()
+  n <- 6000
+  ins <- v4_footprints(2000, n, 26:34)
+  truseq <- "AGATCGGAAGAGCACACGTCTGAACTCCAGTCACATCACGATCTCGTATGCCGTCTTCTGCTTG"
+  small <- "TGGAATTCTCGGGTGCCAAGGAACTCCAGTCACATCACGATCTCGTATGCCGTCTTCTGCTTG"
+  ad <- ifelse(seq_len(n) %% 2 == 0, truseq, small)
+  reads <- substr(paste0(ins, ad), 1, 75)
+  fq <- v4_write_fastq(reads, file.path(dir, "mix.fastq"))
+  m <- suppressMessages(mixed_adapter_scan(fq, "TGGAATTCTCGG"))
+  expect_equal(m, c("TGGAATTCTCGG", "AGATCGGAAGAG"))
+  guard <- insert_detector_guard(data.table::data.table(adapter = "TGGAATTCTCGG", barcode5p_size = 0L,
+                                                        barcode3p_size = 0L, adapter_mixed = paste(m, collapse = ",")))
+  expect_equal(guard$adapter, "TGGAATTCTCGG,AGATCGGAAGAG")
+  find_read_inserts(fq, file.path(dir, "calls.tsv"), file.path(dir, "layout.tsv"), guarded = guard)
+  calls <- read.delim(file.path(dir, "calls.tsv"))
+  expect_gte(mean(calls$start == 0 & calls$end == nchar(ins)), 0.99)
+  # without adapter_mixed the guard keeps the single adapter (unchanged behaviour)
+  expect_equal(insert_detector_guard(data.table::data.table(adapter = "TGGAATTCTCGG", barcode5p_size = 0L,
+                                                            barcode3p_size = 0L))$adapter, "TGGAATTCTCGG")
+  # one construct (Ingolia linker followed by the TruSeq adapter): not mixed
+  one <- substr(paste0(ins, "CTGTAGGCACCATCAAT", truseq), 1, 75)
+  expect_null(suppressMessages(mixed_adapter_scan(v4_write_fastq(one, file.path(dir, "one.fastq")), "CTGTAGGCACCA")))
+})

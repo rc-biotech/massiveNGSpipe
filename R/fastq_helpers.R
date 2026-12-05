@@ -1483,6 +1483,14 @@ barcode_detection_for_trim <- function(study_sample, source_dir, target_dir, tri
                                         redownload_raw_if_needed = mode == "online",
                                         detect_reads_to_process = detect_reads_to_process)
   if (barcode_dt$barcode_detected) message("Barcode detected") else message("No barcodes detected")
+  # detector v4 (F2): mixed adapters in a single-end library -> column adapter_mixed ("A1,A2,..."), used by the
+  # insert finder's guard (insert_detector_guard()); the classic trim keeps the single adapter
+  if (!identical(study_sample$LibraryLayout, "PAIRED") && grepl("^[ACGT]{5,}$", barcode_dt$adapter[1])) {
+    raw <- tryCatch(run_files_organizer(study_sample, source_dir)[[1]][1], error = function(e) NA_character_)
+    mixed <- if (!is.na(raw) && file.exists(raw))
+      tryCatch(mixed_adapter_scan(raw, barcode_dt$adapter[1]), error = function(e) NULL)
+    if (length(mixed)) barcode_dt[, adapter_mixed := paste(mixed, collapse = ",")]
+  }
   barcode_dt
 }
 
@@ -2021,6 +2029,55 @@ adapter_scan_reads <- function(file, n = 2e5, min_frac = 0.05, min_frac_poly = 0
   pf <- frac[cand$name %in% c("polyA", "polyT")]; bp <- which.max(pf)
   if (length(bp) && pf[bp] >= min_frac_poly) return(setNames(cand$value[cand$name == names(pf)[bp]], names(pf)[bp]))
   "disable"
+}
+
+#' Several known adapters in one library (detector v4, F2)
+#'
+#' Libraries pooled from different kits (or re-sequenced with a second adapter) carry a different adapter in a large
+#' share of the reads. One guarded adapter then sends the reads of the others 10-28 nt into the adapter (coverageSim
+#' p08_mixed: 99.9 \% harmful). An adapter is added when it is found in at least \code{min_share} of the reads and
+#' is not a piece of the adapters already accepted: it shares no 6-mer with them (pieces of one construct, e.g. the
+#' Ingolia linker and "New TGT": the earlier-starting one is kept) and at most \code{max_overlap} of its reads carry
+#' an accepted adapter upstream of it (downstream P7 piece of the same molecules). The insert finder cuts each read
+#' at the earliest adapter.
+#' @param file raw fastq(.gz)
+#' @param primary the detected adapter (first in the result)
+#' @return character, the adapters (primary first) when there are at least 2, else NULL
+#' @noRd
+mixed_adapter_scan <- function(file, primary, n = 1e5, min_share = 0.1, max_overlap = 0.2) {
+  cand <- adapter_list()
+  cand <- cand[!(cand$name %in% c("polyA", "polyT", "polyN")), ]
+  if (length(primary) != 1L || is.na(primary) || !(primary %in% cand$value)) return(NULL)
+  con <- if (grepl("\\.gz$", file)) gzfile(file, "r") else file(file, "r"); on.exit(close(con))
+  l <- readLines(con, n = 4 * n); s <- l[seq(2, length(l), by = 4)]
+  if (length(s) < 1000L) return(NULL)
+  pos <- lapply(cand$value, function(a) regexpr(a, s, fixed = TRUE))
+  frac <- vapply(pos, function(h) mean(h > 0), numeric(1))
+  mpos <- vapply(pos, function(h) if (any(h > 0)) stats::median(h[h > 0]) else Inf, numeric(1))
+  kmers <- function(a) substring(a, seq_len(nchar(a) - 5L), seq_len(nchar(a) - 5L) + 5L)
+  piece <- function(i, j) any(kmers(cand$value[i]) %in% kmers(cand$value[j]))
+  acc <- match(primary, cand$value)
+  if (frac[acc] < min_share) return(NULL)
+  for (i in order(frac, decreasing = TRUE)) {
+    if (i %in% acc || frac[i] < min_share) next
+    same <- acc[vapply(acc, function(j) piece(i, j), logical(1))]
+    if (length(same)) {
+      # two pieces of one construct (Ingolia linker CTGTAGGCACCA, "New TGT" TGTAGGCACCAT): keep the one that starts
+      # first in the reads, so the cut lands at the insert boundary (not for the detected adapter itself)
+      j <- same[1]
+      if (j != acc[1] && mpos[i] < mpos[j] && frac[i] >= 0.8 * frac[j]) acc[acc == j] <- i
+      next
+    }
+    # a piece downstream of an accepted adapter in the same reads (P7 behind the TruSeq adapter) is no second adapter;
+    # an adapter upstream of an accepted one (Ingolia linker + TruSeq adapter) is
+    down <- Reduce(`|`, lapply(acc, function(j) pos[[j]] > 0 & pos[[j]] < pos[[i]]))
+    if (mean(down[pos[[i]] > 0]) > max_overlap) next
+    acc <- c(acc, i)
+  }
+  if (length(acc) < 2L) return(NULL)
+  message("- Mixed adapters (", length(s), " reads): ", paste(sprintf("%s %.1f%%", cand$name[acc], 100 * frac[acc]),
+                                                              collapse = ", "), ": each read is cut at its own adapter")
+  cand$value[acc]
 }
 
 #' Adapter of a raw fastq: manual table, else read scan (default) or FastQC

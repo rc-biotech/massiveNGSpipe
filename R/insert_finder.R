@@ -19,7 +19,8 @@
 #' @param layout Path for the key-value layout TSV. Must not already exist.
 #' @param sample_reads Number of reads used to learn the layout.
 #' @param reads_to_process Maximum number of calls to write. Use NULL for all.
-#' @param guarded Optional list with a guarded detector's adapter, cut5, and cut3.
+#' @param guarded Optional list with a guarded detector's adapter, cut5, and cut3. The adapter may be a
+#'   comma-separated list (mixed adapters, detector v4): each read is cut at the earliest of them.
 #'   Supply an empty adapter for input already stripped of adapters.
 #' @param reference,reference_fasta Optional STAR transcript index and the exact
 #'   FASTA used to build it. These enable alignment-assisted interval refinement
@@ -188,7 +189,7 @@ insert_guard_args <- function(guarded) {
     x >= 0 && x <= .Machine$integer.max && x == trunc(x)
   if (!is.list(guarded) || !is.character(guarded$adapter) ||
       length(guarded$adapter) != 1L || is.na(guarded$adapter) ||
-      !grepl("^$|^[ACGT]{5,}$", guarded$adapter) ||
+      !grepl("^$|^[ACGT]{5,}(,[ACGT]{5,})*$", guarded$adapter) ||
       !valid_width(guarded$cut5) || !valid_width(guarded$cut3)) {
     stop("Supply a guarded list with adapter and non-negative integer cut5 and cut3")
   }

@@ -13,6 +13,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -254,6 +255,9 @@ struct GuardedLayout {
     string adapter;
     int front;
     int tail;
+    // v4 (F2): further adapters of a mixed-adapter library (comma-separated GUARDED_ADAPTER); each read is cut at
+    // whichever adapter it carries (earliest junction)
+    vector<string> alts{};
 };
 
 struct Call {
@@ -860,13 +864,17 @@ Call locate_guarded(const string &seq, const Layout &layout, const GuardedLayout
     const int n = int(seq.size());
     const bool guarded_poly = guard.adapter.size() >= 8 &&
                               guard.adapter.find_first_not_of('A') == string::npos;
-    // A pooled barcode repertoire identifies a read's layout directly.
-    if (native.anchor >= 0 && native.end >= 0 &&
+    const bool multi = !guard.alts.empty();
+    // A pooled barcode repertoire identifies a read's layout directly. Not with several guarded adapters: their
+    // shared downstream part (index / P7) then looks like an anchor behind a pool of 3' "barcodes".
+    if (!multi && native.anchor >= 0 && native.end >= 0 &&
         (layout.fixed5.words.size() > 1 || layout.fixed3.words.size() > 1))
         return native;
     const int front = guard.front;
     if (front >= n) return {};
-    const int p = guarded_junction(seq, guard.adapter, front);
+    int p = guarded_junction(seq, guard.adapter, front);
+    for (const auto &alt : guard.alts) p = std::min(p, guarded_junction(seq, alt, front));
+    if (multi) native = Call{};   // the native layout learned one 3' context: not valid for the other adapters
     const bool downstream_p7 = guard.adapter.compare(0, 8, "TCGTATGC") == 0 &&
                                layout.support >= .80 && native.anchor >= 0 &&
                                native.anchor + 12 < p;
@@ -977,7 +985,9 @@ SampleEvidence fit_sample(const vector<string> &sample, const Layout &layout,
                 ++model.poly_lengths[width];
                 ++model.poly_count;
             }
-        } else if (exact_prefix(seq, call.anchor, motif, 10)) {
+        } else if (exact_prefix(seq, call.anchor, motif, 10) ||
+                   (guard && std::any_of(guard->alts.begin(), guard->alts.end(), [&](const string &a) {
+                        return exact_prefix(seq, call.anchor, a, 10); }))) {
             model.ends.insert(seq.substr(call.end - 20, 20));
         } else {
             continue;
@@ -1128,6 +1138,21 @@ int main(int argc, char **argv) {
         GuardedLayout guard{};
         if (argc == 8) {
             guard = {string(argv[5]) == "-" ? "" : argv[5], std::stoi(argv[6]), std::stoi(argv[7])};
+            // v4 (F2): "A1,A2,...": A1 is the guarded adapter, the others are alternatives (mixed adapters)
+            {
+                vector<string> parts;
+                string piece;
+                std::stringstream list(guard.adapter);
+                while (std::getline(list, piece, ',')) parts.push_back(piece);
+                if (guard.adapter.find(',') != string::npos) {
+                    if (parts.size() < 2) throw std::runtime_error("Invalid guarded layout");
+                    guard.adapter = parts[0];
+                    guard.alts.assign(parts.begin() + 1, parts.end());
+                    for (const auto &a : parts)
+                        if (a.size() < 5 || !std::all_of(a.begin(), a.end(), id_base))
+                            throw std::runtime_error("Invalid guarded layout");
+                }
+            }
             if (guard.front < 0 || guard.tail < 0 ||
                 (!guard.adapter.empty() && (guard.adapter.size() < 5 ||
                  !std::all_of(guard.adapter.begin(), guard.adapter.end(), id_base))))
@@ -1153,9 +1178,11 @@ int main(int argc, char **argv) {
                << "\nsample_right_contexts\t" << evidence.ends.size()
                << "\nsample_addition_base\t" << evidence.addition
                << "\nsample_poly_lengths\t" << evidence.poly_count << '\n';
-        if (argc == 8)
-            report << "guarded_adapter\t" << guard.adapter << "\nguarded_front\t" << guard.front
-                   << "\nguarded_tail\t" << guard.tail << '\n';
+        if (argc == 8) {
+            report << "guarded_adapter\t" << guard.adapter;
+            for (const auto &a : guard.alts) report << ',' << a;
+            report << "\nguarded_front\t" << guard.front << "\nguarded_tail\t" << guard.tail << '\n';
+        }
         report.close();
         if (!report) throw std::runtime_error("Cannot write layout report");
         // Calls: reads in batches; each batch is called and formatted on `threads` threads (the calls are pure

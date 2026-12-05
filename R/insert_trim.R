@@ -32,14 +32,19 @@ NULL
 #'
 #' @param barcode_dt one-row detector table (adapter, barcode5p_size, barcode3p_size)
 #' @return list(adapter, cut5, cut3) for \code{insert_guard_args()}; adapter "" unless an ACGT sequence of >= 5 nt
-#'   (poly(A) or a de novo adapter is kept); NULL when a barcode width is missing or invalid
+#'   (poly(A) or a de novo adapter is kept), or a comma-separated list of them from column adapter_mixed
+#'   (\code{mixed_adapter_scan()}); NULL when a barcode width is missing or invalid
 #' @noRd
 insert_detector_guard <- function(barcode_dt) {
   a <- as.character(barcode_dt$adapter)
   cut5 <- suppressWarnings(as.integer(barcode_dt$barcode5p_size))
   cut3 <- suppressWarnings(as.integer(barcode_dt$barcode3p_size))
   if (length(cut5) != 1L || length(cut3) != 1L || is.na(cut5) || is.na(cut3) || cut5 < 0L || cut3 < 0L) return(NULL)
-  list(adapter = if (length(a) == 1L && !is.na(a) && grepl("^[ACGT]{5,}$", a)) a else "", cut5 = cut5, cut3 = cut3)
+  adapter <- if (length(a) == 1L && !is.na(a) && grepl("^[ACGT]{5,}$", a)) a else ""
+  # detector v4 (F2): mixed adapters ("A1,A2,..."): the insert finder cuts each read at the adapter it carries
+  m <- barcode_dt[["adapter_mixed"]]
+  if (nzchar(adapter) && length(m) == 1L && !is.na(m) && grepl("^[ACGT]{5,}(,[ACGT]{5,})+$", m)) adapter <- m
+  list(adapter = adapter, cut5 = cut5, cut3 = cut3)
 }
 
 #' Insert-finder and genome-gate settings of the trim stage, from the pipeline config
@@ -497,7 +502,7 @@ insert_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir, 
               " -> ", gate)
       if (any(g > 0L)) {
         # Give genomic bases back to the insert: rerun with fixed widths (the it07 5' median minus the genomic run)
-        guarded <- list(adapter = if (grepl("^[ACGT]{5,}$", adapter)) adapter else "",
+        guarded <- list(adapter = if (grepl("^[ACGT]{5,}(,[ACGT]{5,})*$", adapter)) adapter else "",
                         cut5 = max(0L, cut5 - g[["5p"]]), cut3 = max(0L, w3 - g[["3p"]]))
         message("Genome-match gate: cuts set to 5' ", guarded$cut5, " / 3' ", guarded$cut3, " nt (was ", cut5, " / ", w3, ")")
       }
@@ -505,7 +510,7 @@ insert_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir, 
   }
   # 2. full calls, then the per-read trim + collapse
   calls <- file.path(tmp, "calls.tsv"); layout_file <- file.path(tmp, "layout.tsv")
-  label <- if (grepl("^[ACGT]+$", adapter)) adapter else "disable"
+  label <- if (grepl("^[ACGT]+(,|$)", adapter)) sub(",.*", "", adapter) else "disable"   # report label only
   if (insert_stream_possible(settings, reference)) {
     # Sequence-only calls (the default) are streamed into trimcollapse: no calls TSV (1-2 GB per run) is written and
     # read back, and the single-threaded finder runs alongside the trim + collapse instead of before it. Same calls.
