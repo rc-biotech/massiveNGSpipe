@@ -142,4 +142,27 @@ test_that("group builds reuse complete tracks and rebuild only changed or incomp
   fst::write_fst(sites, input[1L])
   expect_identical(next_build(), "Alpha")
   expect_identical(unname(tools::md5sum(prior_track)), prior_md5)
+  expect_identical(next_build(), character())
+
+  # Outputs changed after the manifest was written are not certified by it.
+  Sys.setFileTime(file.path(next_out, "unique_mappers", "Alpha.ofst"), Sys.time() + 120)
+  expect_identical(next_build(), "Alpha")
+  expect_identical(next_build(), character())
+
+  # An unreadable manifest falls back to a rebuild instead of stopping.
+  next_mf <- file.path(next_out, "group_manifest.csv")
+  Sys.chmod(next_mf, "000")
+  if (inherits(suppressWarnings(try(readLines(next_mf, 1L), silent = TRUE)), "try-error")) {
+    expect_identical(suppressWarnings(next_build()), "Alpha")
+    expect_true(all(nchar(data.table::fread(next_mf)$input_signature) == 64L))
+  }
+
+  # A failed copy from the previous release falls back to a rebuild.
+  third_out <- file.path(root, "tracks-third")
+  local_mocked_bindings(group_seed_track = function(...) stop("simulated link failure"))
+  expect_identical(suppressMessages(build_group_tracks(runs[1L], "cell", 1L, "tracks-third", third_out,
+                                                       exp_dir = root, parallel = FALSE, previous_dir = next_out)),
+                   "Alpha")
+  expect_true(all(file.exists(unlist(lapply(c(third_out, file.path(third_out, "unique_mappers")),
+                                            group_track_paths, label = "Alpha")))))
 })

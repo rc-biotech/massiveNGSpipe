@@ -24,15 +24,14 @@ build_group_tracks <- function(groups, column, min_runs, exp_name, out_dir, only
   empty <- data.table(group = character(), file_label = character(), experiment = character(),
                       Run = character(), input = character(), input_signature = character(),
                       reference_signature = character())
-  old <- if (file.exists(mf)) fread(mf, colClasses = "character") else data.table::copy(empty)
+  # An unreadable manifest certifies nothing: rebuild instead of stopping.
+  old <- group_read_manifest(mf, empty)
   for (field in setdiff(names(empty), names(old))) old[, (field) := NA_character_]
   previous <- empty
-  if (!length(only) && !file.exists(mf) && length(previous_dir)) {
-    prior_mf <- file.path(previous_dir, "group_manifest.csv")
-    if (file.exists(prior_mf)) {
-      prior <- fread(prior_mf, colClasses = "character")
-      if (all(names(empty) %in% names(prior))) previous <- prior
-    }
+  if (!length(only) && !file.exists(mf) && length(previous_dir) && dir.exists(previous_dir) &&
+      !identical(normalizePath(previous_dir), normalizePath(out_dir))) {
+    prior <- group_read_manifest(file.path(previous_dir, "group_manifest.csv"), empty)
+    if (all(names(empty) %in% names(prior))) previous <- prior
   }
   kept <- if (length(only)) old[!group %in% terms] else empty
   groups <- groups[grp %in% terms]
@@ -74,14 +73,16 @@ build_group_tracks <- function(groups, column, min_runs, exp_name, out_dir, only
   current <- rbindlist(lapply(input, function(x) {
     x$rows[, `:=`(input_signature = group_input_signature(x, params), reference_signature = ref_sig)]
   }))
-  reusable <- function(term, manifest, dirs) {
+  reusable <- function(term, manifest, dirs, certified_at) {
     group_track_reusable(manifest[group == term], dirs, labels[[term]],
-                         current[group == term, input_signature][1L])
+                         current[group == term, input_signature][1L], certified_at)
   }
-  skipped <- terms[vapply(terms, reusable, logical(1), manifest = old, dirs = folders)]
+  skipped <- terms[vapply(terms, reusable, logical(1), manifest = old, dirs = folders,
+                          certified_at = file.mtime(mf))]
   candidates <- intersect(terms, previous$group)
   prior_folders <- c(previous_dir, file.path(previous_dir, "unique_mappers"))
-  adopted <- candidates[vapply(candidates, reusable, logical(1), manifest = previous, dirs = prior_folders)]
+  adopted <- candidates[vapply(candidates, reusable, logical(1), manifest = previous, dirs = prior_folders,
+                               certified_at = file.mtime(file.path(previous_dir, "group_manifest.csv")))]
   rebuild <- setdiff(terms, c(skipped, adopted))
   for (term in skipped) message("- ", term, ": skipped (unchanged inputs)")
 
@@ -105,9 +106,16 @@ build_group_tracks <- function(groups, column, min_runs, exp_name, out_dir, only
     group_write_manifest(old, mf)
   }
   for (term in adopted) {
-    group_seed_track(prior_folders, folders, labels[[term]])
-    message("- ", term, ": reused from previous release")
+    ok <- tryCatch({
+      group_seed_track(prior_folders, folders, labels[[term]])
+      TRUE
+    }, error = function(e) {
+      message("- ", term, ": could not reuse from previous release (", conditionMessage(e), "), rebuilding")
+      FALSE
+    })
+    if (ok) message("- ", term, ": reused from previous release") else rebuild <- c(rebuild, term)
   }
+  adopted <- setdiff(adopted, rebuild)
   for (term in rebuild) {
     x <- input[[term]]
     group_build_track(folders, labels[[term]], ref, exp_name, parallel, x, merge_args,
@@ -216,9 +224,21 @@ group_track_ready <- function(folder, label) {
   all(group_files_ready(group_track_paths(folder, label)))
 }
 
-group_track_reusable <- function(rows, folders, label, signature) {
+# Outputs modified after the manifest was written (by any other tool) are not
+# certified by it. Publication renames preserve mtimes, so certified outputs are
+# never newer than the manifest that lists them.
+group_track_reusable <- function(rows, folders, label, signature, certified_at = Inf) {
   nrow(rows) > 0L && isTRUE(all(rows$file_label == label & rows$input_signature == signature)) &&
-    all(vapply(folders, group_track_ready, logical(1), label = label))
+    all(vapply(folders, group_track_ready, logical(1), label = label)) &&
+    isTRUE(all(file.mtime(unlist(lapply(folders, group_track_paths, label = label))) <= certified_at))
+}
+
+group_read_manifest <- function(path, empty) {
+  if (!file.exists(path)) return(data.table::copy(empty))
+  tryCatch(fread(path, colClasses = "character"), error = function(e) {
+    message("Ignoring unreadable group manifest ", path, ": ", conditionMessage(e))
+    data.table::copy(empty)
+  })
 }
 
 # The swapped-in release is an immutable source of completed files. Future
