@@ -2049,7 +2049,8 @@ adapter_scan_reads <- function(file, n = 2e5, min_frac = 0.05, min_frac_poly = 0
 #' at the earliest adapter.
 #' @param file raw fastq(.gz)
 #' @param primary the detected adapter (first in the result)
-#' @return character, the adapters (primary first) when there are at least 2, else NULL
+#' @return character, the adapters (primary first) when there are at least 2, the upstream adapter alone when it
+#'   replaces the primary (F6), else NULL
 #' @noRd
 mixed_adapter_scan <- function(file, primary, n = 1e5, min_share = 0.1, max_overlap = 0.2) {
   cand <- adapter_list()
@@ -2065,6 +2066,25 @@ mixed_adapter_scan <- function(file, primary, n = 1e5, min_share = 0.1, max_over
   piece <- function(i, j) any(kmers(cand$value[i]) %in% kmers(cand$value[j]))
   acc <- match(primary, cand$value)
   if (frac[acc] < min_share) return(NULL)
+  # v4 (F6): the detected adapter is a downstream piece of the construct (OTTR: P7 TCGTATGCCGTC detected, the adapter
+  # starts with A/G + GATCGGAAGAG): a known adapter found, with at most 1 mismatch, upstream of it in >= 80 % of its
+  # reads starts at the insert boundary and replaces it (adapter dimers then end at the read's 5' cut)
+  with_p <- which(pos[[acc]] > 0)
+  if (length(with_p) >= 200L) {
+    sub_p <- Biostrings::DNAStringSet(s[with_p])
+    up_share <- vapply(seq_along(cand$value), function(i) {
+      if (i == acc || frac[i] < min_share || mpos[i] >= mpos[acc]) return(0)
+      first <- vapply(Biostrings::startIndex(Biostrings::vmatchPattern(cand$value[i], sub_p, max.mismatch = 1L)),
+                      function(x) if (length(x)) min(x) else NA_integer_, integer(1))
+      mean(!is.na(first) & first < pos[[acc]][with_p])
+    }, numeric(1))
+    if (max(up_share) >= 0.8) {
+      up <- which(up_share >= 0.8); up <- up[which.min(mpos[up])]
+      message("- ", cand$name[up], " precedes ", cand$name[acc], " in ", round(100 * up_share[up]), "% of its reads: ",
+              "using the upstream adapter")
+      acc <- up
+    }
+  }
   for (i in order(frac, decreasing = TRUE)) {
     if (i %in% acc || frac[i] < min_share) next
     same <- acc[vapply(acc, function(j) piece(i, j), logical(1))]
@@ -2081,7 +2101,7 @@ mixed_adapter_scan <- function(file, primary, n = 1e5, min_share = 0.1, max_over
     if (mean(down[pos[[i]] > 0]) > max_overlap) next
     acc <- c(acc, i)
   }
-  if (length(acc) < 2L) return(NULL)
+  if (length(acc) < 2L) return(if (cand$value[acc] != primary) cand$value[acc] else NULL)
   message("- Mixed adapters (", length(s), " reads): ", paste(sprintf("%s %.1f%%", cand$name[acc], 100 * frac[acc]),
                                                               collapse = ", "), ": each read is cut at its own adapter")
   cand$value[acc]

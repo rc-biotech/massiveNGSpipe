@@ -96,3 +96,28 @@ test_that("F3 v4: short reads with only 1-7 nt of a known adapter: adapter found
   clean <- substr(v4_footprints(3000, n, 41:45), 1, 40)
   expect_null(suppressMessages(partial_adapter_scan(v4_write_fastq(clean, file.path(dir, "clean.fastq")))))
 })
+
+test_that("F6 v4: OTTR-like A/G + GATCGGAAGAG adapter replaces a detected downstream P7 piece; dimers dropped", {
+  set.seed(46)
+  dir <- withr::local_tempdir()
+  n <- 6000
+  ins <- v4_footprints(3000, n, 26:34)
+  tail <- "GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCACGATCTCGTATGCCGTCTTCTGCTTG"
+  reads <- paste0(ins, sample(c("A", "G"), n, TRUE), tail)
+  dimer <- seq_len(n) %% 25 == 0
+  reads[dimer] <- paste0("G", tail, strrep("A", 30))[seq_len(sum(dimer))]
+  reads <- substr(reads, 1, 100)
+  fq <- v4_write_fastq(reads, file.path(dir, "ottr.fastq"))
+  m <- suppressMessages(mixed_adapter_scan(fq, "TCGTATGCCGTC"))
+  expect_equal(m, "AGATCGGAAGAG")
+  guard <- insert_detector_guard(data.table::data.table(adapter = "TCGTATGCCGTC", barcode5p_size = 0L,
+                                                        barcode3p_size = 0L, adapter_mixed = m))
+  expect_equal(guard$adapter, "AGATCGGAAGAG")
+  find_read_inserts(fq, file.path(dir, "calls.tsv"), file.path(dir, "layout.tsv"), guarded = guard)
+  calls <- read.delim(file.path(dir, "calls.tsv"))
+  expect_true(all(calls$keep[dimer] == 0))
+  expect_gte(mean(calls$end[!dimer] == nchar(ins)[!dimer]), 0.99)
+  # the detected adapter at the insert boundary is kept (TruSeq reads: no replacement, not mixed)
+  tru <- substr(paste0(ins, "A", tail), 1, 100)
+  expect_null(suppressMessages(mixed_adapter_scan(v4_write_fastq(tru, file.path(dir, "tru.fastq")), "AGATCGGAAGAG")))
+})
