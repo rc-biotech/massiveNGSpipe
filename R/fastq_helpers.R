@@ -995,6 +995,15 @@ end_barcode_call <- function(seqs, side = c("5p", "3p"), max_k = 18L, min_fixed_
   testable <- enough & !dominated
   flank <- fixed | (testable & kappa <= kappa_cut)
   templated <- testable & !flank
+  # v4 (F4): a run of >= 3 low-entropy positions at the read end (top share >= 0.5 and at least twice the median):
+  # a barcode whose position shifts by 0-2 nt (adapter leftover of an incomplete pre-trim, e.g. McGlincy uploads that
+  # keep 5N + barcode at the 3' end) or a pool of sample barcodes. Copies of one molecule agree there, so the outer
+  # positions look templated against the insert anchor. Such a run supports the outer positions of a flank boundary
+  # behind it (a boundary, i.e. a random flank followed by templated insert, is still required).
+  pooled <- rep(FALSE, length(top))
+  lowent <- top >= 0.5 & top >= 2 * stats::median(top)
+  pr <- 0L; while (pr < max_k && lowent[pr + 1L]) pr <- pr + 1L
+  if (pr >= 3L) pooled[seq_len(pr)] <- TRUE
   f <- 0L; while (f < max_k && fixed[f + 1L]) f <- f + 1L
   if (f >= min_homopolymer) {
     bases <- rownames(cm)[apply(cm[, seq_len(f), drop = FALSE], 2, which.max)]
@@ -1055,7 +1064,7 @@ end_barcode_call <- function(seqs, side = c("5p", "3p"), max_k = 18L, min_fixed_
   for (ci in rev(seq_along(cand))) {
     b <- cand[ci]
     outer <- end_templating_profile(u, b, anchor, cap, anchor_start = b + 1L)
-    ok <- fixed[seq_len(b)] | (!is.na(outer$kappa) & outer$pairs >= min_pairs & outer$chance <= chance_max &
+    ok <- fixed[seq_len(b)] | pooled[seq_len(b)] | (!is.na(outer$kappa) & outer$pairs >= min_pairs & outer$chance <= chance_max &
                                 outer$kappa <= kappa_partial)
     if (all(ok)) {
       k <- max(b, f); kappa_outer <- outer$kappa; supported <- TRUE; status <- "supported"; gap_end <- b + gap[ci]

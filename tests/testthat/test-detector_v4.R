@@ -28,3 +28,14 @@ test_that("F1 v4: an untemplated +1 5' base on 40-60 % of the reads is not cut f
   s <- paste0(ifelse(runif(40000) < 0.1, "T", ""), v4_rnd(40000, 2), copies)
   expect_equal(sum(v4_call(s, "5p")), 2L)
 })
+
+test_that("F4 v4: pre-trimmed reads keep a 3' 5N + barcode block with 0-2 nt adapter leftover: block is cut", {
+  set.seed(44)
+  copies <- v4_footprints(4000, 40000)
+  left <- sample(c("", "A", "AG"), 40000, TRUE, prob = c(.6, .25, .15))
+  s <- paste0(copies, v4_rnd(40000, 5), "ATCGT", left)
+  expect_gte(sum(v4_call(s, "3p")), 10L)
+  # clean pre-trimmed control (same molecules, no block): no cut
+  expect_equal(sum(v4_call(copies, "3p")), 0L)
+  expect_equal(sum(v4_call(copies, "5p")), 0L)
+})
