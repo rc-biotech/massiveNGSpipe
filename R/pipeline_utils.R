@@ -147,9 +147,10 @@ navigateExp <- function(exp, rel_dir = "aligned") {
 
 #' @inherit navigateExp
 #' @title Get path to dir type of exp
+#' @param config ORFik directory configuration.
 #' @return a character path
 #' @export
-dirExp <- function(exp, rel_dir = "aligned") {
+dirExp <- function(exp, rel_dir = "aligned", config = ORFik::config()) {
   if (!is.character(exp)) exp <- name(exp)
   sub_dir <- if(grepl("_SSU$|_RNA-seq$|_disome$", exp)) {
     sub <- sub(".*_", "", exp)
@@ -157,7 +158,7 @@ dirExp <- function(exp, rel_dir = "aligned") {
     sub
   } else ""
 
-  main_dir <- file.path(ORFik::config()["bam"], sub_dir)
+  main_dir <- file.path(config["bam"], sub_dir)
   path <-
     if (rel_dir == "aligned") {
       file.path(main_dir, exp, "aligned")
@@ -168,7 +169,7 @@ dirExp <- function(exp, rel_dir = "aligned") {
     } else if (rel_dir %in% c("collapsed")) {
       file.path(main_dir, exp, "trim", "SINGLE")
     } else {
-      file.path(ORFik::config()["fastq"], sub_dir, exp)
+      file.path(config["fastq"], sub_dir, exp)
     }
   return(path)
 }

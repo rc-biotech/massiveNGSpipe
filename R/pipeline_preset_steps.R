@@ -384,13 +384,13 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
     study_ids <- gsub("-.*", "", exps_species)
     study_labels <- lapply(df_list, bamVarName)
     study_runs <- lapply(df_list, ORFik::runIDs)
-    for (region in c("mrna", "cds", "leaders", "trailers")) {
+    for (region in collection_count_regions()) {
       message("---- ", region)
       count_lists <- bplapply(df_list,
                               function(e, region) {
-                                res <- try(suppressMessages(countTable(e, region, type = "summarized")))
-                                if (is(res, "try-error")) stop(paste("Failed loading counts for exp ", name(e)))
-                                return(res)
+                                tryCatch(suppressMessages(countTable(e, region, type = "summarized")),
+                                         error = function(err) stop("Failed loading counts for exp ", name(e),
+                                                                    " (", region, "): ", conditionMessage(err), call. = FALSE))
       }, region = region, BPPARAM = BPPARAM)
       names(count_lists) <- exps_species
       # Run-keyed identity: every study's columns are validated against its experiment labels, then Run + study

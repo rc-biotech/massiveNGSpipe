@@ -4,13 +4,15 @@
 \alias{dirExp}
 \title{Get path to dir type of exp}
 \usage{
-dirExp(exp, rel_dir = "aligned")
+dirExp(exp, rel_dir = "aligned", config = ORFik::config())
 }
 \arguments{
 \item{exp}{ORFik experiment or character name of experiment,
 a ORFik experiment name of folder to go to, e.g. "GSE91068-saccharomyces_cerevisiae".}
 
 \item{rel_dir}{character, relative directory, "aligned", "trim", c("", "processed") or "raw"}
+
+\item{config}{ORFik directory configuration.}
 }
 \value{
 a character path
