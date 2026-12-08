@@ -57,8 +57,9 @@
 #' Set only to TRUE for mode local, if you have backups!
 #' @param delete_trimmed_files logical, default: mode == "online".
 #' If TRUE deletes the trimmed fasta files.
-#' @param delete_collapsed_files logical, default: mode == "online".
-#' If TRUE deletes the collapsed fasta files.
+#' @param delete_collapsed_files logical, default: FALSE. Collapsed fasta files
+#' (trim/SINGLE/collapsed_trimmed_<Run>.fasta.gz) are kept in all modes (Håkon 2026-12-08).
+#' If TRUE deletes the collapsed fasta files after alignment.
 #' @param keep_contaminants logical, default FALSE. Do not keep contaminant aligned reads,
 #'  if TRUE they are saved in contamination dir. Ignored if "contam" is not in flags to use.
 #' @param keep_unaligned_genome logical, default FALSE. Do not keep contaminant aligned reads,
@@ -318,7 +319,7 @@ pipeline_config <- function(project_dir = file.path(dirname(config)[1], "NGS_pip
                             pshift_per_library = FALSE,
                             delete_raw_files = mode == "online",
                             delete_trimmed_files = mode == "online",
-                            delete_collapsed_files = mode == "online",
+                            delete_collapsed_files = FALSE,
                             keep_contaminants = FALSE,
                             keep_unaligned_genome = FALSE,
                             compress_raw_data = FALSE,

@@ -95,3 +95,20 @@ test_that("pipeline_config() sets BLAS/OpenMP thread count to threads_blas_cap o
                   preset = "empty", verbose = FALSE, google_url = NULL, threads_blas_cap = 32)
   expect_true(blas_calls[[1]] >= 1 && blas_calls[[1]] <= 32)
 })
+
+test_that("pipeline_config() keeps collapsed fasta files by default in online and local mode (Håkon 2026-12-08)", {
+  expect_false(formals(pipeline_config)$delete_collapsed_files)
+  testthat::local_mocked_bindings(
+    blas_set_num_threads = function(...) NULL,
+    omp_set_num_threads = function(...) NULL,
+    .package = "RhpcBLASctl"
+  )
+  for (m in c("local", "online")) {
+    config <- pipeline_config(project_dir = tempfile("mNGSp_test_"), mode = m,
+                              preset = "empty", verbose = FALSE, google_url = NULL)
+    expect_false(config$delete_collapsed_files, label = paste("delete_collapsed_files, mode", m))
+  }
+  # online still deletes raw and trimmed files by default
+  expect_true(config$delete_raw_files)
+  expect_true(config$delete_trimmed_files)
+})

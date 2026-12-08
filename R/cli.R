@@ -99,7 +99,7 @@ cli_options <- function() {
     # pipeline settings
     cli_opt("delete_raw_files", "lgl", "Pipeline", PIPE, "delete raw FASTQ after trimming", target = "pc"),
     cli_opt("delete_trimmed_files", "lgl", "Pipeline", PIPE, "delete trimmed FASTQ", target = "pc"),
-    cli_opt("delete_collapsed_files", "lgl", "Pipeline", PIPE, "delete collapsed FASTA", target = "pc"),
+    cli_opt("delete_collapsed_files", "lgl", "Pipeline", PIPE, "delete collapsed FASTA after alignment (default FALSE: kept in all modes)", target = "pc"),
     cli_opt("split_unique_mappers", "lgl", "Pipeline", PIPE, "also produce unique-mapper outputs", target = "pc"),
     cli_opt("all_mappers", "lgl", "Pipeline", PIPE, "produce all-mapper outputs", target = "pc"),
     cli_opt("fast_trim", "lgl", "Pipeline", PIPE, "single-pass C trim + collapse for single-end reads", target = "pc"),

@@ -112,6 +112,7 @@ test_that("cli_build_config passes settings to pipeline_config and config fields
   expect_identical(d$reuse_shifts_if_existing, pc$reuse_shifts_if_existing)
   expect_identical(d$skip_failed_sessions, pc$skip_failed_sessions)
   expect_true(d$delete_raw_files)   # mode online
+  expect_false(d$delete_collapsed_files)  # collapsed FASTA kept in all modes (Håkon 2026-12-08)
 })
 
 test_that("mngsp plan: dry-run planning of a tiny study list (keep, dbGaP, organisms, exclude-runs, missing)", {

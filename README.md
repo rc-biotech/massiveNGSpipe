@@ -204,8 +204,9 @@ a folder `<fastq>/<name>-<organism>/`. Describe its samples with `local_study_cs
 - **Folders:** `project_dir` (FINAL list, flags, logs, errors) and the ORFik data folders (`config`). Keep one project
   folder per modality (`NGS_pipeline`, `NGS_pipeline_RNA`, ...).
 - **Preset:** `"Ribo-seq"`, `"RNA-seq"`, `"disome"` or `"SSU"`. The preset decides the stages; see the next section.
-- **Mode:** `"online"` processes public studies and deletes raw, trimmed and collapsed files after use, because they
-  can be downloaded again. `"local"` processes your own FASTQ files and keeps everything.
+- **Mode:** `"online"` processes public studies and deletes raw and trimmed files after use, because they can be
+  downloaded again. `"local"` processes your own FASTQ files and keeps everything. Collapsed FASTA files
+  (`trim/SINGLE/collapsed_trimmed_<Run>.fasta.gz`) are kept in both modes (`delete_collapsed_files = FALSE`).
 - **Mappers:** `all_mappers` and `split_unique_mappers` choose which outputs are made. All-mapper totals count every
   alignment of a multi-mapping read, so use the unique-mapper outputs for depth.
 - **Workers:**
