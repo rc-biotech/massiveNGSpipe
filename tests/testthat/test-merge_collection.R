@@ -122,7 +122,11 @@ test_that("collection: all samples kept, count matrix is the column-bound study 
     expect_equal(as.character(ct$study), rep(c("PRJTESTA", "PRJTESTB"), each = 2), info = paste(ct$study, collapse = ","))
     expect_equal(unname(readRDS(file.path(ORFik::QCfolder(df), paste0("totalCounts_", region, ".rds")))),
                  unname(colSums(SummarizedExperiment::assay(ct))))
+    expect_identical(names(readRDS(file.path(ORFik::QCfolder(df), paste0("totalCounts_", region, ".rds")))), ct$Run)
   }
+  gl <- readRDS(file.path(ORFik::QCfolder(df), "libSizes_gene_mrna.rds"))
+  expect_identical(names(gl), ORFik::runIDs(df))
+  expect_identical(attr(gl, "version"), "1")
 })
 
 test_that("collection refuses study count tables whose labels do not match the experiment", {

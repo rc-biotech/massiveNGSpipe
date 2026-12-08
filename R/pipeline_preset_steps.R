@@ -411,12 +411,77 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
       tmp <- paste0(saveName, ".tmp")
       qs2::qs_save(count_list, file = tmp, nthreads = resource_threads("io", 5))
       if (!file.rename(tmp, saveName)) stop("Cannot publish ", saveName)
-      saveName <- file.path(count_folder, paste0("totalCounts_", region, ".rds"))
-      tmp <- paste0(saveName, ".tmp")
-      saveRDS(colSums(assay(count_list)), file = tmp)
-      if (!file.rename(tmp, saveName)) stop("Cannot publish ", saveName)
+      # library totals keyed by Run (RiboCrypt CPM looks sizes up by Run; label names are not unique, LIBSIZES.md)
+      save_rds_atomic(collection_total_counts(count_list),
+                      file.path(count_folder, paste0("totalCounts_", region, ".rds")))
+      if (region == "mrna") {
+        save_rds_atomic(collection_gene_lib_sizes(count_list, df,
+                                                  count_table = file.path(count_folder, "countTable_mrna.qs")),
+                        file.path(count_folder, "libSizes_gene_mrna.rds"))
+      }
     }
   }
+}
+
+#' Library totals of a collection count table, keyed by Run
+#' @param se SummarizedExperiment with colData Run (unique, no NA)
+#' @return named numeric, colSums of the assay, names = Run, in column order
+#' @noRd
+collection_total_counts <- function(se) {
+  runs <- as.character(se$Run)
+  if (length(runs) != ncol(se) || anyNA(runs) || anyDuplicated(runs))
+    stop("Collection count table needs a unique Run per column for library totals")
+  stats::setNames(as.numeric(colSums(SummarizedExperiment::assay(se))), runs)
+}
+
+#' Gene-level library size of a collection (CPM denominator), keyed by Run
+#'
+#' Per Run, the sum over genes of the mrna count of ONE isoform per gene: the gene's pick in
+#' \code{<reference folder>/primary_isoforms.csv} when that isoform is in the table, else longest CDS, longest
+#' transcript, name. Format v1 of LIBSIZES.md (rcv2-libsizes 2026-12-01): RiboCrypt reads
+#' \code{QC_STATS/libSizes_gene_mrna.rds} first for CPM.
+#' @param se mrna count table (rows = transcripts, colData Run)
+#' @param df the collection ORFik experiment (for the annotation)
+#' @param tx_lengths data.table tx_name, gene_id, tx_len, cds_len (default: ORFik optimized txLengths of df)
+#' @param primary_file path of the primary isoform table (missing file = length fallback for all genes)
+#' @param count_table path recorded in the attributes
+#' @return named numeric with attributes version, definition, n_genes, n_genes_primary_table, ...
+#' @noRd
+collection_gene_lib_sizes <- function(se, df, tx_lengths = ORFik::optimizedTranscriptLengths(df, TRUE, TRUE),
+                                      primary_file = file.path(dirname(df@txdb), "primary_isoforms.csv"),
+                                      count_table = NA_character_) {
+  totals <- collection_total_counts(se)
+  rn <- rownames(se)
+  tl <- data.table::as.data.table(tx_lengths)[, c("tx_name", "gene_id", "tx_len", "cds_len"), with = FALSE]
+  tl <- tl[tl$tx_name %in% rn]
+  if (nrow(tl) != length(rn)) stop("Count table rows missing from the transcript lengths: ", length(rn) - nrow(tl))
+  has_table <- length(primary_file) == 1 && !is.na(primary_file) && file.exists(primary_file)
+  prim_tx <- if (has_table) data.table::fread(primary_file, select = "tx_name")$tx_name else character()
+  tl[, prim := tx_name %in% prim_tx]
+  data.table::setorderv(tl, c("gene_id", "prim", "cds_len", "tx_len", "tx_name"), c(1L, -1L, -1L, -1L, 1L))
+  pick <- tl[!duplicated(tl$gene_id)]
+  m <- SummarizedExperiment::assay(se)[match(pick$tx_name, rn), , drop = FALSE]
+  gl <- stats::setNames(as.numeric(colSums(m)), names(totals))
+  if (anyNA(gl)) stop("NA in gene-level library sizes")
+  attr(gl, "version") <- "1"
+  attr(gl, "definition") <- paste(
+    "Per Run: sum over genes of the score-weighted count of ONE isoform per gene in QC_STATS/countTable_mrna.qs",
+    "(ORFik region mrna); isoform = references/<org>/primary_isoforms.csv pick, else longest CDS, longest transcript, name.")
+  attr(gl, "n_genes") <- nrow(pick)
+  attr(gl, "n_genes_primary_table") <- sum(pick$prim)
+  attr(gl, "primary_isoform_table") <- if (has_table) primary_file else NA_character_
+  attr(gl, "count_table") <- count_table
+  attr(gl, "created") <- format(Sys.time(), tz = "UTC", usetz = TRUE)
+  gl
+}
+
+#' saveRDS through a temp file + rename (readers never see a half-written file)
+#' @noRd
+save_rds_atomic <- function(object, file) {
+  tmp <- paste0(file, ".tmp")
+  saveRDS(object, file = tmp)
+  if (!file.rename(tmp, file)) stop("Cannot publish ", file)
+  invisible(file)
 }
 
 #' Add Run and study to the colData of a study count table

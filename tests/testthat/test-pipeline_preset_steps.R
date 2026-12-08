@@ -234,3 +234,29 @@ test_that("drop_counts_run_key checks a study's colData Run against the experime
   se_old <- se; se_old$Run <- NULL
   expect_identical(drop_counts_run_key(se_old, c("SRR1", "SRR2"), "PRJ1"), se_old)
 })
+
+test_that("collection library totals and gene-level sizes are keyed by Run (LIBSIZES.md)", {
+  m <- matrix(c(1, 2, 3, 4,  10, 20, 30, 40,  0, 1, 0, 1), nrow = 4,
+              dimnames = list(c("txA1", "txA2", "txB1", "txC1"), c("RFP_r1", "RFP_r1", "RFP_r2")))
+  se <- SummarizedExperiment::SummarizedExperiment(list(counts = m))
+  se$Run <- c("SRR1", "SRR2", "SRR3")
+  tot <- collection_total_counts(se)
+  expect_identical(tot, c(SRR1 = 10, SRR2 = 100, SRR3 = 2))
+  tl <- data.table::data.table(tx_name = c("txA1", "txA2", "txB1", "txC1", "txZ"), gene_id = c("A", "A", "B", "C", "Z"),
+                               tx_len = c(100, 200, 50, 70, 10), cds_len = c(90, 60, 30, 40, 5))
+  # no primary table: longest CDS per gene (txA1 over txA2)
+  gl <- collection_gene_lib_sizes(se, NULL, tx_lengths = tl, primary_file = NA_character_)
+  expect_identical(as.numeric(gl), c(1 + 3 + 4, 10 + 30 + 40, 0 + 0 + 1))
+  expect_identical(names(gl), c("SRR1", "SRR2", "SRR3"))
+  expect_identical(attr(gl, "n_genes"), 3L)
+  expect_true(all(gl <= tot))
+  # primary table pick wins over length
+  pf <- tempfile(fileext = ".csv")
+  data.table::fwrite(data.table::data.table(gene_id = "A", tx_name = "txA2"), pf)
+  gl2 <- collection_gene_lib_sizes(se, NULL, tx_lengths = tl, primary_file = pf)
+  expect_identical(as.numeric(gl2), c(2 + 3 + 4, 20 + 30 + 40, 1 + 0 + 1))
+  expect_identical(attr(gl2, "n_genes_primary_table"), 1L)
+  se_bad <- se; se_bad$Run <- c("SRR1", "SRR1", "SRR3")
+  expect_error(collection_total_counts(se_bad), "unique Run")
+  expect_error(collection_gene_lib_sizes(se[1:2, ], NULL, tx_lengths = tl[3:5], primary_file = NA_character_), "missing")
+})
