@@ -160,7 +160,8 @@ unicellular_species <- function() {
     "Caulobacter crescentus", "Vibrio cholerae", "Staphylococcus aureus", "Pseudomonas aeruginosa",
     "Salmonella enterica", "Streptococcus pneumoniae", "Haloferax volcanii", "Sulfolobus acidocaldarius",
     "Chlamydomonas reinhardtii", "Plasmodium falciparum", "Trypanosoma brucei", "Tetrahymena thermophila",
-    "Dictyostelium discoideum", "Toxoplasma gondii", "Zymomonas mobilis", "Synechocystis sp. PCC 6803")
+    "Dictyostelium discoideum", "Toxoplasma gondii", "Zymomonas mobilis", "Synechocystis sp. PCC 6803", "Synechocystis pcc6803",
+    "Cryptococcus neoformans", "Cryptococcus deneoformans")
 }
 
 #' CELL_LINE / TISSUE convention proposals (see project decision 2026-10-13_cell_line_conventions)

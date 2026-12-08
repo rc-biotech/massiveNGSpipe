@@ -32,15 +32,18 @@ organism_collection_exp_name <- function(organisms) {
 
 #' Organism names that always resolve to a specific strain key
 #'
-#' The default Ensembl Bacteria lookup takes the first strain of a species, which for "Zymomonas mobilis" is ATCC 10988,
-#' while all our Zymomonas data is ZM4 (ATCC 31821). The ATCC 10988 reference was retired 2026-11-27 (Hakon), so a plain
-#' "Zymomonas mobilis" label (any case) is mapped to "Zymomonas mobilis ZM4" before a reference is looked up or built.
+#' Legacy strain keys that map to a species key (w128 binomial standard, after the on-disk rename 2026-12). Before w128
+#' the default Ensembl Bacteria lookup took the first strain of a species, which for "Zymomonas mobilis" is ATCC 10988,
+#' while all our Zymomonas data is ZM4 (ATCC 31821); the ATCC 10988 reference was retired 2026-11-27 (Hakon). Since w128
+#' the ZM4 reference lives in zymomonas_mobilis (strain recorded in its species_info.csv), so the old strain key
+#' "Zymomonas mobilis ZM4" (any case) maps to "Zymomonas mobilis".
 #' Names that are not listed are returned unchanged.
 #' @param organism character, scientific name(s)
 #' @return character, same length
 #' @noRd
 organism_alias <- function(organism) {
-  aliases <- c("zymomonas mobilis" = "Zymomonas mobilis ZM4")
+  # w128 (after the on-disk rename): the ZM4 reference folder is zymomonas_mobilis; the strain is the reference pin
+  aliases <- c("zymomonas mobilis zm4" = "Zymomonas mobilis")
   hit <- match(gsub("\\s+", " ", trimws(tolower(organism))), names(aliases))
   organism[!is.na(hit)] <- unname(aliases[hit[!is.na(hit)]])
   organism

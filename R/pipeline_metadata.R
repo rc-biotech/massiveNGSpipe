@@ -707,7 +707,7 @@ fill_with_random <- function(config, table_in = fread(config$temp_metadata), lib
 }
 
 organism_name_cleanup <- function(organisms) {
-  organisms[grepl("coronavirus 2|sars cov 2", organisms, ignore.case = TRUE)] <- "Sars cov2"
+  organisms[grepl("coronavirus 2|sars cov 2", organisms, ignore.case = TRUE)] <- "Betacoronavirus pandemicum"
 
   organisms <- sub(" substr\\..*", "", organisms)
   organisms <- sub(" (K.12|BY4741|H37Rv|PAO1|Go1)", "", organisms, ignore.case = TRUE)

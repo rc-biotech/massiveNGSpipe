@@ -1429,7 +1429,7 @@ pshift_preserve_sibling_offsets <- function(path, previous, unchanged_paths) {
 #' @inheritParams pipeline_create_ofst
 pipeline_pshift <- function(df_list, config, accepted_lengths = config$accepted_lengths_rpf,
                             reuse_shifts_if_existing = config$reuse_shifts_if_existing,
-                            allowed_hard12_species = c("Escherichia coli", "Sars cov2"),
+                            allowed_hard12_species = c("Escherichia coli", "Betacoronavirus pandemicum", "Sars cov2"),
                             BPPARAM = bpparam_from_config(config, "pshifted"),
                             extra_lengths = config$pshift_extra_lengths) {
   old_opt <- options(massiveNGSpipe.pshift_per_library = isTRUE(config$pshift_per_library))

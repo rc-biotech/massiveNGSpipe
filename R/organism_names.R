@@ -73,7 +73,7 @@ organism_name_standard <- function(x, table = organism_name_table()) {
 #' Check (and optionally normalise) organism names at ingestion
 #'
 #' Called where ScientificName enters the pipeline (\code{stage_new_runs()}, \code{add_new_data()},
-#' \code{init_and_load_complete_metadata()}). Mode "warn" (default, \code{getOption("mngsp.organism_names", "warn")})
+#' \code{init_and_load_complete_metadata()}). Mode "normalize" (default since the w128 swap, \code{getOption("mngsp.organism_names", "normalize")})
 #' only reports non-standard names with their proposed standard name; "normalize" replaces them; "off" does nothing.
 #' Normalising is switched on only after the on-disk rename (w128 swap): before it, a normalised name would point to a
 #' reference folder that does not exist yet and \code{pipeline_init_all()} would download a new reference.
@@ -84,7 +84,7 @@ organism_name_standard <- function(x, table = organism_name_table()) {
 #' @return character, \code{x} (warn/off) or the standard names (normalize); attribute "nonstandard" holds a
 #'  data.table(name, standard, n) of names that are not standard
 #' @export
-organism_names_check <- function(x, mode = getOption("mngsp.organism_names", "warn"), context = "",
+organism_names_check <- function(x, mode = getOption("mngsp.organism_names", "normalize"), context = "",
                                  table = organism_name_table()) {
   mode <- match.arg(mode, c("warn", "normalize", "off"))
   x <- as.character(x)

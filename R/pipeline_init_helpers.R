@@ -43,7 +43,7 @@ init_and_load_complete_metadata <- function(config, complete_metadata = config$c
   if (isTRUE(attr(final_list, "removed") > 0))
     message("- Blacklist: skipping ", attr(final_list, "removed"), " blacklisted samples")
   final_list <- platform_guard(final_list, config)
-  # plain "Zymomonas mobilis" would resolve to the retired ATCC 10988 reference (Ensembl default): use ZM4
+  # w128: legacy strain keys (e.g. "Zymomonas mobilis ZM4") resolve to the species key whose folder holds the strain reference
   if ("ScientificName" %in% names(final_list)) {
     aliased <- organism_alias(final_list$ScientificName)
     changed <- which(aliased != final_list$ScientificName) # which(): an NA name is not a change
@@ -509,7 +509,7 @@ reference_assembly <- function(organism) {
                "Saccharomyces arboricola" = "GCF_000292725.1",       # H-6 (RefSeq, not flagged reference)
                "Saccharomyces jurei" = "GCA_900290405.1",            # GenBank only
                "Saccharomyces uvarum" = "GCA_947243795.1",           # GenBank only
-               "Cryptococcus neoformans var. grubii" = "GCF_000149245.1",  # H99 (CNA3); not JEC21
+               "Cryptococcus neoformans" = "GCF_000149245.1",        # H99 (CNA3; var. grubii); JEC21 is C. deneoformans
                "Pyricularia oryzae" = "GCF_000002495.2",             # 70-15 (MG8), classic reference
                "Fusarium graminearum" = "GCF_000240135.3",           # PH-1
                "Penicillium oxalicum" = "GCF_001723175.1",
