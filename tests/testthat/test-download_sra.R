@@ -232,3 +232,25 @@ test_that("SINGLE-labelled run extracted as two reads per spot keeps read 1 (PRJ
   expect_false(file.exists(file.path(dir, "SRRX_2.fastq")))
   expect_equal(readLines(file.path(dir, "SRRX.fastq"))[2], "ACGT")
 })
+
+test_that("find_ascp_srr_url: a failing ENA API gives no url instead of an error", {
+  local_mocked_bindings(find_url_ebi = function(...) stop("cannot open URL 'https://www.ebi.ac.uk/ena/portal/api/filereport'"),
+                        .package = "ORFik")
+  expect_identical(suppressMessages(find_ascp_srr_url("SRR31521213")), character())
+})
+
+test_that("download_raw_srr: ENA lookup failure or empty sra_ftp falls back to the EBI/NCBI fastq route", {
+  for (lookup in list(function(...) stop("cannot open URL"), function(...) character())) {
+    local_mocked_bindings(find_url_ebi = lookup, .package = "ORFik")
+    fallback <- NULL
+    local_mocked_bindings(
+      download_sra_aws = function(run_accession, outdir, ...) FALSE,
+      install_ascp = function(...) "ascp-not-called",
+      download_sra_ebi = function(accession, outdir, compress) fallback <<- accession,
+      cleanup_and_validate_fastq_download = function(accession, ...) paste0(accession, ".fastq.gz"))
+    res <- suppressMessages(download_raw_srr("SRR31521213", tempdir(), PAIRED_END = FALSE,
+                                             sratoolkit_path = tempdir(), attempt_fast_sra_format = TRUE))
+    expect_identical(fallback, "SRR31521213")
+    expect_identical(res, "SRR31521213.fastq.gz")
+  }
+})

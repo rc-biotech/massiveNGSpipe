@@ -428,8 +428,14 @@ validate_fastq_download <- function(filenames, accession, PAIRED_END, is_compres
 }
 
 find_ascp_srr_url <- function(run_accession) {
-  ORFik::find_url_ebi(run_accession, ebi_file_format = "sra_ftp",
-                      convert_to_ascp = TRUE)
+  # A failing or slow ENA filereport API (GSE282943/SRR31521213, 2026-12-08) must not kill the study fetch:
+  # no ASCP url means download_raw_srr() continues with the EBI-fastq / NCBI fastq-dump route for this run.
+  # (ORFik >= 1.29.31 retries the call itself; older ORFik errors on the first failure.)
+  tryCatch(ORFik::find_url_ebi(run_accession, ebi_file_format = "sra_ftp", convert_to_ascp = TRUE),
+           error = function(e) {
+             message("ENA url lookup failed for ", run_accession, " (", conditionMessage(e), "), skipping ascp")
+             character()
+           })
 }
 
 #' GB a fasterq-dump extraction on a temp drive needs at most
