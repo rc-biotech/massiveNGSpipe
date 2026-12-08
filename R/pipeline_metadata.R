@@ -475,6 +475,7 @@ add_new_data <- function(accessions, config, organisms = "all",
   if (organism_name_cleanup) {
     all_SRA_metadata_RFP[, ScientificName := organism_name_cleanup(ScientificName)]
   }
+  all_SRA_metadata_RFP[, ScientificName := as.character(organism_names_check(ScientificName, context = "add_new_data"))]
   # Step5: Merge with existing finished metadata
   complete_metadata_dt <- data.table()
   new_studies_count <- nrow(all_SRA_metadata_RFP)

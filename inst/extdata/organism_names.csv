@@ -1,0 +1,18 @@
+name,species,taxid,rule,strain,display_name,note
+Zymomonas mobilis ZM4,Zymomonas mobilis,542,strain_to_reference_pin,ZM4 (ATCC 31821),,strain lives in reference_assembly() and species_info.csv
+Zymomonas mobilis subsp. mobilis ZM4 = ATCC 31821,Zymomonas mobilis,542,strain_to_reference_pin,ZM4 (ATCC 31821),,NCBI strain name of taxid 264203
+Synechocystis,Synechocystis pcc6803,1148,no_binomial_genus_plus_strain_epithet,PCC 6803,Synechocystis sp. PCC 6803,NCBI species 1148 has no binomial; pseudo-binomial key (w128 proposal)
+Synechocystis sp. PCC 6803,Synechocystis pcc6803,1148,no_binomial_genus_plus_strain_epithet,PCC 6803,Synechocystis sp. PCC 6803,
+Synechocystis sp. PCC6803,Synechocystis pcc6803,1148,no_binomial_genus_plus_strain_epithet,PCC 6803,Synechocystis sp. PCC 6803,
+Cryptococcus neoformans var. grubii,Cryptococcus neoformans,5207,variety_dropped,H99 (var. grubii),,var. grubii = C. neoformans s.s. (Hagen et al. 2015)
+Cryptococcus neoformans var. neoformans,Cryptococcus deneoformans,40410,ncbi_species,JEC21 (var. neoformans),,
+Sars cov2,Betacoronavirus pandemicum,3418604,ictv_binomial,SARS-CoV-2,SARS-CoV-2,
+Severe acute respiratory syndrome coronavirus 2,Betacoronavirus pandemicum,3418604,ictv_binomial,SARS-CoV-2,SARS-CoV-2,
+Porcine epidemic diarrhea virus,Alphacoronavirus porci,3433789,ictv_binomial,PEDV,PEDV,
+Murine coronavirus,Betacoronavirus muris,3433759,ictv_binomial,MHV,Murine coronavirus,
+Murine hepatitis virus,Betacoronavirus muris,3433759,ictv_binomial,MHV,Murine coronavirus,
+Sars rozman2016,Betacoronavirus muris,3433759,ictv_binomial,MHV (Rozman 2016),Murine coronavirus,local custom reference
+Influenza A virus,Alphainfluenzavirus influenzae,2955291,ictv_binomial,influenza A,Influenza A virus,
+Influenza,Alphainfluenzavirus influenzae,2955291,ictv_binomial,influenza A,Influenza A virus,
+Vaccinia virus,Orthopoxvirus vaccinia,10245,ictv_binomial,,Vaccinia virus,
+Human betaherpesvirus 5,Cytomegalovirus humanbeta5,3050295,ictv_binomial,,Human cytomegalovirus,

@@ -52,6 +52,8 @@ init_and_load_complete_metadata <- function(config, complete_metadata = config$c
               paste(unique(paste(final_list$ScientificName[changed], "->", aliased[changed])), collapse = ", "))
       final_list[, ScientificName := aliased]
     }
+    # w128 binomial standard: reports non-standard names (mode "warn", default); "normalize" only after the on-disk rename
+    final_list[, ScientificName := as.character(organism_names_check(ScientificName, context = "FINAL list"))]
   }
 
   if (only_complete_genomes) {
@@ -143,6 +145,10 @@ get_annotation_and_index <- function(organism,
     max_ram <- get_file_size_gb(annotation["genome"])*20
     index <- ORFik::STAR.index(annotation, notify_load_existing = FALSE,
                                max.ram = max_ram)
+    # w128: species_info.csv next to the reference (opt-in until the reference folders are renamed)
+    if (isTRUE(getOption("mngsp.species_info", FALSE)))
+      tryCatch(species_info_write(organism, dir, annotation),
+               error = function(e) warning("species_info.csv not written for ", organism, ": ", conditionMessage(e)))
   }
   return(list(annotation = annotation, index = index))
 }

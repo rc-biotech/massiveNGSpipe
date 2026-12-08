@@ -185,6 +185,7 @@ stage_new_runs <- function(runs, config, libtype = "RFP", sheets = data.table(Ru
   hit <- md$ScientificName %in% names(organism_map)
   md[hit, COMMENT := trimws(paste0(COMMENT, " SRA taxon ", ScientificName, "; mapped to species reference"))]
   md[hit, ScientificName := organism_map[ScientificName]]
+  md[, ScientificName := as.character(organism_names_check(ScientificName, context = "stage_new_runs"))]
   md[, study_accession := BioProject][, LIBRARYTYPE := libtype][, KEEP := TRUE][, CHECKED := checked]
   if (!"FRACTION" %in% names(md)) md[, FRACTION := ""]
   md[Run %in% mito_runs & (is.na(FRACTION) | FRACTION == ""), FRACTION := "mito"]
