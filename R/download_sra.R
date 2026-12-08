@@ -27,8 +27,11 @@ download_raw_srr <- function(accession, outdir, compress = TRUE,
                              attempt_fast_sra_format = sra_or_direct_fastq_format(study_info_dt, accession) ) {
   # Check if the run is available on AWS / ASCP (not always the case, e.g.
   # SRR627627)
+  # NCBI prefetch is the last fast route: runs neither on AWS ODP nor mirrored by ENA (GSE282943, 2026-12-08: 35 runs,
+  # no ENA sra/fastq files) otherwise fell through to single-threaded fastq-dump (~40 min per 1.2 GB run vs ~5 min).
   fast_sra_format_exist_and_downloaded <- attempt_fast_sra_format &&
-    (download_sra_aws(accession, outdir) || download_sra_ascp(accession, outdir))
+    (download_sra_aws(accession, outdir) || download_sra_ascp(accession, outdir) ||
+       download_sra_prefetch(accession, outdir, sratoolkit_path))
 
   fastq_done <- FALSE
   if (fast_sra_format_exist_and_downloaded) {
@@ -136,6 +139,31 @@ download_sra_ascp <- function(run_accession, outdir,
   ))
   stopifnot("ascp exited with non-zero exit code" = ret == 0)
   return(TRUE)
+}
+
+#' Download a run's .sra file from NCBI with sratoolkit prefetch
+#'
+#' Writes \code{<outdir>/<run_accession>} (same layout as the AWS route, so \code{sra_to_fastq()} and
+#' \code{delete_existing_preformat_files()} apply). Never errors: FALSE when prefetch is missing or fails.
+#' @param run_accession character, run accession
+#' @param outdir character, output directory
+#' @param sratoolkit_path character, directory with the sratoolkit binaries
+#' @return logical, TRUE when the .sra file was downloaded
+#' @noRd
+download_sra_prefetch <- function(run_accession, outdir, sratoolkit_path) {
+  prefetch_bin <- file.path(sratoolkit_path, "prefetch")
+  if (!file.exists(prefetch_bin)) return(FALSE)
+  message("Falling back to NCBI prefetch")
+  out_path <- file.path(outdir, run_accession)
+  ret <- tryCatch(system2(prefetch_bin, c("--max-size", "1000000000", "--output-file", out_path, run_accession)),
+                  error = function(e) 1L)
+  ok <- identical(as.integer(ret), 0L) && file.exists(out_path) && isTRUE(file.info(out_path)$size > 0)
+  if (!ok) {
+    leftovers <- paste0(out_path, c("", ".tmp", ".lock", ".prf"))
+    unlink(leftovers[file.exists(leftovers)])
+    message("NCBI prefetch failed for ", run_accession)
+  }
+  ok
 }
 
 download_sra_ebi <- function(accession, outdir, compress) {

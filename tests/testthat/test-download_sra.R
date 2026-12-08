@@ -254,3 +254,31 @@ test_that("download_raw_srr: ENA lookup failure or empty sra_ftp falls back to t
     expect_identical(res, "SRR31521213.fastq.gz")
   }
 })
+
+test_that("download_sra_prefetch: writes <outdir>/<run> via prefetch, FALSE and no leftovers on failure", {
+  bin <- tempfile(); dir.create(bin); out <- tempfile(); dir.create(out)
+  writeLines(c("#!/bin/sh", "# args: --max-size N --output-file PATH RUN",
+               "if [ \"$5\" = SRRBAD ]; then touch \"$4.tmp\"; exit 3; fi", "echo sra > \"$4\""),
+             file.path(bin, "prefetch"))
+  Sys.chmod(file.path(bin, "prefetch"), "755")
+  expect_true(suppressMessages(download_sra_prefetch("SRR31521213", out, bin)))
+  expect_true(file.exists(file.path(out, "SRR31521213")))
+  expect_false(suppressMessages(download_sra_prefetch("SRRBAD", out, bin)))
+  expect_false(any(startsWith(list.files(out), "SRRBAD")))
+  expect_false(download_sra_prefetch("SRR1", out, tempfile())) # no prefetch binary
+})
+
+test_that("download_raw_srr: not on AWS, ENA lookup fails -> NCBI prefetch + sra_to_fastq, no EBI route", {
+  local_mocked_bindings(find_url_ebi = function(...) stop("cannot open URL"), .package = "ORFik")
+  route <- character()
+  local_mocked_bindings(
+    download_sra_aws = function(run_accession, outdir, ...) FALSE,
+    install_ascp = function(...) "ascp-not-called",
+    download_sra_prefetch = function(run_accession, outdir, sratoolkit_path) { route <<- c(route, "prefetch"); TRUE },
+    sra_to_fastq = function(accession, ...) { route <<- c(route, "sra_to_fastq"); TRUE },
+    download_sra_ebi = function(accession, outdir, compress) route <<- c(route, "ebi"),
+    cleanup_and_validate_fastq_download = function(accession, ...) paste0(accession, ".fastq.gz"))
+  suppressMessages(download_raw_srr("SRR31521213", tempdir(), PAIRED_END = FALSE,
+                                    sratoolkit_path = tempdir(), attempt_fast_sra_format = TRUE))
+  expect_identical(route, c("prefetch", "sra_to_fastq"))
+})
