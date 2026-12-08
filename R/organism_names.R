@@ -98,7 +98,8 @@ organism_names_check <- function(x, mode = getOption("mngsp.organism_names", "wa
     message("- Organism names", if (nzchar(context)) paste0(" (", context, ")"), ": ", nrow(report),
             " not in the binomial standard", if (mode == "normalize") ", normalised" else "", ": ", msg)
   }
-  out <- if (mode == "normalize") std else x
+  # composites ("<host> x <...>") are custom genomes with their own reference folders: reported, never normalised
+  out <- if (mode == "normalize") ifelse(grepl(" x ", x, fixed = TRUE), x, std) else x
   attr(out, "nonstandard") <- report
   out
 }

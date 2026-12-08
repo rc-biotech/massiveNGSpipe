@@ -35,6 +35,9 @@ test_that("organism_names_check warns by default and only normalises when asked"
   expect_identical(as.character(nrm), c("Homo sapiens", "Zymomonas mobilis", "Zymomonas mobilis"))
   expect_silent(organism_names_check(c("Homo sapiens", "Mus musculus"), mode = "warn"))
   expect_identical(organism_names_check(x, mode = "off"), x)
+  # composites keep their custom reference folder name
+  expect_identical(as.character(suppressMessages(organism_names_check("Homo sapiens x Sars cov2", mode = "normalize"))),
+                   "Homo sapiens x Sars cov2")
   # default mode is warn: existing pipelines keep their names until the on-disk rename
   withr::with_options(list(mngsp.organism_names = NULL),
                       expect_identical(as.character(suppressMessages(organism_names_check(x))), x))
