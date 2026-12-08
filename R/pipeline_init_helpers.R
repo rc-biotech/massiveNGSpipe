@@ -145,8 +145,8 @@ get_annotation_and_index <- function(organism,
     max_ram <- get_file_size_gb(annotation["genome"])*20
     index <- ORFik::STAR.index(annotation, notify_load_existing = FALSE,
                                max.ram = max_ram)
-    # w128: species_info.csv next to the reference (opt-in until the reference folders are renamed)
-    if (isTRUE(getOption("mngsp.species_info", FALSE)))
+    # w128: species_info.csv next to the reference (on by default since the folder rename; opt out with the option)
+    if (!isFALSE(getOption("mngsp.species_info", TRUE)))
       tryCatch(species_info_write(organism, dir, annotation),
                error = function(e) warning("species_info.csv not written for ", organism, ": ", conditionMessage(e)))
   }

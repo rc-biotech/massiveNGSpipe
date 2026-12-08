@@ -53,6 +53,9 @@ test_that("display names and species_info.csv", {
   expect_identical(info$scientific_name, "Zymomonas mobilis")
   expect_identical(info$species_taxid, "542")
   expect_identical(info$gtf_file, "a.gff3")
+  expect_identical(names(info), species_info_columns())  # stable column set shared with species_info_generate.py
+  gen <- "~/shared_workspace/open_workspace/claude-megafst/species_names_20261208/species_info_dryrun/species_info_all.tsv"
+  if (file.exists(gen)) expect_identical(names(data.table::fread(gen, nrows = 1)), species_info_columns())
   writeLines("keep", f); species_info_write("Zymomonas mobilis", d)
   expect_identical(readLines(f), "keep")
 })

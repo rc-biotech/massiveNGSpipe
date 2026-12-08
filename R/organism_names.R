@@ -122,7 +122,7 @@ organism_display_name <- function(x, table = organism_name_table()) {
 #' taxonomy columns (lineage, common names, genetic codes) are filled by the generator script
 #' (\code{inst/scripts/species_info_generate.py}, NCBI Taxonomy); this function writes the fields known locally at
 #' reference creation and keeps any existing file (\code{overwrite = FALSE}).
-#' Written by \code{get_annotation_and_index()} only when \code{getOption("mngsp.species_info", FALSE)} is TRUE.
+#' Written by \code{get_annotation_and_index()} unless \code{getOption("mngsp.species_info", TRUE)} is FALSE.
 #' @param organism standard organism name
 #' @param dir reference folder
 #' @param annotation named character from \code{get_annotation()} (gtf, genome), optional
@@ -150,6 +150,23 @@ species_info_write <- function(organism, dir, annotation = NULL, taxid = NA_char
     genome_file = if (!is.null(annotation) && !is.na(annotation["genome"])) basename(annotation["genome"]) else NA_character_,
     gtf_file = if (!is.null(annotation) && !is.na(annotation["gtf"])) basename(annotation["gtf"]) else NA_character_,
     organelle_notes = NA_character_, source = "massiveNGSpipe::species_info_write", updated = format(Sys.Date()))
+  # same columns, same order as the generator (species_info_generate.py, DESIGN.md); unknown fields stay NA
+  setnames(info, "annotation_db", "annotation_source")
+  cols <- species_info_columns()
+  for (col in setdiff(cols, names(info))) set(info, j = col, value = NA_character_)
+  setcolorder(info, cols)
   fwrite(info, file)
   invisible(file)
+}
+
+#' Column names of species_info.csv (stable: RiboCrypt reads them)
+#' @return character vector
+#' @keywords internal
+species_info_columns <- function() {
+  c("folder", "scientific_name", "display_name", "common_name", "species_taxid", "ncbi_scientific_name", "rank",
+    "kingdom", "domain", "group", "phylum", "class", "order", "family", "genus", "lineage", "genetic_code",
+    "mito_genetic_code", "plastid_genetic_code", "strain", "sheet_taxids", "assembly_accession", "assembly_name",
+    "annotation_source", "annotation_release", "genome_file", "gtf_file", "n_sequences", "genome_size_bp",
+    "organelle_sequences", "organelle_notes", "star_index", "composite_parts", "name_status", "planned_folder",
+    "notes", "source", "updated")
 }
