@@ -363,3 +363,27 @@ test_that("a run missing from an existing barcodes_manual.csv falls back to dete
   expect_false(is.null(out))
   expect_equal(c(out$barcode5p_size, out$barcode3p_size), c(0, 0), ignore_attr = TRUE)
 })
+
+test_that("poly(A) tail before a detected adapter switches the trim adapter to poly(A) (GSE319640)", {
+  set.seed(3)
+  polyA <- unname(adapter_list()[name == "polyA", value])
+  fp <- paste0(rnd_seqs(800, 27), "C")
+  # adapter-trimmed reads of a poly(A)-tailing kit: insert + A tail, sometimes with tail errors after the run
+  tailed <- c(paste0(fp[1:600], strrep("A", 15)), paste0(fp[601:800], strrep("A", 12), "CAAAAAAG"))
+  plain <- rnd_seqs(200, 30)
+  expect_lt(polyA_tail_fraction(c(tailed, plain)), 0.7)                       # anchored: misses the error tails
+  frac <- polyA_tail_fraction(c(tailed, plain), min_run = 10L, anchored = FALSE)
+  expect_gt(frac, 0.75)
+  expect_true(polyA_adapter_switch("AGATCGGAAGAG", frac))
+  # ligation library: genomic A runs in a few percent of reads do not switch
+  expect_false(polyA_adapter_switch("AGATCGGAAGAG", 0.04))
+  # no adapter: the lower threshold of the earlier rule still applies
+  expect_true(polyA_adapter_switch("passed", 0.12))
+  expect_false(polyA_adapter_switch("passed", 0.05))
+  # already poly(A), or no measurement: never switch
+  expect_false(polyA_adapter_switch(polyA, 0.9))
+  expect_false(polyA_adapter_switch("AGATCGGAAGAG", NA_real_))
+  # adapter read-through into flow-cell poly(A) is not a tail
+  p7 <- rep(paste0("ATCTCGTATGCCGTCTTCTGCTTG", strrep("A", 12)), 200)
+  expect_equal(polyA_tail_fraction(p7, min_run = 10L, anchored = FALSE), 0)
+})

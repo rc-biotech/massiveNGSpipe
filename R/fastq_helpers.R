@@ -507,15 +507,20 @@ barcode_detector_single <- function(study_sample, fastq_dir, process_dir, trimme
   # Poly(A)-tailing libraries (e.g. GSE36892, 35 nt reads = footprint + poly(A)) have no ligated adapter, so adapter
   # detection reports "passed" and the A tail was read as a 3' "barcode" (fixed 8 nt cut). When enough reads end in an
   # A run after a footprint-sized insert, redo the detection sample with a poly(A) adapter (polyA_tail_fraction()).
-  if (guarded && identical(adapter, "passed") && raw_file_exists && !adapter_manually_specified(trimmed_dir, sample)) {
+  # Long reads of poly(A)-tailing + template-switching kits read THROUGH the tail into the Illumina adapter (GSE319640,
+  # 2x151: insert + ~15 A + AGATCGGAAGAG): the adapter is found, but the tail stays on every insert (STAR lost ~80% as
+  # too short, two runs failed P-shifting). Same switch, with a higher threshold (polyA_adapter_switch()).
+  polyA <- unname(adapter_list()[name == "polyA", value])
+  if (guarded && !identical(adapter, polyA) && raw_file_exists && !adapter_manually_specified(trimmed_dir, sample)) {
     tail_reads <- tryCatch(as.character(readDNAStringSet(file_trim, format = "fastq", nrec = 2e5, use.names = FALSE)),
                            error = function(e) character())
-    polyA_frac <- polyA_tail_fraction(tail_reads)
-    min_frac <- getOption("massiveNGSpipe.polyA_tail_min_fraction", 0.10)
-    if (length(tail_reads) > 0 && polyA_frac >= min_frac) {
-      polyA <- unname(adapter_list()[name == "polyA", value])
-      message("-- No adapter found, but ", round(100 * polyA_frac, 1), "% of reads end in a poly(A) run (>= ",
-              100 * min_frac, "%): using poly(A) adapter ", polyA)
+    # adapter found: the A run is followed by more read (error-rich tail, adapter remnants), so it need not end the read
+    polyA_frac <- if (identical(adapter, "passed")) polyA_tail_fraction(tail_reads) else
+      polyA_tail_fraction(tail_reads, min_run = 10L, anchored = FALSE)
+    if (length(tail_reads) > 0 && polyA_adapter_switch(adapter, polyA_frac)) {
+      message("-- ", if (identical(adapter, "passed")) "No adapter found, but " else
+                paste0("Adapter ", adapter, " found after a poly(A) tail: "),
+              round(100 * polyA_frac, 1), "% of trimmed reads end in a poly(A) run: using poly(A) adapter ", polyA)
       polyA_dir <- file.path(trimmed_dir, "barcode_detect_sample", paste0(sample, "_polyA"))
       file_trim <- fastp_detect_sample(file, polyA_dir, polyA,
                                        if (detect_reads_to_process > 0) detect_reads_to_process else 1e6)
@@ -1416,11 +1421,13 @@ short_insert_review <- function(seqs, barcode_sizes, sample = "",
 #' (99th percentile 0.4\%) in 583 Ribo-seq libraries with adapter "passed" (collapsed reads, 2 per study), 22\%
 #' (SRR449467) and 45\% (SRR449475) in GSE36892.
 #' @param seqs character, reads (adapter-trimmed sample)
+#' @param anchored logical, the A run must end the read (default); FALSE also counts reads continuing after the run
+#'   (poly(A) tail before a detected adapter, \code{polyA_adapter_switch()})
 #' @return numeric share (0 for no reads)
 #' @noRd
-polyA_tail_fraction <- function(seqs, min_run = 8L, min_insert = 18L) {
+polyA_tail_fraction <- function(seqs, min_run = 8L, min_insert = 18L, anchored = TRUE) {
   if (length(seqs) == 0) return(0)
-  tail <- grepl(paste0("^[ACGTN]{", min_insert - 1L, ",}[CGTN]A{", min_run, ",}$"), seqs)
+  tail <- grepl(paste0("^[ACGTN]{", min_insert - 1L, ",}[CGTN]A{", min_run, ",}", if (anchored) "$"), seqs)
   cand <- adapter_list()
   real <- cand$value[!(cand$name %in% c("polyA", "polyT", "polyN"))]
   if (any(tail)) {
@@ -1428,6 +1435,28 @@ polyA_tail_fraction <- function(seqs, min_run = 8L, min_insert = 18L) {
     tail[which(tail)[with_adapter]] <- FALSE
   }
   mean(tail)
+}
+
+#' Switch the trim adapter to poly(A)?
+#'
+#' Without a detected adapter ("passed") a share of \code{options(massiveNGSpipe.polyA_tail_min_fraction)} (default
+#' 0.10, see \code{polyA_tail_fraction()}) reads ending in a poly(A) tail suffices. With a detected adapter the A tail
+#' sits between insert and adapter (poly(A)-tailing kits read through it), so the share is measured on the
+#' adapter-trimmed reads (A run of >= 10 nt after a footprint-sized insert, not necessarily at the read end) and must
+#' reach \code{options(massiveNGSpipe.polyA_before_adapter_min_fraction)} (default 0.30). 2026-12-09 scan of collapsed
+#' reads (200k per library): 150 random adapter-trimmed libraries max 4.0\% (median 0.002\%, 99th percentile 0.9\%);
+#' GSE319640 SRR37261026/36/37 75-82\%.
+#' @param adapter character, the detected adapter ("passed" = none)
+#' @param polyA_frac numeric, \code{polyA_tail_fraction()} of the trimmed detection sample
+#' @return logical(1)
+#' @noRd
+polyA_adapter_switch <- function(adapter, polyA_frac) {
+  if (length(polyA_frac) != 1L || is.na(polyA_frac)) return(FALSE)
+  polyA <- unname(adapter_list()[name == "polyA", value])
+  if (identical(adapter, polyA)) return(FALSE)
+  min_frac <- if (identical(adapter, "passed")) getOption("massiveNGSpipe.polyA_tail_min_fraction", 0.10) else
+    getOption("massiveNGSpipe.polyA_before_adapter_min_fraction", 0.30)
+  polyA_frac >= min_frac
 }
 
 #' Does barcodes_manual.csv hold a row for this run?
