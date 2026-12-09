@@ -26,6 +26,18 @@
 #' \code{remove_flag_all_exp(steps = steps_to_remove, ...)}, computed
 #' dynamically here from \code{names(config$flag)} rather than a
 #' hardcoded step-count, so it stays correct regardless of preset.
+#' The per-sample markers of those steps (covrle, bigwig, both branches) are
+#' cleared too (\code{samples = TRUE}): with study flags only, the rerun
+#' skipped coverage for every marked sample and counts kept the stale coverage.
+#'
+#' With \code{config$split_unique_mappers} the same offsets are applied to the
+#' unique-mapper branch as well: unique offsets are always a copy of the
+#' all-mappers offsets (see \code{pipeline_pshift()}), and \code{"pshifted"}
+#' is marked done here, so the pipeline would not copy them later.
+#'
+#' The same table is given to every library of the experiment, and ORFik
+#' drops read lengths that have no row in it: pass the full table (every
+#' length to keep), not only the corrected lengths.
 #' @param exp character, experiment name
 #' @param offsets data.table(fraction, offsets_start) -- the exact shape
 #' \code{ORFik::shiftFootprintsByExperiment()} already expects (same
@@ -38,13 +50,32 @@
 manual_reshift <- function(exp, offsets, config = pipeline_config(), note = "") {
   stopifnot(is.data.frame(offsets) && all(c("fraction", "offsets_start") %in% names(offsets)))
   df <- read.experiment(exp, validate = FALSE)
+  branches <- list(df)
+  if (isTRUE(config$split_unique_mappers)) {
+    df_unique <- df
+    uniqueMappers(df_unique) <- TRUE
+    branches <- c(branches, list(df_unique))
+  }
+  downstream_steps <- names(config$flag)
+  downstream_steps <- downstream_steps[which(downstream_steps == "pshifted"):length(downstream_steps)]
+  remove_flag_all_exp(config, steps = downstream_steps, exps = exp, samples = TRUE)
+
+  for (d in branches) manual_reshift_branch(d, offsets, config, note)
+  log_manual_reshift(exp, offsets, note, config)
+
+  set_flag(config, "pshifted", exp)
+  invisible(NULL)
+}
+
+#' Apply one offset table to every library of one mapper branch
+#' @param df ORFik experiment of one branch (\code{uniqueMappers()} FALSE or TRUE)
+#' @inheritParams manual_reshift
+#' @return invisible(NULL)
+#' @noRd
+manual_reshift_branch <- function(df, offsets, config, note) {
   ofst_files <- filepath(df, "ofst")
   shifts <- stats::setNames(rep(list(offsets), length(ofst_files)), ofst_files)
   pshift_stage_offsets(df, shifts, reason = note)
-  downstream_steps <- names(config$flag)
-  downstream_steps <- downstream_steps[which(downstream_steps == "pshifted"):length(downstream_steps)]
-  remove_flag_all_exp(config, steps = downstream_steps, exps = exp)
-
   ORFik::shiftFootprintsByExperiment(df, output_format = "ofst", shift.list = shifts)
   ORFik::shifts_save(shifts, file.path(libFolder(df), "pshifted"))
   pshift_record_applied_offsets(df)
@@ -54,9 +85,6 @@ manual_reshift <- function(exp, offsets, config = pipeline_config(), note = "") 
   save_pshifted_length_distributions(df)
   dir.create(QCfolder(df), showWarnings = FALSE, recursive = TRUE)
   saveRDS(TRUE, file.path(QCfolder(df), "manually_checked_shifts.rds"))
-  log_manual_reshift(exp, offsets, note, config)
-
-  set_flag(config, "pshifted", exp)
   invisible(NULL)
 }
 

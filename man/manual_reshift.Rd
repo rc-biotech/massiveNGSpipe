@@ -39,4 +39,16 @@ same intent as the Shiny app's own
 \code{remove_flag_all_exp(steps = steps_to_remove, ...)}, computed
 dynamically here from \code{names(config$flag)} rather than a
 hardcoded step-count, so it stays correct regardless of preset.
+The per-sample markers of those steps (covrle, bigwig, both branches) are
+cleared too (\code{samples = TRUE}): with study flags only, the rerun
+skipped coverage for every marked sample and counts kept the stale coverage.
+
+With \code{config$split_unique_mappers} the same offsets are applied to the
+unique-mapper branch as well: unique offsets are always a copy of the
+all-mappers offsets (see \code{pipeline_pshift()}), and \code{"pshifted"}
+is marked done here, so the pipeline would not copy them later.
+
+The same table is given to every library of the experiment, and ORFik
+drops read lengths that have no row in it: pass the full table (every
+length to keep), not only the corrected lengths.
 }

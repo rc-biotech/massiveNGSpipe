@@ -80,3 +80,48 @@ test_that("log_manual_reshift() appends, not overwrites, across multiple calls",
   expect_identical(log$exp, c("exp1", "exp2"))
   expect_identical(log$note, c("first", "second"))
 })
+
+test_that("manual_reshift() clears per-sample coverage markers and reshifts the unique branch too", {
+  # House rule after offset changes: reset from pshifted on with samples = TRUE, else covRle/bigWig/counts stay stale.
+  # Unique offsets are a copy of the all-mappers offsets, and pshifted is marked done here, so both branches get the table.
+  config <- fake_config(preset = "Ribo-seq", extra = list(split_unique_mappers = TRUE))
+  exp <- "PRJNA000001-homo_sapiens"
+  stub <- fake_experiment_stub(run_ids = c("SRR001", "SRR002"), exp_name = exp)
+  for (s in c("covrle", "covrle_unique", "bigwig", "bigwig_unique", "ofst", "ofst_unique"))
+    for (r in runIDs(stub)) set_sample_flag(config, s, exp, r)
+  offsets <- data.table::data.table(fraction = 27:30, offsets_start = c(-12, -12, -12, -13))
+
+  shifted <- list(); saved <- character()
+  testthat::local_mocked_bindings(
+    read.experiment = function(exp, ...) stub,
+    filepath = function(df, type, ...)
+      paste0("/fake/", if (uniqueMappers(df)) "unique/" else "all/", type, "/", runIDs(df), ".ofst"),
+    libFolder = function(x, ...) if (uniqueMappers(x)) "/fake/aligned/unique_mappers" else "/fake/aligned",
+    QCfolder = function(x) file.path(config$project, "QC", if (uniqueMappers(x)) "unique" else "all")
+  )
+  testthat::local_mocked_bindings(
+    shiftFootprintsByExperiment = function(df, output_format, shift.list) shifted[[length(shifted) + 1]] <<- shift.list,
+    shifts_save = function(shifts, folder) saved <<- c(saved, folder),
+    .package = "ORFik"
+  )
+  testthat::local_mocked_bindings(
+    pshift_stage_offsets = function(df, ...) NULL, pshift_record_applied_offsets = function(df, ...) NULL,
+    shift_qc = function(df, ...) NULL, save_pshifted_length_distributions = function(df) NULL
+  )
+
+  manual_reshift(exp, offsets, config, note = "test")
+
+  # per-sample markers from pshifted on are gone on both branches; earlier steps keep theirs
+  for (s in c("covrle", "covrle_unique", "bigwig", "bigwig_unique"))
+    expect_false(dir.exists(sample_flag_dir(config, s, exp)), info = s)
+  expect_true(file.exists(file.path(sample_flag_dir(config, "ofst_unique", exp), "SRR001.rds")))
+  # both branches shifted with the same table, keyed by their own raw ofst files
+  expect_length(shifted, 2)
+  expect_identical(names(shifted[[1]]), paste0("/fake/all/ofst/", c("SRR001", "SRR002"), ".ofst"))
+  expect_identical(names(shifted[[2]]), paste0("/fake/unique/ofst/", c("SRR001", "SRR002"), ".ofst"))
+  expect_identical(unname(shifted[[2]]), unname(shifted[[1]]))
+  expect_identical(saved, c("/fake/aligned/pshifted", "/fake/aligned/unique_mappers/pshifted"))
+  expect_true(step_is_done(config, "pshifted", exp))
+  # one audit row per call, not per branch
+  expect_identical(nrow(data.table::fread(file.path(config$project, "manual_reshift_log.csv"))), 1L)
+})
