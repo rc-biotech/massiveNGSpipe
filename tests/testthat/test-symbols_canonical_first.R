@@ -23,3 +23,12 @@ test_that("symbols_canonical_first: MANE > Ensembl canonical > primary_isoforms.
   # idempotent
   expect_equal(symbols_canonical_first(data.table::copy(res), gtf, prim)$ensembl_tx_name, res$ensembl_tx_name)
 })
+
+test_that("primary_isoform_tags reads a '~' path", {
+  home_dir <- path.expand("~")
+  d <- tempfile(tmpdir = home_dir, pattern = ".mngsp_test_tags"); dir.create(d); on.exit(unlink(d, recursive = TRUE))
+  gtf <- file.path(d, "a.gtf")
+  writeLines("1\tensembl\ttranscript\t1\t100\t.\t+\t.\tgene_id \"G1\"; transcript_id \"T1\"; tag \"Ensembl_canonical\";", gtf)
+  tilde <- sub(paste0("^", home_dir), "~", gtf)
+  expect_equal(primary_isoform_tags(tilde)$id, "T1")
+})

@@ -16,6 +16,7 @@
 #' @export
 primary_isoform_tags <- function(annotation) {
   stopifnot(is.character(annotation), length(annotation) == 1, file.exists(annotation))
+  annotation <- path.expand(annotation)  # shQuote() below stops the shell from expanding "~"
   pattern <- "MANE_Select|MANE Select|Ensembl_canonical|RefSeq Select"
   gz <- grepl("\\.gz$", annotation)
   lines <- if (nzchar(Sys.which(if (gz) "zgrep" else "grep"))) {
