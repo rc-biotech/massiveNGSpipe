@@ -69,7 +69,7 @@ get_symbols <- function(txdb, path = file.path(dirname(ORFik:::getGtfPathFromTxd
                  ensembl_tx_name)]
   dt[, uniprot_id := genes$uniprot_id[match(ensembl_gene_id, genes$gene_id)]]
   dt[, symbol_source := genes$source[match(ensembl_gene_id, genes$gene_id)]]
-  if ("existing" %in% tried) dt <- symbols_keep_existing_rows(dt, path)
+  if ("existing" %in% tried) dt <- symbols_keep_existing_order(symbols_keep_existing_rows(dt, path), path)
   coverage <- symbol_coverage_report(genes, biotype, tried, accept_coverage)
   final <- coverage[biotype == "ALL", pct_named]
   if (final < 100 * warn_coverage)
@@ -212,6 +212,20 @@ symbol_coverage_report <- function(genes, biotype, tried, accept_coverage) {
   rbind(one(g, "ALL"), rbindlist(lapply(split(g, g$biotype), function(d) one(d, d$biotype[1]))))[
     , `:=`(sources_tried = paste(tried, collapse = ";"), accept_coverage = accept_coverage,
            date = format(Sys.time(), "%Y-%m-%d %H:%M"))][]
+}
+
+#' Rebuild keeps the row order of the existing table
+#' @noRd
+symbols_keep_existing_order <- function(dt, path) {
+  # Row order is data: the first row of a gene is the app's default isoform (RiboCrypt gene list), e.g. the
+  # canonical one in the human table. Genes and transcripts of the existing table keep its order; new transcripts
+  # follow their gene's old rows, new genes come last (both in txdb order).
+  if (!file.exists(path)) return(dt)
+  old <- fst::read_fst(path, as.data.table = TRUE)
+  if (!all(c("ensembl_gene_id", "ensembl_tx_name") %in% names(old)) || !nrow(old)) return(dt)
+  gene_rank <- match(dt$ensembl_gene_id, unique(old$ensembl_gene_id))
+  tx_rank <- match(dt$ensembl_tx_name, old$ensembl_tx_name)
+  dt[order(is.na(gene_rank), gene_rank, is.na(tx_rank), tx_rank, seq_len(nrow(dt)))]
 }
 
 #' Transcripts named by the existing table keep its exact row (name, uniprot_id, original symbol_source)

@@ -83,3 +83,23 @@ test_that("rebuild keeps the existing rows exactly (uniprot, original source)", 
   expect_identical(c(x$external_gene_name, x$uniprot_id, x$symbol_source), c("OLD", "P1", "biomart"))
   expect_identical(r$table[ensembl_gene_id == sprintf("ENSG%011d", 10)]$symbol_source, "gtf")
 })
+
+test_that("rebuild keeps the row order of the existing table (first row per gene = app default isoform)", {
+  two <- function(id, start, txs) {  # one gene, several transcripts, txdb order = tx order given
+    attr <- paste0('gene_id "', id, '"; gene_biotype "protein_coding";')
+    c(paste0("chr1\tsrc\tgene\t", start, "\t", start + 999, "\t.\t+\t.\t", attr),
+      unlist(lapply(seq_along(txs), function(k) {
+        s <- start + 10 * (k - 1)
+        c(paste0("chr1\tsrc\ttranscript\t", s, "\t", start + 999, "\t.\t+\t.\t", attr, ' transcript_id "', txs[k], '";'),
+          paste0("chr1\tsrc\texon\t", s, "\t", start + 999, "\t.\t+\t.\t", attr, ' transcript_id "', txs[k], '";'))
+      })))
+  }
+  lo <- make_ref(c(two("G1", 1000, c("T1a", "T1b", "T1c")), two("G2", 5000, c("T2a", "T2b")), two("G3", 9000, "T3a")))
+  p <- file.path(lo$dir, "gene_symbol_tx_table.fst")
+  # existing table: G2 before G1, canonical T1b first, T1c and G3 unknown
+  fst::write_fst(data.table::data.table(ensembl_gene_id = c("G2", "G2", "G1", "G1"), external_gene_name = c("B", "B", "A", "A"),
+    ensembl_tx_name = c("T2b", "T2a", "T1b", "T1a"), uniprot_id = NA_character_, symbol_source = "biomart"), p)
+  r <- suppressWarnings(get_symbols(lo$db, p, org = "Homo sapiens", force = TRUE, sources = "existing", write = FALSE))
+  expect_identical(r$table$ensembl_tx_name, c("T2b", "T2a", "T1b", "T1a", "T1c", "T3a"))
+  expect_identical(r$table$external_gene_name, c("B", "B", "A", "A", "A", NA))
+})
