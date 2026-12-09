@@ -20,7 +20,8 @@ pipeline_collection_master(
   extend_metadata = TRUE,
   max_removed = 0,
   force_metadata = FALSE,
-  done_samples_experiments = NULL
+  done_samples_experiments = NULL,
+  allow_removed = Sys.getenv("MNGSP_ALLOW_REMOVED")
 )
 }
 \arguments{
@@ -49,6 +50,9 @@ disappear without \code{force}.}
 
 \item{done_samples_experiments}{named character (organism names) of experiments for metadata_done_samples.csv, default
 NULL = every pcounts-flagged experiment of the project (previous behaviour).}
+
+\item{allow_removed}{Run ids allowed to leave metadata_done_samples.csv (not counted toward
+\code{max_removed}), see \code{\link{update_done_samples_metadata}}. Default: env MNGSP_ALLOW_REMOVED.}
 }
 \value{
 invisible(NULL)

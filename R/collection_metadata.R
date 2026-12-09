@@ -7,7 +7,8 @@
 #' cannot shrink it.\cr
 #' Safety: the file is written atomically (temporary file + rename), the previous version is
 #' kept in \code{<config$project>/metadata_backups/}, and an update that would remove more than
-#' \code{max_removed} samples stops unless \code{force = TRUE} (removed runs are listed).
+#' \code{max_removed} samples stops unless \code{force = TRUE} (removed runs are listed). Runs named
+#' in \code{allow_removed} may always disappear and do not count toward \code{max_removed}.
 #' Afterwards every run of the project's \code{all_samples-*} collections must be present
 #' (RiboCrypt's megabrowser needs metadata for every megafst column).
 #' @inheritParams pipeline_merge_org
@@ -15,6 +16,11 @@
 #'  \code{step_is_done_pipelines(config, "pcounts", pipelines)}
 #' @param max_removed integer, default 0. Number of previously listed samples allowed to
 #'  disappear without \code{force}.
+#' @param allow_removed character, default \code{Sys.getenv("MNGSP_ALLOW_REMOVED")}. Explicit allow-list of
+#'  Run ids that may be removed (e.g. runs set to KEEP = FALSE): either Run ids (a vector, or one
+#'  comma/space separated string) or the path of a file with one Run id per line (or a csv with a
+#'  "Run" column). Allow-listed runs do not count toward \code{max_removed}; any other removed run
+#'  is still checked against \code{max_removed}. Empty (default): no allow-list.
 #' @param force logical, default FALSE. Write even if more than \code{max_removed} samples are removed.
 #' @param check_collections logical, default TRUE. Stop if a collection run is missing.
 #' @param BPPARAM parallel parameters for reading experiments
@@ -26,7 +32,9 @@ update_done_samples_metadata <- function(config, pipelines = pipeline_init_all(c
                                                                                 verbose_load_annotation = FALSE),
                                          done_experiments = step_is_done_pipelines(config, "pcounts", pipelines),
                                          max_removed = 0, force = FALSE, check_collections = TRUE,
-                                         BPPARAM = SerialParam()) {
+                                         BPPARAM = SerialParam(),
+                                         allow_removed = Sys.getenv("MNGSP_ALLOW_REMOVED")) {
+  allow_removed <- parse_allow_removed(allow_removed)
   stopifnot(length(done_experiments) > 0)
   path <- done_samples_metadata_path(config)
   message("- Done samples metadata (", length(done_experiments), " done experiments): ", path)
@@ -58,9 +66,15 @@ update_done_samples_metadata <- function(config, pipelines = pipeline_init_all(c
     if (length(removed)) {
       message(length(removed), " previously listed samples are no longer done: ",
               paste(head(removed, 50), collapse = ", "), if (length(removed) > 50) ", ...")
-      if (length(removed) > max_removed && !force)
-        stop("Refusing to remove ", length(removed), " samples from ", path,
-             " (max_removed = ", max_removed, "). Check the flags, or use force = TRUE.")
+      unlisted <- setdiff(removed, allow_removed)
+      if (length(allow_removed))
+        message(length(removed) - length(unlisted), " of them allow-listed (allow_removed, ",
+                length(allow_removed), " runs)")
+      if (length(unlisted) > max_removed && !force)
+        stop("Refusing to remove ", length(unlisted), " samples from ", path,
+             " (max_removed = ", max_removed, if (length(allow_removed)) ", not allow-listed: " else "",
+             if (length(allow_removed)) paste(head(unlisted, 50), collapse = ", ") else "",
+             "). Check the flags, or use force = TRUE.")
     }
     message(length(setdiff(dt_complete$Run, old$Run)), " new samples")
   }
@@ -69,6 +83,22 @@ update_done_samples_metadata <- function(config, pipelines = pipeline_init_all(c
   if (check_collections)
     check_collection_runs_in_metadata(config, dt_complete$Run, libtype, unique(names(done_experiments)))
   return(invisible(dt_complete))
+}
+
+# Run ids of allow_removed: a vector of ids, one comma/space separated string, or a file path
+# (one id per line, or a csv with a "Run" column). NULL/NA/"" -> character(0).
+parse_allow_removed <- function(x) {
+  x <- as.character(x)
+  x <- x[!is.na(x) & nzchar(trimws(x))]
+  if (!length(x)) return(character(0))
+  if (length(x) == 1 && file.exists(x)) {
+    lines <- readLines(x, warn = FALSE)
+    if (length(lines) && grepl("(^|,)\"?Run\"?(,|$)", lines[1])) {
+      x <- fread(x, select = "Run", colClasses = "character")$Run
+    } else x <- lines
+  }
+  x <- trimws(unlist(strsplit(x, "[,;[:space:]]+")))
+  unique(x[nzchar(x)])
 }
 
 #' Extend done-samples metadata with cell line annotation

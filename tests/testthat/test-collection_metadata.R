@@ -73,3 +73,42 @@ test_that("done samples metadata cannot silently shrink and must cover collectio
   collection_runs <- c("R1", "R7")
   expect_error(run(c("P1", "P2")), "collection runs lack done-samples metadata")
 })
+
+test_that("allow_removed lets exactly the listed runs leave the done samples metadata", {
+  config <- metadata_fixture_config()
+  studies <- list(P1 = c("R1", "R2"), P2 = c("R3", "R4"), P3 = c("R5", "R6"))
+  local_mocked_bindings(
+    read.experiment = function(x, ...) structure(list(runs = studies[[x]]), class = "fake_exp"),
+    libraryTypes = function(df, ...) "RNA", .package = "massiveNGSpipe")
+  local_mocked_bindings(runIDs = function(df) df$runs, .package = "ORFik")
+  run <- function(done, ...) suppressMessages(update_done_samples_metadata(
+    config, pipelines = NULL, check_collections = FALSE,
+    done_experiments = setNames(done, rep("Homo sapiens", length(done))), ...))
+  path <- file.path(config$project, "metadata_done_samples.csv")
+  withr::local_envvar(MNGSP_ALLOW_REMOVED = NA)
+  run(c("P1", "P2", "P3"))
+  # default unchanged: no allow-list -> refuse
+  expect_error(run(c("P1", "P2")), "Refusing to remove 2 samples")
+  # partial allow-list: the unlisted run still counts and is named
+  expect_error(run(c("P1", "P2"), allow_removed = "R5"), "Refusing to remove 1 samples.*not allow-listed: R6")
+  expect_identical(fread(path)$Run, paste0("R", 1:6))
+  # allow-listed runs do not use up max_removed
+  studies$P2 <- "R3"
+  expect_error(run(c("P1", "P2"), allow_removed = c("R5", "R6")), "Refusing to remove 1 samples")
+  run(c("P1", "P2"), allow_removed = c("R5", "R6"), max_removed = 1)
+  expect_identical(fread(path)$Run, paste0("R", 1:3))
+  # env var (comma separated) and file forms
+  studies$P2 <- c("R3", "R4"); run(c("P1", "P2", "P3"), force = TRUE)
+  withr::local_envvar(MNGSP_ALLOW_REMOVED = "R5, R6")
+  run(c("P1", "P2"))
+  expect_identical(fread(path)$Run, paste0("R", 1:4))
+  withr::local_envvar(MNGSP_ALLOW_REMOVED = NA)
+  f <- tempfile(fileext = ".txt"); writeLines(c("R3", "R4"), f)
+  studies$P2 <- character(0); run(c("P1", "P2"), allow_removed = f)
+  expect_identical(fread(path)$Run, paste0("R", 1:2))
+  expect_identical(parse_allow_removed(""), character(0))
+  expect_identical(parse_allow_removed(NULL), character(0))
+  fc <- tempfile(fileext = ".csv"); fwrite(data.table(Run = c("A1", "A2"), x = 1), fc)
+  expect_identical(parse_allow_removed(fc), c("A1", "A2"))
+  expect_identical(parse_allow_removed("A1;A2 A3,A1"), c("A1", "A2", "A3"))
+})

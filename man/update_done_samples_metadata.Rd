@@ -12,7 +12,8 @@ update_done_samples_metadata(
   max_removed = 0,
   force = FALSE,
   check_collections = TRUE,
-  BPPARAM = SerialParam()
+  BPPARAM = SerialParam(),
+  allow_removed = Sys.getenv("MNGSP_ALLOW_REMOVED")
 )
 }
 \arguments{
@@ -32,6 +33,12 @@ disappear without \code{force}.}
 \item{check_collections}{logical, default TRUE. Stop if a collection run is missing.}
 
 \item{BPPARAM}{parallel parameters for reading experiments}
+
+\item{allow_removed}{character, default \code{Sys.getenv("MNGSP_ALLOW_REMOVED")}. Explicit allow-list of
+Run ids that may be removed (e.g. runs set to KEEP = FALSE): either Run ids (a vector, or one
+comma/space separated string) or the path of a file with one Run id per line (or a csv with a
+"Run" column). Allow-listed runs do not count toward \code{max_removed}; any other removed run
+is still checked against \code{max_removed}. Empty (default): no allow-list.}
 }
 \value{
 the written data.table, invisibly
@@ -44,7 +51,8 @@ project, never from the subset a caller is processing, so running a subset of or
 cannot shrink it.\cr
 Safety: the file is written atomically (temporary file + rename), the previous version is
 kept in \code{<config$project>/metadata_backups/}, and an update that would remove more than
-\code{max_removed} samples stops unless \code{force = TRUE} (removed runs are listed).
+\code{max_removed} samples stops unless \code{force = TRUE} (removed runs are listed). Runs named
+in \code{allow_removed} may always disappear and do not count toward \code{max_removed}.
 Afterwards every run of the project's \code{all_samples-*} collections must be present
 (RiboCrypt's megabrowser needs metadata for every megafst column).
 }

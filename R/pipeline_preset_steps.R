@@ -234,6 +234,8 @@ pipe_counts <- function(pipelines, config) {
 #' @param path_suffix character, default "". Add suffix to saved collection name, like a date to seperate version.
 #' @param extend_metadata logical, default TRUE. Also update metadata_done_samples_extended.csv.
 #' @param force_metadata logical, default FALSE. Passed as \code{force} to update_done_samples_metadata.
+#' @param allow_removed Run ids allowed to leave metadata_done_samples.csv (not counted toward
+#'  \code{max_removed}), see \code{\link{update_done_samples_metadata}}. Default: env MNGSP_ALLOW_REMOVED.
 #' @param done_samples_experiments named character (organism names) of experiments for metadata_done_samples.csv, default
 #' NULL = every pcounts-flagged experiment of the project (previous behaviour).
 #' @return invisible(NULL)
@@ -248,7 +250,8 @@ pipeline_collection_master <- function(config, pipelines = pipeline_init_all(con
                                                                                exportglobals = FALSE, progressbar = TRUE,
                                                                                log = FALSE, force.GC = FALSE, fallback = T),
                                     extend_metadata = TRUE, max_removed = 0, force_metadata = FALSE,
-                                    done_samples_experiments = NULL) {
+                                    done_samples_experiments = NULL,
+                                    allow_removed = Sys.getenv("MNGSP_ALLOW_REMOVED")) {
   message("- Collection of all samples of all organism")
   done_organisms <- unique(done_organisms)
   stopifnot(length(names(done_experiments)) > 0)
@@ -295,7 +298,8 @@ pipeline_collection_master <- function(config, pipelines = pipeline_init_all(con
   # from the collections (Release 4, 2026-11-10: 48 studies held back after QC).
   all_done <- if (is.null(done_samples_experiments)) step_is_done_pipelines(config, "pcounts", pipelines) else done_samples_experiments
   dt_complete <- update_done_samples_metadata(config, pipelines, done_experiments = all_done,
-                                              max_removed = max_removed, force = force_metadata)
+                                              max_removed = max_removed, force = force_metadata,
+                                              allow_removed = allow_removed)
   if (extend_metadata) {
     tryCatch(extend_done_samples_metadata(config),
              error = function(e) warning("Extended metadata not updated: ", conditionMessage(e)))
