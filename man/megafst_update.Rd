@@ -20,7 +20,8 @@ megafst_update(
   keep_free_gb = 32,
   timeout_minutes = 120,
   BPPARAM = BiocParallel::MulticoreParam(4, exportglobals = FALSE, log = FALSE),
-  bp2 = 5
+  bp2 = 5,
+  seed_dir = FALSE
 )
 }
 \arguments{
@@ -47,6 +48,16 @@ megafst_update(
 \item{adopt_existing}{logical, if no manifest exists but the live pages hold a subset of these
 libraries with the same layout, use them as the baseline instead of rebuilding (missing libraries
 are appended, those whose covRle is newer than the pages are replaced). Avoids a full rebuild when first enabling caching.}
+
+\item{seed_dir}{FALSE (default), NULL or character: megafst directory whose pages may seed a full rebuild (NULL: the
+existing pages of \code{output_dir}). Off by default: measured 2026-12-04 on C. elegans (361 libraries, 106 pages),
+copying dense page columns was ~4x slower per library than the C++ run-length writer from covRle (seeded 2.9 min vs
+1.7 min full, values identical); it only pays off when covRle files are slow to read or no longer exist. A full rebuild (no manifest, compaction, side-by-side build) then copies the
+columns of libraries whose covRle signature (path, mtime, size, ctime, inode) is unchanged since the seed was
+written straight from the seed pages (read page columns, write the new page) and computes only new and changed
+libraries from covRle. Removed and tombstoned libraries are dropped. The seed must have the same page layout;
+otherwise (and with \code{force = TRUE}) every library is read from covRle. Column order of
+a seeded build: seeded libraries first, then computed ones (readers select columns by Run).}
 }
 \value{
 list(plan, output_dir), invisibly

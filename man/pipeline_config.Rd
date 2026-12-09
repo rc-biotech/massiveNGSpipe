@@ -294,7 +294,7 @@ Set only to TRUE for mode local, if you have backups!}
 If TRUE deletes the trimmed fasta files.}
 
 \item{delete_collapsed_files}{logical, default: FALSE. Collapsed fasta files
-(trim/SINGLE/collapsed_trimmed_<Run>.fasta.gz) are kept in all modes (Håkon 2026-12-08).
+(trim/SINGLE/collapsed_trimmed_\if{html}{\out{<Run>}}.fasta.gz) are kept in all modes (Håkon 2026-12-08).
 If TRUE deletes the collapsed fasta files after alignment.}
 
 \item{keep_contaminants}{logical, default FALSE. Do not keep contaminant aligned reads,

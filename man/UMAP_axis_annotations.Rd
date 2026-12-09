@@ -10,7 +10,8 @@ UMAP_axis_annotations(
   modules = umap_marker_modules(),
   min_study_samples = 3,
   weak = 0.2,
-  min_gene_fraction = 0.5
+  min_gene_fraction = 0.5,
+  out_dir = file.path(refFolder(df_all), "UMAP")
 )
 }
 \arguments{
@@ -25,6 +26,8 @@ UMAP_axis_annotations(
 \item{weak}{absolute correlation below which an association is marked weak}
 
 \item{min_gene_fraction}{minimum fraction of module genes present in the counts}
+
+\item{out_dir}{character, folder of the embeddings and of the axis tables (default \code{<refFolder>/UMAP})}
 }
 \value{
 invisible data.table of all associations

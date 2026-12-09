@@ -14,7 +14,8 @@ pipeline_merge_org(
   suffix = "",
   out_dir_base = config$config["bam"],
   exclude_inhibitors = NULL,
-  parallel_mappers = TRUE
+  parallel_mappers = TRUE,
+  merge_filter = NULL
 )
 }
 \arguments{
@@ -42,6 +43,13 @@ appears as one input file and does not by itself enumerate its constituent runs.
 \item{parallel_mappers}{logical, default TRUE. Merge and convert the all- and unique-mapper tracks in parallel
 (forked processes; about twice the peak memory of one branch) and run bigWig, both strands and the count-table
 regions concurrently. FALSE gives the sequential order; the output files are identical.}
+
+\item{merge_filter}{NULL (default: today's mergeLibs call) or a list opting an over-cap RNA master into the
+ORFik fold rescue, e.g. \code{list(filter_method = "fold", remove_softclips = TRUE, fold_engine = "units",
+ scratch = "/home/rstudio/livemount/ssd/tmp/<job>")}. Applied only when \code{libtype_to_merge == "RNA"} and the
+summed input rows of a mapper branch exceed \code{2^31 - 2}; otherwise ignored (with a message), so Ribo-seq,
+disome, SSU and RNA masters under the cap keep the default call. \code{scratch} becomes filter_tmpdir
+(per mapper subfolder); the master folder is the fallback scratch.}
 
 \item{path_suffix}{character, default "". Add suffix to saved experiment name,
 like a date to seperate version.}

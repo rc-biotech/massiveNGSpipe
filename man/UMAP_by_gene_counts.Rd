@@ -17,7 +17,8 @@ UMAP_by_gene_counts(
   seed = 1L,
   threads = 8,
   force = FALSE,
-  n_components = 2L
+  n_components = 2L,
+  out_dir = NULL
 )
 }
 \arguments{
@@ -45,6 +46,10 @@ UMAP_by_gene_counts(
 an independent fit from the same counts. Values other than 2 are saved
 separately (for example \code{UMAP_by_gene_counts_6d.fst}). UMAP axes from
 independent embeddings are not interchangeable.}
+
+\item{out_dir}{character or NULL, output directory (default \code{<refFolder>/UMAP}, read by the app). Side-by-side
+builds write to their own folder (e.g. \code{<build resFolder>/UMAP}), installed into the reference at the swap.
+With several organisms, a vector of the same length (one directory per organism).}
 }
 \value{
 invisible(NULL), files are written
