@@ -3,7 +3,8 @@
 #' Sample labels (ORFik \code{bamVarName()}, e.g. RFP_IFNa_f4h_r1) come from the metadata via
 #' \code{cleanup_metadata_for_exp()} (stage = CELL_LINE_TISSUE, condition = CONDITION_GENE,
 #' fraction = FRACTION_TIMEPOINT_BATCH (+ INHIBITOR), rep = REPLICATE). They are stored in the experiment CSV and
-#' in label-keyed products: study count tables (\code{QC_STATS/countTable_<region>.qs}, column names and colData)
+#' in label-keyed products: study count tables (\code{QC_STATS/countTable_<region>.qs}, column names and colData;
+#' a legacy \code{.rds} next to a \code{.qs} is retired: moved to the backup, not relabelled)
 #' and the frame QC table (\code{QC_STATS/Ribo_frames_all.csv} / \code{Ribo_frames_badzero.csv}), for both mapper
 #' branches. Library files, covRle, bigWig, megafst and RiboCrypt metadata are keyed by Run and unaffected.\cr
 #' This recomputes the labels from the curated metadata exactly as \code{pipeline_create_experiment()} does and,
@@ -67,7 +68,7 @@ refresh_study_labels <- function(exp, config, metadata = fread(config$complete_m
     if (!dir.exists(q)) next
     bdir <- file.path(backup_dir, if (unique_mode) "unique_mappers" else "all_mappers")
     dir.create(bdir, showWarnings = FALSE)
-    for (f in list.files(q, "^countTable_.*\\.(qs|rds)$", full.names = TRUE)) {
+    for (f in retire_legacy_counttable_rds(list.files(q, "^countTable_.*\\.(qs|rds)$", full.names = TRUE), bdir)) {
       file.copy(f, bdir)
       se <- ORFik:::read_RDSQS(f)
       i <- match(colnames(se), old_lab)
@@ -115,6 +116,21 @@ relabel_experiment_csv <- function(exp_file, runs, new) {
 #' @param new_lab,sample_new full and replicate-free labels per experiment sample
 #' @param new data.table(stage, rep, condition, fraction) per experiment sample
 #' @noRd
+# countTable .rds is retired (Håkon 2026-12-09): products write countTable_<region>.qs, and ORFik reads the .qs
+# first. A .rds next to a .qs is a stale legacy copy (old counts), so relabelling must not rewrite it, which would
+# make it look newer. Move such a .rds into bdir (the relabel backup) and return the files left to process.
+retire_legacy_counttable_rds <- function(files, bdir, dry_run = FALSE) {
+  legacy <- grepl("\\.rds$", files) & file.exists(sub("\\.rds$", ".qs", files))
+  if (any(legacy) && !dry_run) {
+    dir.create(bdir, recursive = TRUE, showWarnings = FALSE)
+    for (f in files[legacy]) {
+      if (!file.copy(f, bdir, overwrite = TRUE) || !file.remove(f)) stop("Could not move legacy ", f, " to ", bdir)
+      message("Retired legacy count table (a .qs exists): ", f, " -> ", bdir)
+    }
+  }
+  files[!legacy]
+}
+
 rename_se_samples <- function(se, i, new_lab, sample_new, new) {
   colnames(se) <- new_lab[i]
   cd <- SummarizedExperiment::colData(se)
@@ -159,7 +175,9 @@ repair_counttable_labels <- function(exp, config, mapping = NULL, exp_dir = ORFi
   for (unique_mode in c(FALSE, TRUE)) {
     d <- df; uniqueMappers(d) <- unique_mode; q <- QCfolder(d)
     if (!dir.exists(q)) next
-    for (f in list.files(q, "^countTable_.*\\.(qs|rds)$", full.names = TRUE)) {
+    files <- retire_legacy_counttable_rds(list.files(q, "^countTable_.*\\.(qs|rds)$", full.names = TRUE),
+                                          file.path(backup_dir, if (unique_mode) "unique_mappers" else "all_mappers"), dry_run)
+    for (f in files) {
       se <- ORFik:::read_RDSQS(f); cn <- colnames(se)
       if (setequal(cn, lab) && !anyDuplicated(cn)) next
       run <- runs[match(cn, lab)]; method <- ifelse(is.na(run), NA_character_, "current_label")

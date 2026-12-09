@@ -30,7 +30,8 @@ data.table of label changes (Run, old, new), invisibly when applied
 Sample labels (ORFik \code{bamVarName()}, e.g. RFP_IFNa_f4h_r1) come from the metadata via
 \code{cleanup_metadata_for_exp()} (stage = CELL_LINE_TISSUE, condition = CONDITION_GENE,
 fraction = FRACTION_TIMEPOINT_BATCH (+ INHIBITOR), rep = REPLICATE). They are stored in the experiment CSV and
-in label-keyed products: study count tables (\code{QC_STATS/countTable_<region>.qs}, column names and colData)
+in label-keyed products: study count tables (\code{QC_STATS/countTable_<region>.qs}, column names and colData;
+a legacy \code{.rds} next to a \code{.qs} is retired: moved to the backup, not relabelled)
 and the frame QC table (\code{QC_STATS/Ribo_frames_all.csv} / \code{Ribo_frames_badzero.csv}), for both mapper
 branches. Library files, covRle, bigWig, megafst and RiboCrypt metadata are keyed by Run and unaffected.\cr
 This recomputes the labels from the curated metadata exactly as \code{pipeline_create_experiment()} does and,
