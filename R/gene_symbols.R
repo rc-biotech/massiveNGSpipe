@@ -29,6 +29,9 @@
 #' @param accept_coverage numeric 0-1, stop querying sources at this fraction of named genes.
 #' @param warn_coverage numeric 0-1, warn below this final fraction.
 #' @param write logical, write table and report (FALSE: return them only).
+#' Row order: per gene the canonical transcript comes first (GTF tag MANE_Select > Ensembl_canonical >
+#'  \code{primary_isoforms.csv} next to \code{path} > existing table order), as the first row of a gene is the
+#'  default isoform in RiboCrypt.
 #' @return invisible list(table, coverage), or NULL when \code{path} exists and \code{force = FALSE}
 #' @import fst biomartr
 #' @export
@@ -70,6 +73,7 @@ get_symbols <- function(txdb, path = file.path(dirname(ORFik:::getGtfPathFromTxd
   dt[, uniprot_id := genes$uniprot_id[match(ensembl_gene_id, genes$gene_id)]]
   dt[, symbol_source := genes$source[match(ensembl_gene_id, genes$gene_id)]]
   if ("existing" %in% tried) dt <- symbols_keep_existing_order(symbols_keep_existing_rows(dt, path), path)
+  dt <- symbols_canonical_first(dt, gtf, file.path(dirname(path), "primary_isoforms.csv"))
   coverage <- symbol_coverage_report(genes, biotype, tried, accept_coverage)
   final <- coverage[biotype == "ALL", pct_named]
   if (final < 100 * warn_coverage)
@@ -218,7 +222,8 @@ symbol_coverage_report <- function(genes, biotype, tried, accept_coverage) {
 #' @noRd
 symbols_keep_existing_order <- function(dt, path) {
   # Row order is data: the first row of a gene is the app's default isoform (RiboCrypt gene list), e.g. the
-  # canonical one in the human table. Genes and transcripts of the existing table keep its order; new transcripts
+  # canonical one in the human table (symbols_canonical_first() then moves the canonical transcript first; this order
+  # is the tie-break). Genes and transcripts of the existing table keep its order; new transcripts
   # follow their gene's old rows, new genes come last (both in txdb order).
   if (!file.exists(path)) return(dt)
   old <- fst::read_fst(path, as.data.table = TRUE)
@@ -226,6 +231,43 @@ symbols_keep_existing_order <- function(dt, path) {
   gene_rank <- match(dt$ensembl_gene_id, unique(old$ensembl_gene_id))
   tx_rank <- match(dt$ensembl_tx_name, old$ensembl_tx_name)
   dt[order(is.na(gene_rank), gene_rank, is.na(tx_rank), tx_rank, seq_len(nrow(dt)))]
+}
+
+#' Canonical transcript first per gene (the app's default isoform)
+#'
+#' The first row of a gene is the default isoform of the RiboCrypt gene list. Per gene the canonical transcript is
+#' moved to the front, chosen by GTF tag MANE_Select > tag Ensembl_canonical > the pick in the species'
+#' \code{primary_isoforms.csv} > existing order. Rows are only reordered: genes keep the order of their first row,
+#' the other transcripts of a gene keep their order (a gene's rows become contiguous).
+#' @param dt data.table with ensembl_gene_id, ensembl_tx_name (a gene_symbol_tx_table)
+#' @param annotation_file GTF / GFF3 with the tags (NA or missing file: no tags)
+#' @param primary_file primary_isoforms.csv (gene_id, tx_name), or NA / missing file
+#' @return dt reordered; attribute "canonical_source": per gene the rule used (mane, ensembl_canonical,
+#'  primary_isoforms, none)
+#' @noRd
+symbols_canonical_first <- function(dt, annotation_file = NA_character_, primary_file = NA_character_) {
+  dt <- as.data.table(dt)
+  if (!nrow(dt)) return(dt)
+  ok <- function(f) length(f) == 1 && !is.na(f) && file.exists(f)
+  tags <- if (ok(annotation_file)) tryCatch(primary_isoform_tags(annotation_file), error = function(e) NULL)
+  prim <- if (ok(primary_file)) tryCatch(fread(primary_file, select = c("gene_id", "tx_name"), colClasses = "character"),
+                                         error = function(e) NULL)
+  tx <- dt$ensembl_tx_name
+  prio <- rep(4L, nrow(dt))
+  if (!is.null(prim) && nrow(prim)) prio[tx %in% prim$tx_name] <- 3L
+  if (!is.null(tags) && nrow(tags)) {
+    prio[tx %in% tags[ensembl_canonical == TRUE, id]] <- 2L
+    prio[tx %in% tags[mane == TRUE, id]] <- 1L
+  }
+  row <- seq_len(nrow(dt))
+  gene_rank <- match(dt$ensembl_gene_id, unique(dt$ensembl_gene_id))
+  # best row per gene: lowest priority, ties by existing order
+  best <- data.table(g = gene_rank, p = prio, r = row)[order(g, p, r)][!duplicated(g)]
+  first <- row %in% best$r
+  src <- c("mane", "ensembl_canonical", "primary_isoforms", "none")[best$p[order(best$g)]]
+  res <- dt[order(gene_rank, !first, row)]
+  setattr(res, "canonical_source", src)
+  res
 }
 
 #' Transcripts named by the existing table keep its exact row (name, uniprot_id, original symbol_source)
