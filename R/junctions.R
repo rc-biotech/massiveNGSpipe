@@ -100,7 +100,7 @@ junction_add_type <- function(x, sites = NULL) {
 junction_find_sj <- function(study_dir, run, bam = NULL, max_delta_hours = 24) {
   dirs <- list.dirs(file.path(study_dir, "aligned"), recursive = FALSE)
   dirs <- dirs[grepl("^LOGS", basename(dirs))]
-  cand <- unlist(lapply(dirs, list.files, pattern = paste0("(^|_)", run, "_SJ\\.out\\.tab$"), full.names = TRUE))
+  cand <- unlist(lapply(dirs, list.files, pattern = paste0("(^|_)", run, "(_[12])?_SJ\\.out\\.tab$"), full.names = TRUE))
   if (!length(cand)) return(NA_character_)
   mt <- file.mtime(cand)
   if (is.null(bam)) bam <- junction_find_bam(study_dir, run)

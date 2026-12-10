@@ -67,3 +67,12 @@ test_that("n_studies is 1 within a study and summed across studies", {
   co <- junction_merge(list(s1, s2), sum_studies = TRUE)
   expect_equal(c(co$n_studies, co$n_libraries, co$unique_reads), c(2L, 3L, 6L))
 })
+
+test_that("paired-end SJ files (<Run>_1_SJ.out.tab) are found", {
+  d <- withr::local_tempdir()
+  dir.create(file.path(d, "aligned", "LOGS"), recursive = TRUE)
+  f <- file.path(d, "aligned", "LOGS", "collapsed_trimmed_ERR6391420_1_SJ.out.tab")
+  file.create(c(f, file.path(d, "aligned", "ERR6391420.bam")))
+  expect_equal(junction_find_sj(d, "ERR6391420"), f)
+  expect_true(is.na(junction_find_sj(d, "ERR639142")))
+})
