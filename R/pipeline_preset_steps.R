@@ -219,6 +219,7 @@ pipe_counts <- function(pipelines, config) {
       df_list <- lapply(experiments, function(e) read.experiment(e, validate = F,
                                                                  output.env = new.env()))
       pipeline_count_table_psites(df_list, config)
+      pipeline_junctions(df_list)  # optional (option massiveNGSpipe.junctions), never fails the step
     })
     report_failed_pipe(try, config, "counts", experiments[1])
   }
