@@ -376,6 +376,17 @@ add_step_to_pipeline <- function(config, short_name, FUN, group_name = name_of_f
   return(config)
 }
 
+# Clear dependent study flags and only the rewritten runs' sample markers.
+invalidate_pshift_dependents <- function(config, experiment, runs) {
+  steps <- names(config$flag)
+  pshift <- match("pshifted", steps)
+  if (is.na(pshift) || pshift == length(steps)) return(invisible(NULL))
+  downstream <- steps[seq_along(steps) > pshift]
+  remove_sample_flags(config, downstream, experiment, runs = runs)
+  for (step in downstream) remove_flag(config, step, experiment)
+  invisible(NULL)
+}
+
 #' Delete per-sample markers of steps (and their _unique variants) for experiments
 #' @param config pipeline config
 #' @param steps step ids

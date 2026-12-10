@@ -8,7 +8,8 @@ pshift_add_extra_lengths(
   exp,
   extra_lengths = c(22:24, 34:40),
   out_dir = NULL,
-  BPPARAM = BiocParallel::SerialParam()
+  BPPARAM = BiocParallel::SerialParam(),
+  config = NULL
 )
 }
 \arguments{
@@ -19,6 +20,8 @@ pshift_add_extra_lengths(
 \item{out_dir}{NULL (official pshifted folder) or a scratch directory}
 
 \item{BPPARAM}{BiocParallel parameters}
+
+\item{config}{pipeline config for the official output; NULL uses the default Ribo-seq project's flag paths}
 }
 \value{
 the added rows (sample, length, offset), invisibly
@@ -27,6 +30,6 @@ the added rows (sample, length, offset), invisibly
 Loads the study's current shift table (\code{shifting_table.rds}), extends it with
 \code{extend_shift_table()} and re-shifts all samples with the extended table (ORFik
 \code{shiftFootprintsByExperiment(shift.list = ...)}). With \code{out_dir} = NULL the official
-\code{pshifted/} folder of the experiment's current mapper mode is written (production; reset downstream flags
-from pshift afterwards via the normal pipeline); otherwise a scratch folder (trailing slash added).
+\code{pshifted/} folder of the experiment's current mapper mode is written and downstream flags are cleared;
+otherwise a scratch folder is written (trailing slash added).
 }

@@ -155,9 +155,8 @@ psite_reshift_app <- function(config, exp_names = reshift_app_exp_names(config),
       saveRDS(split_list, rv$current_table_path)
       saveRDS(TRUE, file.path(dirname(input$study), "manually_checked_shifts.rds"))
       check_verified_file()
-      steps_to_remove <- names(config$flag)[-seq(8)]
-      stopifnot(steps_to_remove[1] == "pshifted")
-      remove_flag_all_exp(config, steps = steps_to_remove, exps = isolate(rv$study))
+      # The P-shift pass clears sample markers for the runs it actually rewrites.
+      remove_flag_all_exp_from(config, "pshifted", exps = isolate(rv$study))
       showNotification(paste("Saved and reset flags for:", rv$study), type = "message")
     })
 

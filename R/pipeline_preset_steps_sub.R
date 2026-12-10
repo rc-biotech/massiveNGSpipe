@@ -1282,12 +1282,14 @@ pshift_sample_valid <- function(df_one_row) {
 #' @param accepted_lengths,allowed_hard12_species,BPPARAM,max_no_adapter_removed_pct
 #' passed straight through to \code{shiftFootprintsByExperimentSafe()}
 #' @param reuse_shifts_if_existing logical
+#' @param config pipeline config for invalidating dependent flags
 #' @return whatever \code{shiftFootprintsByExperimentSafe()} returns
 #' when there was anything to do; \code{1} (matching the no-op default
 #' elsewhere in this file) if every sample was already valid
 #' @noRd
 pshift_needed_subset <- function(df, accepted_lengths, allowed_hard12_species, BPPARAM,
-                                 max_no_adapter_removed_pct, reuse_shifts_if_existing) {
+                                 max_no_adapter_removed_pct, reuse_shifts_if_existing,
+                                 config = NULL) {
   recipe <- pshift_detection_recipe(accepted_lengths, allowed_hard12_species, max_no_adapter_removed_pct)
   needs <- !vapply(seq_len(nrow(df)), function(i)
     pshift_sample_valid(df[i, ]) && pshift_recipe_valid(df[i, ], recipe), logical(1))
@@ -1330,6 +1332,8 @@ pshift_needed_subset <- function(df, accepted_lengths, allowed_hard12_species, B
   # entry are auto-detected without annotation and fail ("asTX: not all references are present"): PRJNA317266,
   # PRJNA1047529 2026-10-16. Shift the files with known offsets and detect the rest in separate calls.
   known <- if (is.null(shifting_table)) rep(FALSE, nrow(df_subset)) else ofst_filepath(df_subset) %in% names(shifting_table)
+  # Clear flags before any writes so partial shifts remain invalidated on retry.
+  if (!is.null(config)) invalidate_pshift_dependents(config, name(df), runIDs(df_subset))
   if (any(known) && !all(known)) {
     message("- ", sum(known), " samples reuse known shifts, ", sum(!known), " are detected separately")
     res <- shiftFootprintsByExperimentSafe(df_subset[known, ], shifting_table, accepted_lengths,
@@ -1439,8 +1443,8 @@ pipeline_pshift <- function(df_list, config, accepted_lengths = config$accepted_
     res <- 1
     if (config$all_mappers) {
       res <- pshift_needed_subset(df, accepted_lengths, allowed_hard12_species, BPPARAM,
-                                  config$max_no_adapter_removed_pct, reuse_shifts_if_existing)
-      res <- pshift_extra_lengths_hook(df, res, extra_lengths, BPPARAM)
+                                  config$max_no_adapter_removed_pct, reuse_shifts_if_existing, config = config)
+      res <- pshift_extra_lengths_hook(df, res, extra_lengths, BPPARAM, config = config)
     }
 
     # KEEP THIS DESIGN (Håkon, 2026-11-17): unique-mapper offsets are ALWAYS copied from the all-mappers shifting table,
@@ -1454,7 +1458,7 @@ pipeline_pshift <- function(df_list, config, accepted_lengths = config$accepted_
       pshift_copy_all_shifts_to_unique(df, df_unique,
         recipe = pshift_detection_recipe(accepted_lengths, allowed_hard12_species, config$max_no_adapter_removed_pct))
       res <- pshift_needed_subset(df_unique, accepted_lengths, allowed_hard12_species, BPPARAM,
-                                  config$max_no_adapter_removed_pct, reuse_shifts_if_existing)
+                                  config$max_no_adapter_removed_pct, reuse_shifts_if_existing, config = config)
     }
 
     if(!inherits(res, "error")) {

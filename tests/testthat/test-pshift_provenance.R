@@ -129,8 +129,18 @@ test_that('extra-length production writer refreshes provenance, scratch writer d
     extend_shift_table=function(...)ext,libFolder=function(...)out,name=function(...)'test',
     pshift_record_applied_offsets=function(df){records<<-records+1L},save_pshifted_length_distributions=function(...)NULL)
   testthat::local_mocked_bindings(shiftFootprintsByExperiment=function(...)NULL,.package='ORFik')
-  pshift_add_extra_lengths('test',23L);expect_identical(records,1L)
-  pshift_add_extra_lengths('test',23L,out_dir=tempfile('scratch_'));expect_identical(records,1L)
+  config <- fake_config(preset = "Ribo-seq")
+  set_flag(config, "covrle", "test")
+  set_sample_flag(config, "covrle", "test", runIDs(df)[1])
+  pshift_add_extra_lengths('test',23L,out_dir=tempfile('scratch_'),config=config)
+  expect_identical(records,0L)
+  expect_true(step_is_done(config, "covrle", "test"))
+  expect_identical(samples_done(config, "covrle", "test"), runIDs(df)[1])
+
+  pshift_add_extra_lengths('test',23L,config=config)
+  expect_identical(records,1L)
+  expect_false(step_is_done(config, "covrle", "test"))
+  expect_length(samples_done(config, "covrle", "test"), 0L)
 })
 
 provenance_recipe <- function(lengths = c(27,28)) pshift_detection_recipe(lengths, character(), 80)

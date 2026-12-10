@@ -44,8 +44,9 @@ extend_shift_table <- function(df, shifting_table, extra_lengths = c(22:24, 34:4
 #' Loads the study's current shift table (\code{shifting_table.rds}), extends it with
 #' \code{extend_shift_table()} and re-shifts all samples with the extended table (ORFik
 #' \code{shiftFootprintsByExperiment(shift.list = ...)}). With \code{out_dir} = NULL the official
-#' \code{pshifted/} folder of the experiment's current mapper mode is written (production; reset downstream flags
-#' from pshift afterwards via the normal pipeline); otherwise a scratch folder (trailing slash added).
+#' \code{pshifted/} folder of the experiment's current mapper mode is written and downstream flags are cleared;
+#' otherwise a scratch folder is written (trailing slash added).
+#' @param config pipeline config for the official output; NULL uses the default Ribo-seq project's flag paths
 #' @param exp experiment name, or an ORFik experiment (keeps its \code{uniqueMappers} setting)
 #' @param extra_lengths read lengths to add when periodic
 #' @param out_dir NULL (official pshifted folder) or a scratch directory
@@ -53,7 +54,7 @@ extend_shift_table <- function(df, shifting_table, extra_lengths = c(22:24, 34:4
 #' @return the added rows (sample, length, offset), invisibly
 #' @export
 pshift_add_extra_lengths <- function(exp, extra_lengths = c(22:24, 34:40), out_dir = NULL,
-                                     BPPARAM = BiocParallel::SerialParam()) {
+                                     BPPARAM = BiocParallel::SerialParam(), config = NULL) {
   df <- if (is(exp, "experiment")) exp else read.experiment(exp, validate = FALSE, output.env = new.env())
   shifting_table <- shifts_load_safe(df, TRUE)
   if (is.null(shifting_table) || length(shifting_table) != nrow(df) ||
@@ -65,6 +66,13 @@ pshift_add_extra_lengths <- function(exp, extra_lengths = c(22:24, 34:40), out_d
   if (!NROW(added)) return(invisible(added))
   out <- if (is.null(out_dir)) paste0(sub("/+$", "", libFolder(df)), "/pshifted/") else paste0(sub("/+$", "", out_dir), "/")
   dir.create(out, recursive = TRUE, showWarnings = FALSE)
+  if (is.null(out_dir)) {
+    if (is.null(config)) {
+      project <- file.path(dirname(ORFik::config())[1], "NGS_pipeline")
+      config <- list(project = project, flag = pipeline_flags(project, preset = "Ribo-seq", create_dirs = FALSE))
+    }
+    invalidate_pshift_dependents(config, name(df), runIDs(df))
+  }
   ORFik::shiftFootprintsByExperiment(df, out.dir = out, output_format = "ofst", shift.list = ext,
                                      accepted.lengths = sort(unique(c(unlist(lapply(ext, `[[`, "fraction"))))),
                                      BPPARAM = BPPARAM)
@@ -81,8 +89,8 @@ pshift_add_extra_lengths <- function(exp, extra_lengths = c(22:24, 34:40), out_d
 #' (default NULL = unchanged behaviour). Additive: existing offsets are kept, samples only gain reads.
 #' A failure returns the error so the pshifted flag is not set and the step is retried.
 #' @noRd
-pshift_extra_lengths_hook <- function(df, res, extra_lengths, BPPARAM) {
+pshift_extra_lengths_hook <- function(df, res, extra_lengths, BPPARAM, config = NULL) {
   if (is.null(extra_lengths) || !length(extra_lengths) || inherits(res, "error")) return(res)
-  tryCatch({ pshift_add_extra_lengths(df, extra_lengths, BPPARAM = BPPARAM); res },
+  tryCatch({ pshift_add_extra_lengths(df, extra_lengths, BPPARAM = BPPARAM, config = config); res },
            error = function(e) { message(name(df), ": extra-length extension failed: ", conditionMessage(e)); e })
 }
