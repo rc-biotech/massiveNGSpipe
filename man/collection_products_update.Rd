@@ -11,6 +11,7 @@ collection_products_update(
   force = FALSE,
   dry_run = FALSE,
   adopt = FALSE,
+  restamp = TRUE,
   ...
 )
 }
@@ -28,6 +29,9 @@ collection_products_update(
 
 \item{adopt}{logical, for products whose outputs exist but have no manifest yet (built before the
 registry), write the manifest from the current inputs instead of rebuilding (status "adopted")}
+
+\item{restamp}{logical, when inputs were rewritten with unchanged content fingerprints, write their
+new size/mtime into the manifest (status "fresh", reason "restamped")}
 
 \item{...}{passed to \code{collection_product_context()} when \code{collection} is not a context}
 }

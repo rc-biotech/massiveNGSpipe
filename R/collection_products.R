@@ -10,6 +10,14 @@
 # directory, which are renamed over the outputs afterwards (atomic per file). One lock per product.
 # dry_run = TRUE only reports what is stale.
 #
+# Content fingerprints (Håkon 2026-12-10): shared tables that the pipeline rewrites all the time
+# (FINAL_LIST.csv, metadata_done_samples_extended_qc.csv) can be declared with content(ctx) ->
+# list(list(path, key_col, keys, cols)). The build records a digest of the rows key_col %in% keys over
+# cols. When such a file's size/mtime changed, the digest is recomputed (only then); unchanged ->
+# the product stays fresh and its manifest is re-stamped with the new size/mtime (so readers, e.g. the
+# RiboCrypt app, are back on the size/mtime fast path). The digest is the same as RiboCrypt's
+# rc_product_content_digest() (same manifest field `content`; golden values in both test suites).
+#
 # The products read by the RiboCrypt app are registered in collection_products_app.R; builders that
 # live outside the package can be added at runtime with collection_product_register().
 
@@ -31,6 +39,10 @@ collection_products_env$registry <- list()
 #' @param version integer or character, bump when the builder's output definition changes
 #' @param params function(ctx) -> list, parameters that also decide staleness (e.g. option values)
 #' @param enabled function(ctx) -> logical, products returning FALSE are skipped (reported as disabled)
+#' @param content function(ctx) -> list of list(path, key_col, keys, cols): input tables of which the
+#'   product uses only the rows \code{key_col \%in\% keys} and the columns \code{cols}. A rewrite of such a
+#'   file that leaves those rows unchanged does not make the product stale (each path must also be in
+#'   \code{inputs})
 #' @param cache_dir character or NULL, per-study cache directory (relative to the collection directory)
 #'   passed to the builder as \code{ctx$cache_dir}
 #' @param depends character, ids of products whose outputs are inputs of this one (run first)
@@ -44,15 +56,15 @@ collection_product_register <- function(id, builder, outputs, inputs = function(
                                         version = 1L, params = function(ctx) list(),
                                         enabled = function(ctx) TRUE, cache_dir = NULL,
                                         depends = character(), group = "app", description = "",
-                                        overwrite = FALSE) {
+                                        overwrite = FALSE, content = function(ctx) list()) {
   stopifnot(is.character(id), length(id) == 1L, grepl("^[A-Za-z0-9_.-]+$", id),
             is.function(builder), is.function(outputs), is.function(inputs), is.function(params),
-            is.function(enabled), length(version) == 1L, is.character(depends), is.character(group))
+            is.function(enabled), is.function(content), length(version) == 1L, is.character(depends), is.character(group))
   if (!overwrite && !is.null(collection_products_env$registry[[id]]))
     stop("Collection product already registered: ", id, " (use overwrite = TRUE)")
   collection_products_env$registry[[id]] <- list(id = id, builder = builder, outputs = outputs, inputs = inputs,
     version = as.character(version), params = params, enabled = enabled, cache_dir = cache_dir,
-    depends = depends, group = group, description = description)
+    depends = depends, group = group, description = description, content = content)
   invisible(id)
 }
 
@@ -150,10 +162,68 @@ collection_product_manifest_path <- function(outputs, id) {
   file.path(dirname(outputs[[1L]]), paste0(".", id, ".manifest.rds"))
 }
 
-# Signature of one product for one collection: everything that decides staleness.
+# Signature of one product for one collection: everything that decides staleness. `content` holds the
+# fingerprint specs without digests (digests are computed only to build or when a file changed).
 collection_product_signature <- function(p, ctx) {
+  content <- if (is.null(p$content)) list() else p$content(ctx)
+  content <- lapply(content[!vapply(content, function(e) is.null(e$path) || is.na(e$path), logical(1))], function(e)
+    collection_product_content_spec(e$path, e$key_col, e$keys, e$cols))
   list(id = p$id, version = p$version, params = p$params(ctx), runs_digest = digest::digest(ctx$runs),
-       inputs = collection_product_input_sig(p$inputs(ctx)))
+       inputs = collection_product_input_sig(p$inputs(ctx)), content = content)
+}
+
+#' Content fingerprint spec (see collection_product_register(content =))
+#' @noRd
+collection_product_content_spec <- function(path, key_col, keys, cols) {
+  keys <- sort(unique(as.character(keys)))
+  list(path = path.expand(as.character(path)), key_col = key_col, cols = sort(unique(c(key_col, as.character(cols)))),
+       keys = keys, keys_digest = digest::digest(keys, algo = "xxhash64"))
+}
+
+#' Fingerprint of the rows key_col \%in\% keys over cols of a table (csv/tsv via fread, or fst)
+#'
+#' Columns are read as character, missing columns left out, columns sorted, rows sorted, NA written
+#' as "\\001NA", xxhash64. Identical to RiboCrypt's rc_product_content_digest().
+#' @param path,key_col,keys,cols see collection_product_register(content =)
+#' @return character(1); NA when the file is missing
+#' @export
+collection_product_content_digest <- function(path, key_col, keys, cols) {
+  path <- path.expand(path)
+  if (!file.exists(path)) return(NA_character_)
+  cols <- sort(unique(c(key_col, cols)))
+  if (grepl("\\.fst$", path)) {
+    tab <- fst::read_fst(path, columns = intersect(cols, fst::metadata_fst(path)$columnNames), as.data.table = TRUE)
+    for (j in names(tab)) data.table::set(tab, j = j, value = as.character(tab[[j]]))
+  } else {
+    sel <- intersect(cols, names(data.table::fread(path, nrows = 0L, showProgress = FALSE)))
+    tab <- if (length(sel)) data.table::fread(path, select = sel, colClasses = "character", showProgress = FALSE) else
+      data.table::data.table()
+  }
+  if (!key_col %in% names(tab)) return("no key column")
+  use <- intersect(cols, names(tab))
+  x <- tab[tab[[key_col]] %in% as.character(keys), use, with = FALSE]
+  data.table::setorderv(x, use, na.last = TRUE)
+  digest::digest(list(use, lapply(x, function(v) { v[is.na(v)] <- "\001NA"; v })), algo = "xxhash64")
+}
+
+# Content specs with their current digests
+collection_product_content_record <- function(content) {
+  lapply(content, function(e) { e$digest <- collection_product_content_digest(e$path, e$key_col, e$keys, e$cols); e })
+}
+
+# Inputs (indices into sig$inputs) whose size/mtime changed but whose recorded fingerprints still match
+collection_product_content_same <- function(old, sig, changed) {
+  if (!length(old$content) || !length(changed)) return(rep(FALSE, length(changed)))
+  key <- function(e) paste(path.expand(e$path), e$key_col, paste(e$cols, collapse = ","), e$keys_digest)
+  vapply(changed, function(i) {
+    path <- sig$inputs$path[i]
+    if (is.na(sig$inputs$size[i])) return(FALSE)
+    olds <- old$content[vapply(old$content, function(e) identical(path.expand(e$path), path), logical(1))]
+    news <- sig$content[vapply(sig$content, function(e) identical(path.expand(e$path), path), logical(1))]
+    # same selection (rows, columns) as at the build, and every digest unchanged
+    if (!length(olds) || !setequal(vapply(olds, key, ""), vapply(news, key, ""))) return(FALSE)
+    all(vapply(olds, function(e) identical(collection_product_content_digest(path, e$key_col, e$keys, e$cols), e$digest), logical(1)))
+  }, logical(1))
 }
 
 # Why a product is stale ("" when fresh)
@@ -169,7 +239,12 @@ collection_product_stale_reason <- function(old, sig, outputs) {
     return(sprintf("input set changed (+%d, -%d)", length(added), length(removed)))
   }
   changed <- which(!(mapply(identical, a$size, b$size) & mapply(identical, a$mtime, b$mtime)))
-  if (length(changed)) return(sprintf("%d input(s) changed, e.g. %s", length(changed), basename(b$path[changed[1]])))
+  if (length(changed)) {
+    same <- collection_product_content_same(old, sig, changed)
+    if (all(same)) return(structure("", restamp = TRUE))
+    changed <- changed[!same]
+    return(sprintf("%d input(s) changed, e.g. %s", length(changed), basename(b$path[changed[1]])))
+  }
   ""
 }
 
@@ -222,13 +297,15 @@ collection_products_ordered <- function(ids) {
 #' @param dry_run logical, only report the status (nothing is written)
 #' @param adopt logical, for products whose outputs exist but have no manifest yet (built before the
 #'   registry), write the manifest from the current inputs instead of rebuilding (status "adopted")
+#' @param restamp logical, when inputs were rewritten with unchanged content fingerprints, write their
+#'   new size/mtime into the manifest (status "fresh", reason "restamped")
 #' @param ... passed to \code{collection_product_context()} when \code{collection} is not a context
 #' @return data.table(id, status, reason, seconds, outputs), invisibly; status is one of
 #'   fresh, stale, built, adopted, disabled, locked, failed, and in a dry run "stale (upstream)" for
 #'   products depending on a stale one
 #' @export
 collection_products_update <- function(collection, products = NULL, group = "app", force = FALSE,
-                                       dry_run = FALSE, adopt = FALSE, ...) {
+                                       dry_run = FALSE, adopt = FALSE, restamp = TRUE, ...) {
   ctx <- if (is.list(collection) && !is.null(collection$runs) && !is.null(collection$dir)) collection else
     collection_product_context(collection, ...)
   reg <- collection_products_env$registry
@@ -263,8 +340,21 @@ collection_products_update <- function(collection, products = NULL, group = "app
       if (nzchar(reason)) stale_ids <<- c(stale_ids, id)
       return(row(if (nzchar(reason)) "stale" else "fresh", reason, outputs = outputs))
     }
+    if (!nzchar(reason) && isTRUE(attr(reason, "restamp")) && restamp) {
+      # Inputs rewritten with the same used content: record their new size/mtime (unless they changed again)
+      if (collection_product_same_sig(collection_product_input_sig(p$inputs(pctx)), sig$inputs)) {
+        new <- old
+        new$inputs <- sig$inputs
+        new$restamped_at <- format(Sys.time(), tz = "UTC", usetz = TRUE)
+        mtmp <- paste0(manifest, ".tmp-", Sys.getpid())
+        saveRDS(new, mtmp)
+        collection_product_publish(mtmp, manifest)
+        return(row("fresh", "restamped (inputs rewritten, used content unchanged)", outputs = outputs))
+      }
+    }
     if (!nzchar(reason)) return(row("fresh", outputs = outputs))
     if (adopt && identical(reason, "no manifest")) {
+      sig$content <- collection_product_content_record(sig$content)
       sig$built_at <- NA_character_
       sig$adopted_at <- format(Sys.time(), tz = "UTC", usetz = TRUE)
       sig$outputs <- outputs
@@ -282,6 +372,8 @@ collection_products_update <- function(collection, products = NULL, group = "app
     tmp <- stats::setNames(paste0(outputs, ".tmp-", Sys.getpid()), names(outputs))
     t0 <- Sys.time()
     built <- tryCatch({
+      # fingerprints before the build; the input check after the build proves they are the used content
+      sig$content <- collection_product_content_record(sig$content)
       p$builder(pctx, tmp)
       # Inputs rewritten during the build: publish nothing, the next run rebuilds
       after <- collection_product_input_sig(p$inputs(pctx))

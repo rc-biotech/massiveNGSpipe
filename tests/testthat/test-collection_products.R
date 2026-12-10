@@ -232,3 +232,47 @@ test_that("adopt writes a manifest for outputs built before the registry", {
   expect_identical(file.mtime(out), t0)
   expect_identical(status_of(collection_products_update(x$ctx, products = "subset_index")), c(subset_index = "fresh"))
 })
+
+test_that("content fingerprints: golden values shared with RiboCrypt", {
+  f <- withr::local_tempfile(fileext = ".csv")
+  data.table::fwrite(data.table::data.table(Run = c("SRR2", "SRR1", "SRR3"), KEEP = c("TRUE", "TRUE", "FALSE"),
+                                            CONDITION = c("KO", "WT", NA), EXTRA = 1:3), f)
+  # Same values in RiboCrypt tests/testthat/test_precompute_content.R
+  expect_identical(collection_product_content_digest(f, "Run", c("SRR1", "SRR2"), c("KEEP", "CONDITION")), "3422117e98f8d70c")
+  expect_identical(collection_product_content_digest(f, "Run", c("SRR3", "SRR1"), c("KEEP", "CONDITION", "MISSINGCOL")), "cedbb975ea87be21")
+  expect_true(is.na(collection_product_content_digest(paste0(f, ".gone"), "Run", "SRR1", "KEEP")))
+})
+
+test_that("QC table rewritten with the same used rows stays fresh (restamped); a used value change rebuilds", {
+  x <- products_test_collection()
+  collection_products_update(x$ctx)
+  qc_file <- x$ctx$qc_file
+  man_path <- file.path(x$dir, "app_products", ".library_metrics.manifest.rds")
+  man <- readRDS(man_path)
+  expect_length(man$content, 1L)
+  expect_false(is.na(man$content[[1]]$digest))
+  qc <- data.table::fread(qc_file)
+  # rewrite: rows of another Run, row order and an unused column change, used rows identical
+  qc2 <- rbind(qc, data.table::data.table(Run = "OTHER2", Frame_usage_0 = 3, rRNA_Pct = 9))[c(6, 5:1)]
+  qc2[, notes := "x"]
+  data.table::fwrite(qc2, qc_file); bump_mtime(qc_file, 30)
+  dry <- collection_products_update(x$ctx, dry_run = TRUE)
+  expect_identical(unname(status_of(dry)[c("library_geneset_scores", "library_metrics")]), c("fresh", "fresh"))
+  res <- collection_products_update(x$ctx)
+  expect_identical(unname(status_of(res)[c("library_geneset_scores", "library_metrics")]), c("fresh", "fresh"))
+  expect_match(res[id == "library_metrics"]$reason, "restamped")
+  man2 <- readRDS(man_path)
+  expect_identical(man2$inputs$mtime[man2$inputs$path == path.expand(qc_file)], round(as.numeric(file.mtime(qc_file)), 3))
+  expect_identical(man2$content[[1]]$digest, man$content[[1]]$digest)
+  expect_identical(man2$built_at, man$built_at)
+  res <- collection_products_update(x$ctx)          # now on the size/mtime fast path
+  expect_identical(res[id == "library_metrics"]$reason, "")
+  # a used value of a collection Run changes: rebuilt
+  qc2[Run == x$runs[1], Frame_usage_0 := 1]
+  data.table::fwrite(qc2, qc_file); bump_mtime(qc_file, 60)
+  res <- collection_products_update(x$ctx)
+  expect_identical(res[id == "library_metrics"]$status, "built")
+  expect_identical(fst::read_fst(file.path(x$dir, "app_products", "library_metrics_all_samples-Homo_sapiens.fst"))$frame0[1], 1)
+  # the gene-set scores only read Run + BioProject: still fresh
+  expect_identical(res[id == "library_geneset_scores"]$status, "fresh")
+})

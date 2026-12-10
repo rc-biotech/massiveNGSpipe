@@ -17,6 +17,13 @@ app_total_files <- function(ctx, regions = c("cds", "leaders", "trailers")) {
   stats::setNames(file.path(ctx$dir, "QC_STATS", paste0("totalCounts_", regions, ".rds")), regions)
 }
 
+# The QC table is rewritten by every pipeline completion; products depend only on the rows of the
+# collection Runs and the columns they read (content fingerprint, see collection_product_register())
+app_qc_content <- function(ctx, cols) {
+  if (is.null(ctx$qc_file)) return(list())
+  list(list(path = ctx$qc_file, key_col = "Run", keys = ctx$runs, cols = cols))
+}
+
 app_write_fst <- function(x, path) {
   fst::write_fst(x, path, compress = 50)
 }
@@ -106,6 +113,7 @@ collection_product_register("library_metrics", overwrite = TRUE, version = 1L,
   inputs = function(ctx) c(app_motif_files(ctx, names(app_pause_windows())), app_total_files(ctx), ctx$qc_file,
                            collection_product_path(ctx, app_product_file("library_geneset_scores.fst"))),
   params = function(ctx) list(windows = app_pause_windows(), qc_columns = app_qc_metric_columns()),
+  content = function(ctx) app_qc_content(ctx, c("Run", unname(app_qc_metric_columns()))),
   enabled = function(ctx) all(file.exists(app_motif_files(ctx, names(app_pause_windows())))) ||
     all(file.exists(app_total_files(ctx))) || (!is.null(ctx$qc_file) && file.exists(ctx$qc_file)),
   builder = app_library_metrics_build)
@@ -179,6 +187,7 @@ collection_product_register("library_geneset_scores", overwrite = TRUE, version 
   outputs = function(ctx) app_product_file("library_geneset_scores.fst"),
   inputs = function(ctx) c(file.path(ctx$dir, "QC_STATS", "countTable_cds.qs"), app_symbol_file(ctx), ctx$qc_file),
   params = function(ctx) list(sets = lapply(app_gene_sets(), deparse)),
+  content = function(ctx) app_qc_content(ctx, c("Run", "BioProject")),
   enabled = function(ctx) file.exists(file.path(ctx$dir, "QC_STATS", "countTable_cds.qs")) &&
     isTRUE(file.exists(app_symbol_file(ctx))),
   builder = function(ctx, outputs) {

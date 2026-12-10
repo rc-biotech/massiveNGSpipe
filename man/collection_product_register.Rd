@@ -16,7 +16,8 @@ collection_product_register(
   depends = character(),
   group = "app",
   description = "",
-  overwrite = FALSE
+  overwrite = FALSE,
+  content = function(ctx) list()
 )
 }
 \arguments{
@@ -48,6 +49,11 @@ passed to the builder as \code{ctx$cache_dir}}
 \item{description}{character, one line for listings}
 
 \item{overwrite}{logical, replace an existing registration with the same id}
+
+\item{content}{function(ctx) -> list of list(path, key_col, keys, cols): input tables of which the
+product uses only the rows \code{key_col \%in\% keys} and the columns \code{cols}. A rewrite of such a
+file that leaves those rows unchanged does not make the product stale (each path must also be in
+\code{inputs})}
 }
 \value{
 the id, invisibly
