@@ -340,15 +340,23 @@ collection_product_register("codon_dwell", overwrite = TRUE, version = 1L,
 #' collection in the experiment folder; value = named character of reference folders
 #' @noRd
 app_ortholog_partners <- function(ctx) {
-  csv <- list.files(ctx$exp_dir, "^all_samples-[A-Za-z0-9_]+\\.csv$", full.names = TRUE)
-  ref <- vapply(csv, function(f) {
+  csv <- list.files(ctx$exp_dir, "^all_samples-.+\\.csv$", full.names = TRUE)
+  # gff line: "gff",<gff path>,"","","organism",<organism>,""
+  gff <- vapply(csv, function(f) {
     h <- tryCatch(readLines(f, n = 3L, warn = FALSE), error = function(e) character())
     gff <- grep('^"gff"', h, value = TRUE)
-    if (!length(gff)) return(NA_character_)
-    dirname(gsub('"', "", strsplit(gff, ",", fixed = TRUE)[[1]][2]))
+    if (length(gff)) gff[1] else NA_character_
   }, character(1))
-  org <- gsub("_", " ", sub("^all_samples-", "", sub("\\.csv$", "", basename(csv))))
-  keep <- !is.na(ref) & org != ctx$organism & org != "all species" & !duplicated(org)
+  field <- function(i) vapply(strsplit(gsub('"', "", gff), ",", fixed = TRUE),
+                              function(x) if (length(x) >= i) x[i] else NA_character_, character(1))
+  ref <- dirname(field(2L)); ref[is.na(gff)] <- NA_character_
+  org <- field(6L)
+  # canonical organism collections only (name == all_samples-<organism>): not modality (_RNA/_SSU), dated
+  # snapshot, cell line (HEK293) or host x construct sets; names may hold digits, hyphens, extra words (t1210)
+  canonical <- !is.na(org) & nzchar(org) &
+    sub("\\.csv$", "", basename(csv)) == organism_collection_exp_name(org) & !grepl("_x_", basename(csv), fixed = TRUE)
+  keep <- !is.na(ref) & canonical & org != ctx$organism & org != "all_species"
+  keep[keep] <- !duplicated(org[keep])
   out <- stats::setNames(ref[keep], org[keep])
   wanted <- getOption("massiveNGSpipe.ortholog_organisms")
   if (!is.null(wanted)) out <- out[names(out) %in% wanted]

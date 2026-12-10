@@ -276,3 +276,32 @@ test_that("QC table rewritten with the same used rows stays fresh (restamped); a
   # the gene-set scores only read Run + BioProject: still fresh
   expect_identical(res[id == "library_geneset_scores"]$status, "fresh")
 })
+
+test_that("ortholog partners: canonical organism collections only, any species name shape (t1210)", {
+  root <- withr::local_tempdir()
+  exp_dir <- file.path(root, "experiments"); dir.create(exp_dir)
+  coll <- function(name, org) {
+    ref <- file.path(root, paste0("ref_", gsub("[^A-Za-z0-9]", "", name))); dir.create(ref, showWarnings = FALSE)
+    file.create(file.path(ref, "gene_symbol_tx_table.fst"))
+    writeLines(c(sprintf('"name","%s","results","x","","",""', name),
+                 sprintf('"gff","%s","","","organism","%s",""', file.path(ref, "a.gtf.db"), org),
+                 '"libtype","stage","rep","condition","fraction","filepath","Run"'),
+               file.path(exp_dir, paste0(name, ".csv")))
+    ref
+  }
+  keep <- c("Mus musculus", "Echinochloa crus-galli", "Synechocystis pcc6803", "Zymomonas mobilis ZM4",
+            "Sars cov2", "Porcine epidemic diarrhea virus")
+  refs <- vapply(keep, function(o) coll(paste0("all_samples-", gsub(" ", "_", o)), o), character(1))
+  coll("all_samples-Homo_sapiens", "Homo sapiens")                   # the collection itself
+  coll("all_samples-Homo_sapiens_RNA", "Homo sapiens")               # modality set
+  coll("all_samples-Mus_musculus_RNA", "Mus musculus")               # same organism field, listed before/after the canonical one
+  coll("all_samples-Mus_musculus.v2", "Mus musculus")
+  coll("all_samples-Mus_musculus_SSU", "Mus musculus")
+  coll("all_samples-Homo_sapiens_12_may_2025", "Homo sapiens")       # dated snapshot
+  coll("all_samples-HEK293", "Homo sapiens")                         # cell line subset
+  coll("all_samples-Homo_sapiens_x_Rozman_2025_ivt", "Homo sapiens x Rozman 2025 ivt")
+  coll("all_samples-all_species", "all_species")
+  p <- app_ortholog_partners(list(exp_dir = exp_dir, organism = "Homo sapiens"))
+  expect_setequal(names(p), keep)
+  expect_identical(unname(p[keep]), unname(refs))
+})
