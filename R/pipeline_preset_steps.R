@@ -426,6 +426,9 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
       }
     }
   }
+  # RiboCrypt Ortholog view index: rebuild organisms whose inputs changed (never fails this step)
+  if (path_suffix == "") refresh_ortholog_species_index(done_organisms, config)
+  invisible(NULL)
 }
 
 #' Library totals of a collection count table, keyed by Run
@@ -729,6 +732,8 @@ pipeline_merge_org <- function(config, pipelines = pipeline_init_all(config, onl
       write_csv_atomic(inventory, inventory_path)
     }
   }
+  # RiboCrypt Ortholog view index: rebuild organisms whose merged tracks changed (never fails this step)
+  if (suffix == "" && !length(exclude_inhibitors)) refresh_ortholog_species_index(done_organisms, config)
   return(invisible(NULL))
 }
 
