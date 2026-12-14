@@ -34,7 +34,7 @@ memory_safe_worker_count <- function(files, max_workers, safety_margin_workers =
 
 #' Collapse fastq/fasta
 #' Collapse trimmed single-end fasta/fastq reads and move them into "trim/SINGLE"
-#' subdirectory. PE reads are moved into "trim/PAIRED" without modification.
+#' subdirectory. PE runs without a mate override contribute collapsed R1 in "trim/PAIRED".
 #'
 #' Per-sample resume support, matching \code{\link{pipeline_trim}}/
 #' \code{\link{pipeline_align}}'s pattern: a sample already marked done
@@ -60,17 +60,15 @@ memory_safe_worker_count <- function(files, max_workers, safety_margin_workers =
 #' @param pipelines the full pipelines list, used only to render the
 #' checklist; defaults to just this pipeline if called standalone.
 pipeline_collapse <- function(pipeline, config, pipelines = list(pipeline)) {
-  study <- pipeline$study
   for (organism in names(pipeline$organisms)) {
     conf <- pipeline$organisms[[organism]]$conf
     if (!step_is_next_not_done(config, "collapsed", conf["exp"])) next
     experiment <- conf["exp"]
     trimmed_dir <- fs::path(conf["bam"], "trim")
-    study <- apply_mate_override_layout(study, trimmed_dir)   # footprint-mate runs are single-end (R/mate_override.R)
-    runs_paired <- study[ScientificName == organism &
-                           LibraryLayout == "PAIRED"]
-    runs_single <- study[ScientificName == organism &
-                           LibraryLayout != "PAIRED"]
+    study <- apply_mate_override_layout(pipeline$study[ScientificName == organism], trimmed_dir)
+    if (!all(study$LibraryLayout %in% c("SINGLE", "PAIRED"))) stop("Invalid LibraryLayout")
+    runs_paired <- study[LibraryLayout == "PAIRED"]
+    runs_single <- study[LibraryLayout == "SINGLE"]
 
     # Filter to the not-yet-done subset BEFORE resolving files (not
     # after): run_files_organizer() requires every row it's given to
@@ -92,14 +90,14 @@ pipeline_collapse <- function(pipeline, config, pipelines = list(pipeline)) {
     if (nrow(runs_paired) > 0) {
       # Paired-end reads are collapsed using only read 1; read 2 is not
       # separately reverse-complemented/merged back in.
-      outdir_paired <- fs::path(trimmed_dir, runs_paired[1]$LibraryLayout)
-      files_paired <- run_files_organizer(runs_paired, trimmed_dir)
+      outdir_paired <- fs::path(trimmed_dir, "PAIRED")
+      files_paired <- run_files_organizer(runs_paired, trimmed_dir, extra_files_warning = FALSE)
       all_files <- c(all_files, files_paired)
     }
     outdir_single <- files_single <- NULL
     if (nrow(runs_single) > 0) {
       outdir_single <- fs::path(trimmed_dir, "SINGLE")
-      files_single <- run_files_organizer(runs_single, trimmed_dir)
+      files_single <- run_files_organizer(runs_single, trimmed_dir, extra_files_warning = FALSE)
       all_files <- c(all_files, files_single)
     }
 

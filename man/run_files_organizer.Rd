@@ -12,7 +12,7 @@ run_files_organizer(
   compressions = c("", ".gz"),
   prefixes = list(c("", "trimmed_", "collapsed_trimmed_"), c("", "trimmed2_",
     "collapsed_trimmed2_")),
-  paired_end_suffixes = list(c("_1", "_2"), c("_R1_001", "_R2_001")),
+  paired_end_suffixes = list(c("_1", "_2"), c("_R1_001", "_R2_001"), c("_R1", "_R2")),
   extra_files_warning = TRUE
 )
 }
@@ -31,8 +31,8 @@ default: c("", ".gz")}
 \item{prefixes}{a list of length 2: prefixes allowed for files, default
 list(c("", "trimmed_", "collapsed_trimmed_"), c("", "trimmed2_", "collapsed_trimmed2_"))}
 
-\item{paired_end_suffixes}{a list of length 2: suffixes allowed for files, default
-list(c("_1", "_2"), c("_R1_001", "_R2_001"))}
+\item{paired_end_suffixes}{a list of suffix pairs allowed for files, default
+list(c("_1", "_2"), c("_R1_001", "_R2_001"), c("_R1", "_R2"))}
 }
 \value{
 a list of character vectors (paths)

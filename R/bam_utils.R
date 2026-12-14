@@ -97,16 +97,16 @@ STAR_junctions_to_dt_all <- function(log_dir, verbose = TRUE) {
 }
 
 get_qname <- function(bam, yieldSize = 1e6) {
-  bf <- BamFile(bam, yieldSize = yieldSize)
+  bf <- Rsamtools::BamFile(bam, yieldSize = yieldSize)
   open(bf)
   on.exit(close(bf))
 
   qnames <- character()
 
   repeat {
-    sb <- scanBam(
+    sb <- Rsamtools::scanBam(
       bf,
-      param = ScanBamParam(what = "qname")
+      param = Rsamtools::ScanBamParam(what = "qname")
     )[[1]]
 
     if (length(sb$qname) == 0L)
@@ -179,28 +179,21 @@ get_expanded_alignment_metrics <- function(fasta_file, bam_file) {
 
 #' Recreate alignment report for the decollapsed reads for whole exp
 #' @param df ORFik experiment
-#' @param fasta_dir path of collapsed files
+#' @param fasta_dir directories containing collapsed files
 #' @param BPPARAM a BPPARAM object
 #' @return a data.table, with uncollapsed alignment statistics
 #' @export
-get_expanded_alignment_metrics_exp <- function(df, fasta_dir = file.path(dirname(libFolder(df)), "trim", "SINGLE"),
+get_expanded_alignment_metrics_exp <- function(df, fasta_dir = file.path(dirname(libFolder(df)), "trim", c("SINGLE", "PAIRED")),
                                                BPPARAM = MulticoreParam(8, exportglobals = FALSE)) {
   stopifnot(is(df, "experiment"))
-  stopifnot(dir.exists(fasta_dir))
   bam_files <- filepath(df, "default")
-  fasta_files <- file.path(fasta_dir, paste0(ORFik:::remove.file_ext(bam_files, TRUE), ".fasta"))
-  stopifnot(all(tools::file_ext(bam_files) == "bam"))
-  stopifnot(all(file.exists(bam_files)))
-  if (!all(file.exists(fasta_files))) {
-    fasta_files[!file.exists(fasta_files)] <- paste0(fasta_files[!file.exists(fasta_files)], ".gz")
-    stopifnot(all(file.exists(fasta_files)))
-  }
-
-  identical(ORFik:::remove.file_ext(bam_files, TRUE), ORFik:::remove.file_ext(fasta_files, TRUE))
+  stopifnot(all(tools::file_ext(bam_files) == "bam"), all(file.exists(bam_files)))
+  runs <- tools::file_path_sans_ext(basename(bam_files))
+  fasta_files <- collapsed_run_fastas(fasta_dir, runs)
   list <- bpmapply(get_expanded_alignment_metrics, fasta_files, bam_files, SIMPLIFY = FALSE,
                    BPPARAM = BPPARAM)
+  names(list) <- runs
   dt_final <- rbindlist(list, idcol = TRUE)
-  dt_final[, `.id` := ORFik:::remove.file_ext(`.id`, TRUE)]
   dt_final[]
   return(dt_final)
 }
@@ -255,12 +248,9 @@ expanded_alignment_metrics_plot <- function(dt) {
 #' Called from \code{\link{pipeline_cleanup}} as its final step, once
 #' BAMs already have their final \code{<Run>.bam} names, so no ORFik
 #' experiment object needs to exist yet (\code{pipeline_cleanup()} runs
-#' well before the "exp" step creates one). SINGLE-end samples only:
-#' collapsed PAIRED-end fasta live in a different location/shape
-#' (\code{trim/PAIRED/}, read-1-only -- see \code{pipeline_collapse()}'s
-#' own comment) and aren't covered by
-#' \code{get_expanded_alignment_metrics()}'s current design; PAIRED
-#' samples are skipped here with a message, not silently mishandled.
+#' well before the experiment step). In mixed studies a paired library
+#' collapsed from read 1 has one matching FASTA under trim/PAIRED.
+#' @param include_read1 include collapsed paired R1 libraries
 #'
 #' Never throws: a failure anywhere in this (e.g. one sample's fasta/bam
 #' mismatch) must never fail \code{pipeline_cleanup()} itself -- every
@@ -287,27 +277,28 @@ expanded_alignment_metrics_plot <- function(dt) {
 #' @noRd
 save_expanded_alignment_metrics <- function(bam_dir, collapsed_dir, study_org,
                                             out_dir = file.path(bam_dir, "QC_STATS"),
-                                            BPPARAM = BiocParallel::SerialParam()) {
+                                            BPPARAM = BiocParallel::SerialParam(), include_read1 = FALSE) {
   result <- try({
-    single_runs <- study_org[LibraryLayout != "PAIRED"]
-    if (nrow(single_runs) == 0) {
+    metric_runs <- if (include_read1) study_org else study_org[LibraryLayout != "PAIRED"]
+    if (nrow(metric_runs) == 0) {
       message("-- No SINGLE-end samples, skipping expanded alignment metrics")
       return(invisible(NULL))
     }
     paired_runs <- study_org[LibraryLayout == "PAIRED"]
-    if (nrow(paired_runs) > 0) {
+    if (!include_read1 && nrow(paired_runs) > 0) {
       message("-- Skipping expanded alignment metrics for ", nrow(paired_runs),
              " PAIRED-end sample(s) (not supported by get_expanded_alignment_metrics())")
     }
 
-    bam_files <- file.path(bam_dir, paste0(single_runs$Run, ".bam"))
+    bam_files <- file.path(bam_dir, paste0(metric_runs$Run, ".bam"))
     # Resolved one sample at a time (not in one run_files_organizer() call
     # across the whole study) so one sample's unmatched/ambiguous fasta
     # can't abort the rest -- run_files_organizer() itself hard-stops via
     # stopifnot(!anyNA(file_vec)) the moment any row fails to resolve.
-    fasta_files <- vapply(seq_len(nrow(single_runs)), function(i) {
+    fasta_files <- vapply(seq_len(nrow(metric_runs)), function(i) {
+      folder <- if (metric_runs$LibraryLayout[i] == "PAIRED") file.path(dirname(collapsed_dir), "PAIRED") else collapsed_dir
       resolved <- tryCatch(
-        run_files_organizer(single_runs[i], collapsed_dir, format = ".fasta",
+        run_files_organizer(metric_runs[i], folder, format = ".fasta",
                             extra_files_warning = FALSE)[[1]],
         error = function(e) NA_character_)
       if (length(resolved) != 1) NA_character_ else resolved
@@ -325,16 +316,19 @@ save_expanded_alignment_metrics <- function(bam_dir, collapsed_dir, study_org,
       dt_list <- BiocParallel::bpmapply(get_expanded_alignment_metrics,
                                         fasta_files[have_both], bam_files[have_both],
                                         SIMPLIFY = FALSE, BPPARAM = BPPARAM)
-      names(dt_list) <- single_runs$Run[have_both]
+      names(dt_list) <- metric_runs$Run[have_both]
       dt_list <- lapply(dt_list, function(x) cbind(x, method = "collapsed_fasta"))
     }
     if (any(bam_only)) {
       message("-- No collapsed fasta for ", sum(bam_only),
               " sample(s): expanded metrics from BAM read names + fastp report")
-      jsons <- file.path(dirname(bam_dir), "trim", paste0("report_", single_runs$Run[bam_only], ".json"))
+      jsons <- vapply(metric_runs$Run[bam_only], function(run) {
+        json <- run_report_files(file.path(dirname(bam_dir), "trim"), run, ".json")
+        if (length(json) == 1L) json else NA_character_
+      }, character(1), USE.NAMES = FALSE)
       l2 <- BiocParallel::bpmapply(function(b, j) cbind(get_expanded_alignment_metrics_bam(b, j), method = "bam_names_fastp"),
                                    bam_files[bam_only], jsons, SIMPLIFY = FALSE, BPPARAM = BPPARAM)
-      names(l2) <- single_runs$Run[bam_only]
+      names(l2) <- metric_runs$Run[bam_only]
       dt_list <- c(dt_list, l2)
     }
     dt <- data.table::rbindlist(dt_list, idcol = "Run", fill = TRUE)
@@ -536,8 +530,12 @@ get_expanded_alignment_metrics_bam <- function(bam_file, fastp_json = NULL, yiel
                sum(x[first & nh > 1L]), sum(first & nh > 1L))
   }
   input <- NA_real_
-  if (!is.null(fastp_json) && file.exists(fastp_json))
-    input <- as.numeric(jsonlite::fromJSON(fastp_json)$summary$after_filtering$total_reads)
+  if (!is.null(fastp_json) && file.exists(fastp_json)) {
+    report <- jsonlite::fromJSON(fastp_json)
+    input <- as.numeric(report$summary$after_filtering$total_reads)
+    # Paired fastp counts both reads, whereas collapse kept R1 only.
+    if (!is.null(report$read2_after_filtering)) input <- input / 2
+  }
   dt_summary <- data.table(total_input_seqs = input, total_input_seqs_collapsed = NA_real_,
                            total_aligned_reads = s[["aligned"]], total_aligned_reads_collapsed = s[["aligned_c"]],
                            total_alignments = s[["alignments"]], total_alignments_collapsed = s[["alignments_c"]],

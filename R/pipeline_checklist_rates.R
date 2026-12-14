@@ -134,10 +134,8 @@ fetch_progress_rate <- function(fastq_dir, run) {
 #' or has no data rows yet
 #' @noRd
 align_progress_rate <- function(bam_dir, run) {
-  candidates <- c(
-    Sys.glob(file.path(bam_dir, "aligned", "LOGS_SINGLE", paste0("*", run, "*_Log.progress.out"))),
-    Sys.glob(file.path(bam_dir, "aligned", "LOGS_PAIRED", paste0("*", run, "*_Log.progress.out")))
-  )
+  dirs <- file.path(bam_dir, "aligned", c("LOGS_SINGLE", "LOGS_PAIRED", "LOGS", ""))
+  candidates <- run_output_files(list.files(dirs, full.names = TRUE), run, "_Log.progress.out")
   if (length(candidates) == 0) return(NA_real_)
   lines <- readLines(candidates[1], warn = FALSE)
   lines <- lines[!grepl("^ALL DONE!", lines)]

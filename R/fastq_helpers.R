@@ -39,25 +39,16 @@ fastqc_adapters_info <- function(file, nreads = 2e6,
                                  adapter_manual_dir = dirname(file[1])) {
   manual_defined_adapters <- file.path(adapter_manual_dir, "adapters_manual.csv")
   if (file.exists(manual_defined_adapters)) {
-    message("Using manually defined adapters from file")
-    adapters <- fread(manual_defined_adapters, header = TRUE)
-    # Match the run id from the file name first: the file's folder need not hold the other runs of the table
-    # (paired footprint mates are trimmed from <trim>/.mate_input/<Run>/<Run>.fastq, a folder with only that run;
-    # the folder listing below then failed on the table's first row and the manual adapter was silently ignored,
-    # PRJNA951361 wave 3 re-trim 2026-11-27).
+    adapters <- fread(manual_defined_adapters, header = TRUE, integer64 = "double", colClasses = "character")
     hit <- manual_adapter_row_for_file(adapters$Run, file)
-    if (length(hit) == 1) return(adapters[hit]$adapter)
-    adapters[, LibraryLayout := "SINGLE"]
-    run_to_path <- try(unlist(run_files_organizer(adapters, dirname(file))), silent = TRUE)
-    if (is(run_to_path, "try-error")) {
-      # TODO: make this more failsafe
-      adapters[, LibraryLayout := "PAIRED"]
-      run_to_path <- unlist(heads(run_files_organizer(adapters, dirname(file)), 1))
+    if (length(hit) > 1L) stop("Ambiguous manual adapter for ", file)
+    if (length(hit)) {
+      message("Using manually defined adapter from file")
+      return(adapters$adapter[hit])
     }
-
-    index <- run_to_path == ORFik:::pasteDir(path.expand(file))
-    if (sum(index) != 1) stop("Could not find Run id matching file: ", file)
-    return(adapters[index]$adapter)
+    # Partial override tables are normal. Detect this run independently.
+    if (!identical(getOption("massiveNGSpipe.adapter_detection", "scan"), "fastqc"))
+      return(adapter_scan_reads(file))
   }
   message("- Auto detecting adapter with fastQC candidate list:")
   # Create and save the candidate adapter table.
@@ -94,9 +85,9 @@ fastqc_adapters_info <- function(file, nreads = 2e6,
 #' @return integer indices into \code{runs}
 #' @noRd
 manual_adapter_row_for_file <- function(runs, file) {
-  b <- basename(file[1])
-  pat <- paste0("^(collapsed_)?(trimmed2?_)?", runs, "(_[12]|_R[12]_001)?\\.(fastq|fq|fa|fasta)(\\.gz)?$")
-  which(vapply(pat, grepl, logical(1), x = b, USE.NAMES = FALSE))
+  stem <- sub("\\.(fastq|fq|fa|fasta)(\\.gz)?$", "", basename(file[1]))
+  if (identical(stem, basename(file[1]))) return(integer())
+  which(runs == output_run_id(stem, runs))
 }
 
 fastqc_parse_adapters <- function(file, nreads, adapters_file =
@@ -203,8 +194,8 @@ adapter_list <- function(candidates_file = fs::path(tempdir(), "adapter_candidat
 #' default: c("", ".gz")
 #' @param prefixes a list of length 2: prefixes allowed for files, default
 #' list(c("", "trimmed_", "collapsed_trimmed_"), c("", "trimmed2_", "collapsed_trimmed2_"))
-#' @param paired_end_suffixes a list of length 2: suffixes allowed for files, default
-#' list(c("_1", "_2"), c("_R1_001", "_R2_001"))
+#' @param paired_end_suffixes a list of suffix pairs allowed for files, default
+#' list(c("_1", "_2"), c("_R1_001", "_R2_001"), c("_R1", "_R2"))
 #' @return a list of character vectors (paths)
 #' @export
 run_files_organizer <- function(runs, source_dir, exclude = c("","json", "html", "md5"),
@@ -212,10 +203,11 @@ run_files_organizer <- function(runs, source_dir, exclude = c("","json", "html",
                                 compressions = c("", ".gz"),
                                 prefixes = list(c("", "trimmed_", "collapsed_trimmed_"),
                                                 c("", "trimmed2_", "collapsed_trimmed2_")),
-                                paired_end_suffixes = list(c("_1", "_2"), c("_R1_001", "_R2_001")),
+                                paired_end_suffixes = list(c("_1", "_2"), c("_R1_001", "_R2_001"), c("_R1", "_R2")),
                                 extra_files_warning = TRUE) {
   stopifnot(is(runs, "data.table"))
   stopifnot(all(c("Run", "LibraryLayout") %in% colnames(runs)))
+  if (!all(runs$LibraryLayout %in% c("SINGLE", "PAIRED"))) stop("Invalid LibraryLayout")
 
   if (!all(dir.exists(source_dir))) stop("Input directory of runs does not exist!")
   files <- list.files(source_dir, full.names = TRUE)
@@ -239,81 +231,51 @@ run_files_organizer <- function(runs, source_dir, exclude = c("","json", "html",
 
 #' Match one run's expected fastq filename(s) against real files present
 #'
-#' Per-row matching logic behind `run_files_organizer()`: tries each
-#' `paired_end_suffixes` variant in turn, disambiguating by `prefixes`/
-#' `format`/`compressions` when a plain grep match is ambiguous.
+#' Match exact basenames, allowing fastp's shared R1 stem for trimmed pairs.
 #' @param i integer, row index into `runs`
 #' @inheritParams run_files_organizer
 #' @param files character vector of candidate file paths (already listed,
 #' no disk I/O here)
-#' @return character vector of length 1 (SINGLE) or 2 (PAIRED)
+#' @return one path for single or collapsed inputs, two for intact pairs
 #' @noRd
 run_files_organizer_internal <- function(i, runs, files,
                                          format = c(".fastq", ".fq", ".fa", ".fasta"),
                                          compressions = c("", ".gz"),
                                          prefixes = list(c("", "trimmed_", "collapsed_trimmed_"),
                                                          c("", "trimmed2_", "collapsed_trimmed2_")),
-                                         paired_end_suffixes = list(c("_1", "_2"), c("_R1_001", "_R2_001"))) {
-  for (paired_end_suffix in paired_end_suffixes) {
-    filenames <-
-      if (runs[i]$LibraryLayout == "PAIRED") {
-        paste0(runs[i]$Run, paired_end_suffix)
-      } else {
-        runs[i]$Run
-      }
-
-    file <- grep(filenames[1], files, value = TRUE)
-    file2 <- NULL
-    if (length(file) == 2 & runs[i]$LibraryLayout == "PAIRED") {
-      file2 <- file[2]
-      file <- file[1]
-    } else if(!is.na(filenames[2])) {
-      file2 <- grep(filenames[2], files, value = TRUE)
-    }
-    if (length(file) != 0) break
+                                         paired_end_suffixes = list(c("_1", "_2"), c("_R1_001", "_R2_001"), c("_R1", "_R2"))) {
+  run <- runs$Run[i]
+  ext <- as.vector(outer(format, compressions, paste0))
+  bases <- basename(files)
+  find_files <- function(ids, prefix) {
+    stems <- as.vector(outer(prefix, ids, paste0))
+    files[bases %in% as.vector(outer(stems, ext, paste0))]
   }
-
-  file_1_single_match <- length(file) == 1
-  if (!file_1_single_match) {
-    if (length(file) == 0) {
-      stop("Input File does not exist (Compressions checked ", paste0(compressions, collapse = ", "), ": ",
-           runs[i]$Run)
-    } else {
-      read_1_search <- paste0(filenames[1], format,
-                              rep(compressions, each = length(format)))
-      read_1_search <- paste0(rep(prefixes[[1]], each = length(read_1_search)), read_1_search)
-
-      temp_file <- file[basename(file) %in% read_1_search]
-      if (length(temp_file) != 1) {
-        if (length(temp_file) == 0) {
-          file <- runs[i]$Run
-        }
-        stop("File format could not be detected ",
-             file[1])
-      } else file <- temp_file
-    }
+  one <- function(paths, label) {
+    if (!length(paths)) stop("Input File does not exist for ", run, " (", label, ")")
+    if (length(paths) != 1L) stop("File format could not be detected for ", run, ": ", paste(paths, collapse = ", "))
+    paths
   }
+  if (runs$LibraryLayout[i] == "SINGLE") return(one(find_files(run, prefixes[[1]]), "single"))
 
-  file_2_multi_match <- length(file2) > 1
-  if (file_2_multi_match) {
-    if (length(file2) == 0) {
-      stop("Input File does not exist (both .gz and unzipped): ",
-           runs[i]$Run)
-    } else {
-      read_2_search <- paste0(filenames[1], format,
-                              rep(compressions, each = length(format)))
-      read_2_search <- paste0(rep(prefixes[[2]], each = length(read_2_search)), read_2_search)
-      temp_file <- file2[basename(file2) %in% read_2_search]
-      if (length(temp_file) != 1) {
-        if (length(temp_file) == 0) {
-          file <- rep(runs[i]$Run, 2)
-        }
-        stop("File format could not be detected ",
-             file[2])
-      } else file2 <- temp_file
-    }
+  # fastp names *both* trimmed files with the R1 stem, distinguishing them
+  # by prefix. Raw mates instead have distinct suffixes. Never infer R2
+  # from a second match of R1 (e.g. two compression variants).
+  r1 <- one(find_files(paste0(run, vapply(paired_end_suffixes, "[", "", 1)), prefixes[[1]]), "R1")
+  # Match the configured format and compression literally, including custom ones.
+  stem <- basename(r1)
+  endings <- ext[endsWith(stem, ext)]
+  stem <- substr(stem, 1, nchar(stem) - max(nchar(endings)))
+  if (startsWith(stem, "collapsed_trimmed_") && grepl("\\.fasta(\\.gz)?$", r1))
+    return(r1) # pipeline_collapse writes only R1 for a non-overridden pair
+  for (suffix in paired_end_suffixes) {
+    if (!endsWith(stem, paste0(run, suffix[1]))) next
+    r2 <- find_files(paste0(run, suffix[2]), prefixes[[2]])
+    if (startsWith(stem, "trimmed_"))
+      r2 <- c(r2, find_files(paste0(run, suffix[1]), setdiff(prefixes[[2]], "")))
+    return(c(r1, one(unique(r2), "R2")))
   }
-  return(c(file, file2))
+  stop("No matching mate suffix for ", run)
 }
 
 #' NGS barcode detector
@@ -340,7 +302,8 @@ barcode_detector_pipeline <- function(pipeline, redownload_raw_if_needed = TRUE)
   for (organism in names(pipeline$organisms)) {
     message("- ", organism)
     study <- study_all[ScientificName == organism]
-    if (!all(study$LibraryLayout == "SINGLE")) {
+    study <- study[LibraryLayout == "SINGLE"]
+    if (!nrow(study)) {
       message("Paired end data, can only detect barcode for single end, next experiment..")
       next
     }
@@ -434,7 +397,7 @@ barcode_detector_single <- function(study_sample, fastq_dir, process_dir, trimme
     }
   }
 
-  json_file <- grep(sample, dir(trimmed_dir, "\\.json$", full.names = TRUE), value = TRUE)
+  json_file <- run_report_files(trimmed_dir, sample, ".json")
   if (length(json_file) == 1 && detect_reads_to_process == 0) {
     trim_stats <- ORFik::trimming.table(trimmed_dir, json_file, TRUE)
     if (trim_stats$trim_mean_length <= check_at_mean_size) {
@@ -453,7 +416,7 @@ barcode_detector_single <- function(study_sample, fastq_dir, process_dir, trimme
 
 
 
-  file_trim <- try(run_files_organizer(study_sample, trimmed_dir)[[1]], silent = TRUE)
+  file_trim <- try(run_files_organizer(study_sample, trimmed_dir, extra_files_warning = FALSE)[[1]], silent = TRUE)
   # Pipeline detection must inspect raw-derived adapter-only reads, never a
   # previously barcode-trimmed final output (or a partial retry output).
   trimmed_file_exists <- !is(file_trim, "try-error") && detect_reads_to_process == 0
@@ -464,12 +427,12 @@ barcode_detector_single <- function(study_sample, fastq_dir, process_dir, trimme
       trimmed_file_exists <- FALSE
     }
   }
-  file <- try(run_files_organizer(study_sample, fastq_dir)[[1]][1], silent = TRUE)
+  file <- try(run_files_organizer(study_sample, fastq_dir, extra_files_warning = FALSE)[[1]][1], silent = TRUE)
   raw_file_exists <- !is(file, "try-error")
   # Download
   if (!raw_file_exists & redownload_raw_if_needed) {
     download_sra(study_sample, fastq_dir, compress = FALSE)
-    file <- try(run_files_organizer(study_sample, fastq_dir)[[1]][1], silent = TRUE)
+    file <- try(run_files_organizer(study_sample, fastq_dir, extra_files_warning = FALSE)[[1]][1], silent = TRUE)
     raw_file_exists <- !is(file, "try-error")
   }
   # Trim -- a trimmed file already on disk (e.g. from a prior standalone
@@ -488,10 +451,10 @@ barcode_detector_single <- function(study_sample, fastq_dir, process_dir, trimme
       if (resolved$polyN_adapter) file.remove(resolved$tempfile)
     } else {
       detect_adapter_and_trim(file, process_dir)
-      file_trim <- run_files_organizer(study_sample, trimmed_dir)[[1]][1]
+      file_trim <- run_files_organizer(study_sample, trimmed_dir, extra_files_warning = FALSE)[[1]][1]
     }
   } else {
-    file_trim <- run_files_organizer(study_sample, trimmed_dir)[[1]][1]
+    file_trim <- run_files_organizer(study_sample, trimmed_dir, extra_files_warning = FALSE)[[1]][1]
   }
 
   read_trim_report <- function(file_trim) {
@@ -1515,7 +1478,7 @@ barcode_detection_for_trim <- function(study_sample, source_dir, target_dir, tri
   # detector v4 (F2): mixed adapters in a single-end library -> column adapter_mixed ("A1,A2,..."), used by the
   # insert finder's guard (insert_detector_guard()); the classic trim keeps the single adapter
   if (!identical(study_sample$LibraryLayout, "PAIRED") && grepl("^[ACGT]{5,}$", barcode_dt$adapter[1])) {
-    raw <- tryCatch(run_files_organizer(study_sample, source_dir)[[1]][1], error = function(e) NA_character_)
+    raw <- tryCatch(run_files_organizer(study_sample, source_dir, extra_files_warning = FALSE)[[1]][1], error = function(e) NA_character_)
     mixed <- if (!is.na(raw) && file.exists(raw))
       tryCatch(mixed_adapter_scan(raw, barcode_dt$adapter[1]), error = function(e) NULL)
     if (length(mixed)) barcode_dt[, adapter_mixed := paste(mixed, collapse = ",")]
@@ -1523,7 +1486,7 @@ barcode_detection_for_trim <- function(study_sample, source_dir, target_dir, tri
   # detector v4 (F3): no adapter found in short reads: a known adapter prefix enriched at the read 3' end -> column
   # adapter_partial, the insert finder's guard adapter (>= 5 nt overlaps are cut, insert-less reads are dimers)
   if (!identical(study_sample$LibraryLayout, "PAIRED") && !grepl("^[ACGT]{5,}$", barcode_dt$adapter[1])) {
-    raw <- tryCatch(run_files_organizer(study_sample, source_dir)[[1]][1], error = function(e) NA_character_)
+    raw <- tryCatch(run_files_organizer(study_sample, source_dir, extra_files_warning = FALSE)[[1]][1], error = function(e) NA_character_)
     partial <- if (!is.na(raw) && file.exists(raw)) tryCatch(partial_adapter_scan(raw), error = function(e) NULL)
     if (length(partial)) barcode_dt[, adapter_partial := unname(partial)]
   }
@@ -1621,19 +1584,15 @@ barcode_trim_pass <- function(barcode_dt, study_sample, target_dir, trimmed_dir,
 #' @return invisible(NULL)
 #' @noRd
 move_trimmed_files <- function(study_sample, trimmed_dir, barcode_dir) {
-  # Ignores file 2 in pair for now!
   run <- study_sample$Run
 
-  file_trim_all <- run_files_organizer(study_sample, trimmed_dir)[[1]]
-  file_trim <- file_trim_all[1]
-  json_file <- grep(run, dir(trimmed_dir, "\\.json$", full.names = TRUE), value = TRUE)
-  html_file <- grep(run, dir(trimmed_dir, "\\.html$", full.names = TRUE), value = TRUE)
-
-  all_3_old_files <- c(file_trim, json_file, html_file)
-  all_3_new_files <- sub("/trimmed_", "/", file.path(barcode_dir, basename(all_3_old_files))) # /trimmed2_
-  stopifnot(length(file_trim) > 0)
+  file_trim_all <- run_files_organizer(study_sample, trimmed_dir, extra_files_warning = FALSE)[[1]]
+  json_file <- run_report_files(trimmed_dir, run, ".json")
+  html_file <- run_report_files(trimmed_dir, run, ".html")
+  all_3_old_files <- c(file_trim_all, json_file, html_file)
+  all_3_new_files <- file.path(barcode_dir, sub("^trimmed_", "", basename(all_3_old_files)))
   stopifnot(!any(duplicated(all_3_new_files)))
-  # Step 4: Move old files
+  # Move the reports and all reads together.
   dir.create(barcode_dir, showWarnings = FALSE, recursive = TRUE)
   fs::file_move(all_3_old_files, all_3_new_files)
   return(all_3_new_files[1])

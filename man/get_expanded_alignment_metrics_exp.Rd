@@ -6,14 +6,14 @@
 \usage{
 get_expanded_alignment_metrics_exp(
   df,
-  fasta_dir = file.path(dirname(libFolder(df)), "trim", "SINGLE"),
+  fasta_dir = file.path(dirname(libFolder(df)), "trim", c("SINGLE", "PAIRED")),
   BPPARAM = MulticoreParam(8, exportglobals = FALSE)
 )
 }
 \arguments{
 \item{df}{ORFik experiment}
 
-\item{fasta_dir}{path of collapsed files}
+\item{fasta_dir}{directories containing collapsed files}
 
 \item{BPPARAM}{a BPPARAM object}
 }

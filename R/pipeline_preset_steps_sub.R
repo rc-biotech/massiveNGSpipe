@@ -39,7 +39,7 @@ pipeline_download <- function(pipeline, config, pipelines = list(pipeline)) {
               info$LibraryLayout[info$Run == run] == "PAIRED",
               config$compress_raw_data)
         }, logical(1))
-        info <- info[!already_done]
+        info <- info[which(!already_done)]
 
         if (nrow(info) > 0) {
           run_experiment_subprocess(
@@ -277,9 +277,7 @@ resolve_align_scratch <- function(file1, output_dir, run, config) {
       cleanup = function() unlink(scratch_dir, recursive = TRUE))
 }
 
-#' Remove contaminants and align the reads to genome, for ONE organism of
-#' ONE study. Single and paired end reads are handled separately, so the
-#' resulting logs are renamed with a "_SINGLE" and/or "_PAIRED" suffix.
+#' Align one selected read per run for one organism of a study.
 #'
 #' The per-pair alignment loop plus alignment_final_checks() run in a
 #' subprocess (STAR/multiQC's own console output does not otherwise get
@@ -360,13 +358,9 @@ pipeline_align_one_organism <- function(pipeline, organism, config, pipelines = 
   done_runs <- samples_done(config, "aligned", experiment)
   runs <- runs_full[!(Run %in% done_runs)]
   # Runs trimmed from one chosen mate are single-end from here on (mate_override_manual.csv)
-  if (did_collapse) runs <- apply_mate_override_layout(runs, trimmed_dir)
+  if (did_trim || did_collapse) runs <- apply_mate_override_layout(runs, trimmed_dir)
   pairs <- if (nrow(runs) > 0) run_files_organizer(runs, input_dir) else list()
 
-  first_pair_index <- which(lengths(pairs) == 2)[1]
-  any_paired <- !is.na(first_pair_index)
-  # Untrimmed raw input (RNA-seq preset): check for short-insert libraries
-  # first -- see short_insert_adapter() for the real case this comes from.
   raw_input <- !did_trim && !did_collapse
   # Guard before adapter probing, strand detection or STAR: metadata may
   # misidentify colour-space files as ordinary base-space RNA reads.
@@ -374,38 +368,21 @@ pipeline_align_one_organism <- function(pipeline, organism, config, pipelines = 
     for (i in seq_along(pairs))
       assert_base_space_fastq(pairs[[i]][!is.na(pairs[[i]])], runs$Run[i])
   }
-  adapter_rds <- file.path(output_dir, "inline_trim_adapter.rds")
-  short_insert <- raw_input && length(pairs) > 0 &&
-    (if (file.exists(adapter_rds)) !is.na(readRDS(adapter_rds))
-     else !is.na(short_insert_adapter(pairs[[1]][1])))
-  strandMode <- 1
-  if (any_paired) {
-    if (!file.exists(file.path(output_dir, "strandMode.rds"))) {
-      message("Paired end ignored for now, detecting forward direction read file and
-          using that only!")
-      genomeDir <- file.path(index, "genomeDir")
-      strandMode <- detect_strand_mode(pairs[[first_pair_index]][1],
-                                       pairs[[first_pair_index]][2],
-                                       genomeDir, star = star.path,
-                                       keepGenomeLoaded = "LoadAndKeep",
-                                       short_insert = short_insert)
-
-      saveRDS(strandMode, file.path(output_dir, "strandMode.rds"))
-    } else strandMode <- readRDS(file.path(output_dir, "strandMode.rds"))
+  # Use the full study here: a retry may consist of just one paired run.
+  mixed <- length(unique(runs_full$LibraryLayout)) > 1L
+  if (length(pairs)) {
+    owner_id <- star_index_claim(index)
+    on.exit(star_index_release(index, owner_id), add = TRUE)
   }
-  # Select adapters per Run, not from the first library in the study.
-  # The old study-wide cache remains relevant only to the mate probe above.
+  mate <- alignment_mates(pairs, mixed, raw_input, output_dir, index, star.path)
   inline_adapter <- stats::setNames(rep(NA_character_, nrow(runs)), runs$Run)
   if (raw_input) for (i in seq_along(pairs)) {
-    mate <- if (length(pairs[[i]]) > 1L && !is.na(pairs[[i]][2])) strandMode else 1L
-    inline_adapter[[runs$Run[i]]] <- rna_inline_adapter(pairs[[i]][mate], runs$Run[i], output_dir)
+    inline_adapter[[runs$Run[i]]] <- rna_inline_adapter(pairs[[i]][mate[i]], runs$Run[i], output_dir)
   }
 
   if (nrow(runs) > 0) {
-    owner_id <- star_index_claim(index)
-    on.exit(star_index_release(index, owner_id), add = TRUE)
     run_experiment_subprocess(
-      func = function(pairs, runs, strandMode, output_dir, index, steps,
+      func = function(pairs, runs, mate, output_dir, index, steps,
                       keep.unaligned.genome, star.path, fastp.path,
                       input_dir, config, experiment, owner_id, keep_loaded_after,
                       inline_adapter) {
@@ -419,7 +396,6 @@ pipeline_align_one_organism <- function(pipeline, organism, config, pipelines = 
           R1_R2 <- pairs[[pair_index]]
           cat("Single end mode\n")
           cat("Run ", pair_index, " / ", length(pairs), "\n")
-          single_end <- lengths(pairs[pair_index]) == 1
           run <- runs[pair_index]$Run
           run_adapter <- inline_adapter[[run]]
           inline_trim <- !is.na(run_adapter)
@@ -433,8 +409,8 @@ pipeline_align_one_organism <- function(pipeline, organism, config, pipelines = 
           # different process's still-active claim) needs it anymore.
           keep.index.in.memory <- !is_last_sample || keep_loaded_after ||
             !star_index_safe_to_remove(index, owner_id)
-          file1 <- R1_R2[ifelse(single_end, 1, strandMode)]
-          file2 <- if (!is.na(R1_R2[2]) & FALSE) {R1_R2[ifelse(strandMode == 1, 2, 1)]}
+          file1 <- R1_R2[mate[pair_index]]
+          file2 <- NULL  # one selected read per Run, including RNA pairs
 
           # Dynamic BAM-sort RAM check -- see R/pipeline_align_memory.R's
           # own header for the real incident this comes from. A sample
@@ -564,13 +540,10 @@ pipeline_align_one_organism <- function(pipeline, organism, config, pipelines = 
             }
             scratch$cleanup()
           }
-          if (inline_trim) { # Keep fastp reports, drop the trimmed fastq
-            trimmed <- list.files(file.path(output_dir, "trim"),
-                                  pattern = paste0("^trimmed2?_", run, ".*\\.fastq$"),
-                                  full.names = TRUE)
-            if (length(trimmed) > 0) fs::file_delete(trimmed)
+          if (inline_trim) { # Keep fastp reports, drop only the selected input's trimmed FASTQ
+            trimmed <- file.path(output_dir, "trim", paste0("trimmed_", trimcollapse_id(file1), ".fastq"))
+            if (file.exists(trimmed)) fs::file_delete(trimmed)
           }
-          #TODO: Now _1 and _2 will be kept, but fixed in cleanup, do I want it like that ?
           set_sample_flag(config, "aligned", experiment, run)
         }
         todo <- which(!(runs$Run %in% samples_done(config, "aligned", experiment)))
@@ -589,7 +562,7 @@ pipeline_align_one_organism <- function(pipeline, organism, config, pipelines = 
         }
         alignment_final_checks(input_dir, output_dir, runs, pairs, config, steps)
       },
-      args = list(pairs = pairs, runs = runs, strandMode = strandMode,
+      args = list(pairs = pairs, runs = runs, mate = mate,
                   output_dir = output_dir, index = index, steps = steps,
                   keep.unaligned.genome = keep.unaligned.genome,
                   star.path = star.path, fastp.path = fastp.path,
@@ -640,13 +613,14 @@ alignment_final_checks <- function(input_dir, output_dir, runs, pairs, config, s
   # alignment rate is knowable right after align, well before pshift runs.
   check_alignment_rate(output_dir, config$min_alignment_rate_pshift)
 
-  dir_info <- as.data.table(fs::dir_info(file.path(output_dir, "aligned"), type = "file"))
-  dir_info <- dir_info[grep(paste(runs$Run, collapse = "|"), path)][grep("\\.bam$", path)]
-  if (nrow(dir_info) < nrow(runs)) {
-    stop("You have missing bam files in your aligned folder!")
-  }
-  if (any(dir_info$size == 0)) {
-    stop("You have empty bam files in your aligned folder!")
+  bams <- list.files(file.path(output_dir, "aligned"), pattern = "\\.bam$", full.names = TRUE)
+  for (i in seq_len(nrow(runs))) {
+    run <- runs$Run[i]
+    hits <- native_run_bams(bams, run, runs$LibraryLayout[i])
+    if (length(hits) > 1L) stop("Several STAR outputs for ", run)
+    if (!length(hits)) hits <- bams[basename(bams) == paste0(run, ".bam")]
+    if (!length(hits)) stop("You have missing bam files in your aligned folder! ", run)
+    if (any(file.size(hits) == 0)) stop("You have empty bam files in your aligned folder! ", run)
   }
   # Input retention follows the kind of file actually aligned. In the RNA
   # preset these are raw FASTQs; delete_collapsed_files must not delete them.
@@ -670,29 +644,9 @@ alignment_final_checks <- function(input_dir, output_dir, runs, pairs, config, s
   }
 }
 
-#' Remove contaminants and align the reads to genome. Single and paired end
-#' reads are handled separately, so the resulting logs are renamed with a
-#' "_SINGLE" and/or "_PAIRED" suffix.
-#'
-#' Runs in a subprocess for log hygiene (STAR's own console output does
-#' not otherwise get captured, see run_experiment_subprocess()). This is a
-#' whole-folder STAR call (ORFik::STAR.align.folder()), not a per-sample R
-#' loop, so unlike pipeline_trim()/pipeline_align() there is no natural
-#' per-sample point to hook a marker write into -- the checklist only ever
-#' shows study-level counts for this stage, same limitation as
-#' pshift/valid_pshift/pcounts (ORFik's own internal BiocParallel dispatch).
-#'
-#' Unlike \code{\link{pipeline_align_one_organism}}, this never passes
-#' \code{keep.index.in.memory}/\code{keepGenomeLoaded} to
-#' \code{ORFik::STAR.align.folder()} at all, so it always defaults to
-#' FALSE -- the contaminant index is never put into shared memory here,
-#' so it is not exposed to the cross-process race that function guards
-#' against, and needs no claim/release of its own. Still extracted to
-#' one-organism granularity (same as align/cleanup) purely so
-#' \code{\link{pipe_align_clean}}'s flattened, organism-sorted dispatch
-#' can call all three stages at matching granularity -- a study's
-#' mouse-organism contaminant removal must never block its
-#' already-ready human-organism alignment from starting.
+#' Run the optional contaminant step for one organism.
+#' Uniform libraries retain the folder workflow. Mixed libraries share one
+#' output directory but each call receives just that run's actual inputs.
 #' @inheritParams pipeline_download
 #' @param organism character, one name from \code{names(pipeline$organisms)}
 #' @param pipelines the full pipelines list, used only to render the
@@ -709,17 +663,31 @@ pipeline_align_contaminants_one_organism <- function(pipeline, organism, config,
     did_collapse <- "collapsed" %in% names(config$flag)
     keep.contaminants <- config$keep_contaminants
     experiment <- conf["exp"]
+    mixed <- length(unique(runs$LibraryLayout)) > 1L
+    did_trim <- "trim" %in% names(config$flag)
+    if (did_trim || did_collapse) runs <- apply_mate_override_layout(runs, trimmed_dir)
+    mixed <- mixed || length(unique(runs$LibraryLayout)) > 1L
+    input_dir <- if (did_collapse) file.path(trimmed_dir, unique(runs$LibraryLayout)) else
+      if (did_trim) trimmed_dir else conf["fastq"]
     run_experiment_subprocess(
-      func = function(runs, trimmed_dir, output_dir, did_collapse, keep.contaminants, index) {
-        if (any(runs$LibraryLayout == "SINGLE")) {
-          input_dir <- ifelse(did_collapse,
-                              fs::path(trimmed_dir, "SINGLE"),
-                              trimmed_dir)
-          ORFik::STAR.align.folder(
-            input.dir = input_dir,
-            output.dir = output_dir, keep.contaminants = keep.contaminants,
-            index.dir = index, steps = "co", paired.end = FALSE
-          )
+      func = function(runs, input_dir, output_dir, keep.contaminants, index, mixed, did_collapse) {
+        if (mixed) {
+          inputs <- run_files_organizer(runs, input_dir)
+          for (reads in inputs) {
+            ORFik::STAR.align.single(reads[1], if (length(reads) == 2L) reads[2] else NULL,
+              output.dir = output_dir, index.dir = index, steps = "co",
+              keep.contaminants = keep.contaminants)
+          }
+          return(invisible(NULL))
+        }
+        # The folder API takes a scalar paired.end. A collapsed pair
+        # contributes one R1 FASTA. Preserve legacy names for uniform SE.
+        paired <- all(runs$LibraryLayout == "PAIRED")
+        ORFik::STAR.align.folder(
+          input.dir = input_dir, output.dir = output_dir, keep.contaminants = keep.contaminants,
+          index.dir = index, steps = "co", paired.end = paired && !did_collapse
+        )
+        if (!paired) {
           for (stage in c("contaminants_depletion")) {
             fs::file_move(
               fs::path(output_dir, stage, "LOGS"),
@@ -735,25 +703,10 @@ pipeline_align_contaminants_one_organism <- function(pipeline, organism, config,
               ))
             )
           }
-
-        }
-        if (any(runs$LibraryLayout == "PAIRED")) {
-          input_dir <- ifelse(did_collapse,
-                              fs::path(trimmed_dir, "PAIRED"),
-                              trimmed_dir)
-          # message("Paired end ignored for now, running collapsed pair mode only!")
-          collapsed_paired_end_mode <- TRUE
-          ORFik::STAR.align.folder(
-            input.dir = input_dir,
-            output.dir = output_dir,
-            index.dir = index, steps = "co",
-            keep.contaminants = keep.contaminants,
-            paired.end = collapsed_paired_end_mode
-          )
         }
       },
-      args = list(runs = runs, trimmed_dir = trimmed_dir, output_dir = output_dir,
-                  did_collapse = did_collapse, keep.contaminants = keep.contaminants, index = index),
+      args = list(runs = runs, input_dir = input_dir, output_dir = output_dir,
+                  keep.contaminants = keep.contaminants, index = index, mixed = mixed, did_collapse = did_collapse),
       logfile_out = file.path(pipeline_log_base(config), "console", "contam", paste0(experiment, ".out.log")),
       logfile_err = file.path(pipeline_log_base(config), "console", "contam", paste0(experiment, ".err.log")),
       on_poll = function() pipeline_checklist(pipelines, config)
@@ -816,17 +769,18 @@ pipeline_cleanup_one_organism <- function(pipeline, organism, config) {
         # file and fs::file_move() moving it onto itself, which
         # reports [ENOENT] "no such file" and DELETES it instead of
         # no-op'ing (PRJNA926112-homo_sapiens, 2026-10-05).
-        # Native outputs are resolved with an anchored pattern (optional trim/collapse prefix, the exact Run, optional
-        # paired read-1 suffix), not match_bam_to_metadata()'s substring search, which also hit the stale <Run>.bam
-        # and then failed on paired names (<Run>_1_Aligned...): PRJNA1047529 RNA, 2026-10-16.
-        native_output <- vapply(study_org$Run, function(run) {
-          hit <- list.files(bam_dir, full.names = TRUE, pattern = paste0(
-            "^(collapsed_)?(trimmed2?_)?", run, "(_1|_R1_001)?_Aligned\\.sortedByCoord\\.out\\.bam$"))
+        # Either mate can be selected by the RNA strand probe.
+        bams <- list.files(bam_dir, pattern = "\\.bam$", full.names = TRUE)
+        native_output <- vapply(seq_len(nrow(study_org)), function(i) {
+          run <- study_org$Run[i]
+          hit <- native_run_bams(bams, run, study_org$LibraryLayout[i])
           if (length(hit) > 1) stop("Several STAR outputs for ", run, ": ", paste(basename(hit), collapse = ", "))
           if (length(hit) == 0) NA_character_ else hit
         }, character(1))
+        if (anyDuplicated(native_output[!is.na(native_output)]))
+          stop("A STAR output matches multiple runs")
         has_pending_native_output <- !is.na(native_output)
-        rename_study_org <- study_org[has_pending_native_output]
+        rename_study_org <- study_org[which(has_pending_native_output)]
         new_file_names <- fs::path(bam_dir, rename_study_org$Run, ext = "bam")
 
         if (nrow(rename_study_org) > 0) {
@@ -844,7 +798,9 @@ pipeline_cleanup_one_organism <- function(pipeline, organism, config) {
 
         if (did_collapse) {
           collapsed_dir <- fs::path(conf["bam"], "trim", "SINGLE")
-          save_expanded_alignment_metrics(bam_dir, collapsed_dir, study_org,
+          mixed <- length(unique(study_org$LibraryLayout)) > 1L
+          study_org <- apply_mate_override_layout(study_org, dirname(collapsed_dir))
+          save_expanded_alignment_metrics(bam_dir, collapsed_dir, study_org, include_read1 = mixed,
                                           BPPARAM = bpparam_from_config(config, "trim"))
         }
 

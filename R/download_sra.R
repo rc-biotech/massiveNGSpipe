@@ -326,7 +326,8 @@ cleanup_and_validate_fastq_download <- function(accession, outdir, PAIRED_END,
   if(!compress) {
     compression_format <- compression_format_regex <- ""
   } else compression_format_regex <- paste0("\\", compression_format)
-  filenames_all <- filenames <- list.files(outdir, pattern = accession)
+  # An accession can be a prefix of a sibling with a different layout.
+  filenames_all <- filenames <- list.files(outdir, pattern = paste0("^", accession, "([_.]|$)"))
   if (length(filenames) == 0) stop("There are no files with pattern ", accession, "in directory: ",
                                    outdir)
   suffix_regex <- paste0("\\", suffix, compression_format_regex)
@@ -336,7 +337,7 @@ cleanup_and_validate_fastq_download <- function(accession, outdir, PAIRED_END,
   # TODO: Check this is correct, If special format .lite fastq, remove the larger file
   lite_file_format <- paste0(accession, c("", "_1"), suffix, compression_format)
   if (setequal(filenames, lite_file_format)) {
-    lite_file_regex <- paste0(accession, "_1", suffix_regex)
+    lite_file_regex <- paste0("^", accession, "_1", suffix_regex, "$")
     lite_file <- list.files(outdir, lite_file_regex, full.names = TRUE)
     message("Removing detected 'lite file' from SRA: ", lite_file)
     file.remove(lite_file)
@@ -444,9 +445,8 @@ validate_fastq_download <- function(filenames, accession, PAIRED_END, is_compres
         PAIRED_END
     )
   } else {
-    fs::file_delete(fs::dir_ls(outdir,
-                               glob = paste0("**/", accession, paste0("*", suffix))
-    ))
+    invalid <- filenames[endsWith(filenames, suffix) & startsWith(filenames, paste0(accession, "_"))]
+    if (length(invalid)) fs::file_delete(file.path(outdir, invalid))
     stop(
       "Deleting .fastq suffix files, invalid filenames returned from fasterq-dump: ",
       paste(filenames, collapse = " ")

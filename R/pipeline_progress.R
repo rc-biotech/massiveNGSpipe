@@ -273,6 +273,11 @@ save_report <- function(status_per_study_list) {
     return(dt.trim.single)
   }), fill = TRUE)
 
+  valid_path <- file.path(report_dir, "FINAL_LIST.csv")
+  valid_runs <- if (file.exists(valid_path)) fread(valid_path, integer64 = "double") else NULL
+  if (!is.null(valid_runs) && "raw_library" %in% names(dt.trim))
+    dt.trim[, raw_library := output_run_id(raw_library, valid_runs$Run)]
+
   # Enrich with each study's own adapter_barcode_table.csv (written by
   # pipeline_trim() for RFP libraries, see check_adapter_barcode_quality()
   # in R/pshift_diagnostics.R) -- trimming.table() alone only reports
@@ -304,12 +309,11 @@ save_report <- function(status_per_study_list) {
     fwrite(dt.trim, trimming_file)
   }
 
-  if (file.exists(file.path(report_dir, "FINAL_LIST.csv"))) {
-    valid_runs <- fread(file.path(report_dir, "FINAL_LIST.csv"))
+  if (!is.null(valid_runs)) {
     # dt has no 'sample' column when no alignment stats were found (empty data.table): 'sample' then resolved to
     # base::sample and gsub() failed with "cannot coerce type 'closure' to vector of type 'character'"
     # (rna-strand-rebuild-b1/b2/b3-20261201, after every finished study session).
-    dt_temp <- if ("sample" %in% colnames(dt)) dt[gsub("collapsed_trimmed_|trimmed_|trimmed2_", "", dt$sample) %in% valid_runs$Run] else dt
+    dt_temp <- if ("sample" %in% colnames(dt)) dt[output_run_id(dt$sample, valid_runs$Run) %in% valid_runs$Run] else dt
     if (nrow(dt.trim) > 0) {
       if (nrow(dt_temp) > 0) dt <- dt_temp
       dt_temp <- dt.trim[raw_library %in% valid_runs$Run]

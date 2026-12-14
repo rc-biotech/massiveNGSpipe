@@ -215,7 +215,7 @@ pipeline_metadata <- function(accessions, config, force = FALSE, max_attempts = 
 }
 
 pipeline_metadata_filter <- function(all_SRA_metadata, organisms = "all",
-                                     LibraryLayouts = "SINGLE",
+                                     LibraryLayouts = c("SINGLE", "PAIRED"),
                                      LibraryStrategy = library_strategies_allowed(),
                                      Platforms = "ILLUMINA",
                                      removeAllNACols = TRUE) {
@@ -529,7 +529,9 @@ add_new_data <- function(accessions, config, organisms = "all",
 }
 
 match_bam_to_metadata <- function(bam_dir, study, paired_end, format = c("_Aligned.sortedByCoord.out.bam", ".bam")) {
-  study$LibraryLayout <- "SINGLE"
+  # STAR writes one BAM per Run, including for a selected mate.
+  study <- copy(study)
+  study[, LibraryLayout := "SINGLE"]
   bam_files <- run_files_organizer(study, bam_dir, format = format)
   stopifnot(all(lengths(bam_files) == 1))
   bam_files <- unlist(bam_files)
@@ -561,12 +563,9 @@ cleanup_metadata_for_exp <- function(study) {
   }
   fraction <- gsub(remove, "", fraction); fraction <- gsub(remove, "", fraction)
   fraction <- gsub(remove, "", fraction); fraction <- gsub(remove, "", fraction)
-  # PAIRED END
-  paired_end <- study$LibraryLayout == "PAIRED"
-  if (any(paired_end)) {
-    message("Only running single end for now, make fix for this to work normally")
-    paired_end <- FALSE
-  }
+  # The aligner passes exactly one input to STAR per Run. ORFik's
+  # pairedEndBam describes records in the final BAM, not the raw reads.
+  paired_end <- rep(FALSE, nrow(study))
   return(list(condition = condition, stage = stage, fraction = fraction,
               paired_end = paired_end))
 }
@@ -718,7 +717,7 @@ organism_name_cleanup <- function(organisms) {
 }
 
 search_for_fasta_files <- function(dir, full.names = TRUE) {
-  grep("\\.md5$", list.files(dir, "\\.(fa|fna|fasta|fastq)(\\.gz)?$", full.names = full.names),
+  grep("\\.md5$", list.files(dir, "\\.(fa|fna|fasta|fastq|fq)(\\.gz)?$", full.names = full.names),
        invert = TRUE, value = TRUE)
 }
 
@@ -736,7 +735,7 @@ search_for_fasta_files <- function(dir, full.names = TRUE) {
 #' are equal, or specify for each file if multiple. Example: "Homo sapiens"
 #' @param sample_title Define a valid sample name per sample, like,
 #'  'WT_ribo_cyclohexamide_rep1'
-#' @param paired character, either "SINGLE" or "PAIRED"
+#' @param paired logical or "SINGLE" / "PAIRED", one value or one per input file
 #' @param Model Sequencing machine name, default: "Illumina Genome Analyzer",
 #' give single if all are equal, or specify for each file if multiple.
 #' @param Platform Sequencing machine platform, default: "ILLUMINA",
@@ -766,7 +765,6 @@ local_study_csv <- function(dir, exp_name, files = search_for_fasta_files(dir),
                             replicate = "",
                             condition = "",
                             fraction = "") {
-  #if (any(paired %in% "PAIRED")) stop("Only single end supported for now!")
   message("Using files:")
   print(basename(files))
   stopifnot(length(files) > 0)
@@ -777,32 +775,29 @@ local_study_csv <- function(dir, exp_name, files = search_for_fasta_files(dir),
   is_paired <- paired == "PAIRED"
   message("- Total Runs: ", sum(!is_paired) + (sum(is_paired) / 2), " (Files: ", length(files), ")")
 
-  if (length(unique(paired)) == 2) {
-    stopifnot(length(paired) == length(files))
-  }
+  stopifnot(length(paired) == length(files))
   if (is.character(avgLength) && length(avgLength) == 1 && avgLength == "auto") {
     avgLength <- sapply(files, function(file) round(mean(width(readDNAStringSet(file, nrec = 100, format = c("fasta", "fastq")[1 + grepl("\\.fastq|\\.fq", file)])))))
   }
 
-  file_basenames <- gsub("\\.fast.*", "", basename(files))
-  file_basenames_split <- file_basenames
-  file_basenames_unique <- unique(gsub("_\\.[1-9]\\.fast", "", file_basenames))
+  ids <- sub("\\.(fa|fna|fq|fastq|fasta)(\\.gz)?$", "", basename(files))
   size_MB <- floor(file.size(files)/1024^2)
-
-
+  read_2 <- rep(FALSE, length(files))
   if (any(is_paired)) {
-    unique_samples <- gsub("_R(1|2)$", "", gsub("_\\d+$", "", file_basenames_unique[is_paired]))
-    file_basenames_unique <- unique_samples
-    unique_samples_uniqed <- unique(unique_samples)
-    stopifnot(max(table(unique_samples)) == 2)
-    read_2 <- duplicated(unique_samples)
-    user_defined_paired_end_samples <- sum(is_paired)
-    detected_paired_end_samples <- sum(read_2)*2
-    stopifnot(detected_paired_end_samples == user_defined_paired_end_samples)
-    size_MB[!read_2] <- size_MB[!read_2] + size_MB[read_2]
+    # Index by file until metadata have been attached, even if mates are
+    # nonadjacent or R2 comes first. SE names can themselves end in digits.
+    mate_pattern <- "(_[12]|_R[12](_001)?)$"
+    if (!all(grepl(mate_pattern, ids[is_paired]))) stop("Missing mate suffix for paired file")
+    read_2 <- is_paired & grepl("(_2|_R2(_001)?)$", ids)
+    r1 <- which(is_paired & !read_2)
+    r2 <- which(read_2)
+    ids[is_paired] <- sub(mate_pattern, "", ids[is_paired])
+    if (anyDuplicated(ids[r1]) || anyDuplicated(ids[r2]) || !setequal(ids[r1], ids[r2]))
+      stop("Expected exactly one R1 and R2 per paired Run")
+    size_MB[r1] <- size_MB[r1] + size_MB[r2[match(ids[r1], ids[r2])]]
   }
 
-  dt_temp <- data.table(Run = file_basenames_unique,
+  dt_temp <- data.table(Run = ids,
                         spots = NA, bases = NA, avgLength = avgLength,
                         size_MB, LibraryName, LibraryStrategy,
                         LibrarySource, LibraryLayout = paired,
@@ -815,14 +810,14 @@ local_study_csv <- function(dir, exp_name, files = search_for_fasta_files(dir),
 
   if (auto_detect) {
     dt_temp[grepl("^(monosome_|monosomes_)", sample_title) == TRUE, sample_title := paste0("RFP_", sample_title)]
-    dt_temp <- ORFik:::metadata.autnaming(dt_temp)
+    dt_temp <- copy(ORFik:::metadata.autnaming(dt_temp))
   }
 
   add_meta_columns(dt_temp,
                    batch, timepoint, cell_line, tissue,
                    replicate, condition, fraction)
   if (any(is_paired)) {
-    dt_temp <- dt_temp[!read_2,]
+    dt_temp <- dt_temp[which(!read_2)]
   }
   stopifnot(!anyDuplicated(dt_temp$Run))
 

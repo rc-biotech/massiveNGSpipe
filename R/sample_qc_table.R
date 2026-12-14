@@ -25,8 +25,8 @@ sample_qc_table <- function(exp, accepted_lengths = c(20, 21, 25:33), exp_dir = 
   num <- function(x) suppressWarnings(as.numeric(x))
   # fastp
   fp <- rbindlist(lapply(runs, function(r) {
-    f <- file.path(study_dir, "trim", paste0("report_", r, ".json"))
-    if (!file.exists(f)) return(NULL)
+    f <- run_report_files(file.path(study_dir, "trim"), r, ".json")
+    if (length(f) != 1L) return(NULL)
     j <- tryCatch(jsonlite::fromJSON(f), error = function(e) NULL)
     if (is.null(j)) return(NULL)
     s <- j$summary
@@ -39,7 +39,9 @@ sample_qc_table <- function(exp, accepted_lengths = c(20, 21, 25:33), exp_dir = 
   # adapter / barcode table
   ab <- file.path(study_dir, "trim", "adapter_barcode_table.csv")
   if (file.exists(ab)) {
-    x <- fread(ab, colClasses = "character")
+    x <- fread(ab, colClasses = "character", integer64 = "double")
+    for (field in setdiff(c("id", "adapter", "barcode_detected", "barcode5p_size", "barcode3p_size",
+                            "reads_no_adapter_removed fastp(%)"), names(x))) x[, (field) := NA_character_]
     x <- x[, .(Run = id, adapter, barcode_detected, barcode5p_size = num(barcode5p_size), barcode3p_size = num(barcode3p_size),
                no_adapter_removed_pct = num(`reads_no_adapter_removed fastp(%)`))]
     out <- merge(out, x, by = "Run", all.x = TRUE, sort = FALSE)
@@ -48,8 +50,8 @@ sample_qc_table <- function(exp, accepted_lengths = c(20, 21, 25:33), exp_dir = 
   # is not used (old protocol; studies were reprocessed without it), so leftover contaminants_depletion/ logs are ignored.
   star_log <- function(dirs, r) {
     for (d in dirs) {
-      f <- list.files(d, paste0(r, "_Log\\.final\\.out$"), full.names = TRUE)[1]
-      if (!is.na(f)) return(readLines(f))
+      f <- run_output_files(list.files(d, full.names = TRUE), r, "_Log.final.out")
+      if (length(f) == 1L) return(readLines(f))
     }
     NULL
   }

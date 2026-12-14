@@ -182,7 +182,7 @@ qcf_study_features <- function(base, runs, exp_file = NULL, txdb = NULL) {
     s <- data.table::rbindlist(lapply(sl, function(f) tryCatch(data.table::fread(f), error = function(e) NULL)), fill = TRUE)
     need <- c("sample", "Average mapped length", "Uniquely mapped reads %")
     if (nrow(s) && all(need %in% names(s))) {
-      s[, Run := sub("_.*$", "", sub("^collapsed_trimmed_|^trimmed_|^trimmed2_", "", sample))]
+      s[, Run := output_run_id(sample, runs)]
       s <- unique(s, by = "Run", fromLast = TRUE)
       out <- merge(out, s[, .(Run, star_mapped_len = as.numeric(`Average mapped length`))], by = "Run", all.x = TRUE)
     }

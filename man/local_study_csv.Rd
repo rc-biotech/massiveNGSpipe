@@ -48,7 +48,7 @@ are equal, or specify for each file if multiple. Example: "Homo sapiens"}
 \item{sample_title}{Define a valid sample name per sample, like,
 'WT_ribo_cyclohexamide_rep1'}
 
-\item{paired}{character, either "SINGLE" or "PAIRED"}
+\item{paired}{logical or "SINGLE" / "PAIRED", one value or one per input file}
 
 \item{Model}{Sequencing machine name, default: "Illumina Genome Analyzer",
 give single if all are equal, or specify for each file if multiple.}

@@ -4,7 +4,7 @@
 \alias{pipeline_collapse}
 \title{Collapse fastq/fasta
 Collapse trimmed single-end fasta/fastq reads and move them into "trim/SINGLE"
-subdirectory. PE reads are moved into "trim/PAIRED" without modification.}
+subdirectory. PE runs without a mate override contribute collapsed R1 in "trim/PAIRED".}
 \usage{
 pipeline_collapse(pipeline, config, pipelines = list(pipeline))
 }
