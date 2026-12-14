@@ -15,6 +15,32 @@
 
 MOTIF_FORMAT_VERSION <- 1L
 
+#' Which groups of a GRangesList lie (partly) outside the FASTA records
+#' @param grl GRangesList
+#' @param sizes named integer, FASTA record lengths (names = seqnames)
+#' @return logical, one per group: TRUE if any range is on an unknown sequence, starts below 1 or ends past
+#'  the record end
+#' @noRd
+motif_out_of_bounds <- function(grl, sizes) {
+  gr <- unlist(grl, use.names = FALSE)
+  limit <- sizes[as.character(seqnames(gr))]
+  bad <- is.na(limit) | start(gr) < 1L | end(gr) > limit
+  out <- logical(length(grl))
+  out[unique(rep.int(seq_along(grl), lengths(grl))[bad])] <- TRUE
+  out
+}
+
+#' Names of transcripts whose CDS or mRNA lies outside the FASTA records (annotation beyond the sequence end,
+#' e.g. Bombyx mori mito NC_002355.1); whole transcripts are rejected so CDS frame and paired mRNA stay intact
+#' @param cds,mrna GRangesList with matching names
+#' @param fai GRanges of FASTA records (Rsamtools::scanFaIndex())
+#' @return character, names of rejected transcripts
+#' @noRd
+motif_invalid_ids <- function(cds, mrna, fai) {
+  sizes <- setNames(width(fai), as.character(seqnames(fai)))
+  union(names(cds)[motif_out_of_bounds(cds, sizes)], names(mrna)[motif_out_of_bounds(mrna, sizes)])
+}
+
 #' Select and cache the anchor windows of one collection
 #' @param df collection ORFik experiment
 #' @param anchors character, "TIS", "TTS" and amino-acid pair strings
@@ -35,6 +61,17 @@ motif_select_regions <- function(df, anchors, extension = 300, max_ranges = 3000
   cds <- all_cds[names(all_cds) %in% subset]
   mrna <- mrna[names(mrna) %in% subset]
   stopifnot(length(cds) == length(mrna))
+  fai <- Rsamtools::scanFaIndex(df@fafile)
+  sizes <- setNames(width(fai), as.character(seqnames(fai)))
+  bad <- motif_invalid_ids(cds, mrna, fai)
+  if (length(bad)) {
+    warning("Motif regions: dropping ", length(bad), " of ", length(cds),
+            " transcripts with CDS/mRNA outside the FASTA records: ",
+            paste(head(bad, 5L), collapse = ", "), if (length(bad) > 5L) ", ...", call. = FALSE)
+    cds <- cds[!(names(cds) %in% bad)]
+    mrna <- mrna[!(names(mrna) %in% bad)]
+    if (!length(cds)) stop("Motif regions: no transcripts inside the FASTA records remain")
+  }
   mrna <- extendTrailersUntil(extendLeadersUntil(mrna, cds, extension), cds, extension)
   codon_seqs <- NULL
   out <- list()
@@ -59,6 +96,12 @@ motif_select_regions <- function(df, anchors, extension = 300, max_ranges = 3000
     n_anchor <- length(anchor)
     windows <- windowPerGroup(anchor, tx = mrna, upstream = extension, downstream = extension - 1)
     windows <- windows[widthPerGroup(windows) == extension * 2]
+    # Leader/trailer extension can pass a record end (e.g. genes near a contig end): such windows cannot be scored
+    oob <- motif_out_of_bounds(windows, sizes)
+    if (any(oob)) {
+      message(sprintf("--- %s: dropping %d windows outside the FASTA records", anchor_site, sum(oob)))
+      windows <- windows[!oob]
+    }
     if (length(windows) > max_ranges) {
       set.seed(seed)
       windows <- windows[sample(length(windows), max_ranges, replace = FALSE)]
