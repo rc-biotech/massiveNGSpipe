@@ -170,7 +170,7 @@ dirExp <- function(exp, rel_dir = "aligned", config = ORFik::config()) {
       # navigateExp takes one path. Show both layout folders when present.
       trim <- file.path(main_dir, exp, "trim")
       layouts <- file.path(trim, c("SINGLE", "PAIRED"))
-      if (all(dir.exists(layouts))) trim else if (dir.exists(layouts[2])) layouts[2] else layouts[1]
+      if (all(dir.exists(layouts))) trim else layouts[1]
     } else {
       file.path(config["fastq"], sub_dir, exp)
     }

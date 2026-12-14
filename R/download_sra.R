@@ -445,7 +445,8 @@ validate_fastq_download <- function(filenames, accession, PAIRED_END, is_compres
         PAIRED_END
     )
   } else {
-    invalid <- filenames[endsWith(filenames, suffix) & startsWith(filenames, paste0(accession, "_"))]
+    invalid <- filenames[filenames == paste0(accession, suffix) |
+                         (startsWith(filenames, paste0(accession, "_")) & endsWith(filenames, suffix))]
     if (length(invalid)) fs::file_delete(file.path(outdir, invalid))
     stop(
       "Deleting .fastq suffix files, invalid filenames returned from fasterq-dump: ",

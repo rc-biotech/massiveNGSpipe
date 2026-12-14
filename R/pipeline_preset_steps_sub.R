@@ -665,12 +665,17 @@ pipeline_align_contaminants_one_organism <- function(pipeline, organism, config,
     experiment <- conf["exp"]
     mixed <- length(unique(runs$LibraryLayout)) > 1L
     did_trim <- "trim" %in% names(config$flag)
-    if (did_trim || did_collapse) runs <- apply_mate_override_layout(runs, trimmed_dir)
-    mixed <- mixed || length(unique(runs$LibraryLayout)) > 1L
-    input_dir <- if (did_collapse) file.path(trimmed_dir, unique(runs$LibraryLayout)) else
-      if (did_trim) trimmed_dir else conf["fastq"]
+    # Only mixed studies resolve individual mates. Uniform folder calls use
+    # the declared layout and always start under trim, even without a trim step.
+    if (mixed) {
+      if (did_trim || did_collapse) runs <- apply_mate_override_layout(runs, trimmed_dir)
+      input_dir <- if (did_collapse) file.path(trimmed_dir, unique(runs$LibraryLayout)) else
+        if (did_trim) trimmed_dir else conf["fastq"]
+    } else {
+      input_dir <- ifelse(did_collapse, fs::path(trimmed_dir, runs$LibraryLayout[1]), trimmed_dir)
+    }
     run_experiment_subprocess(
-      func = function(runs, input_dir, output_dir, keep.contaminants, index, mixed, did_collapse) {
+      func = function(runs, input_dir, output_dir, keep.contaminants, index, mixed) {
         if (mixed) {
           inputs <- run_files_organizer(runs, input_dir)
           for (reads in inputs) {
@@ -680,12 +685,10 @@ pipeline_align_contaminants_one_organism <- function(pipeline, organism, config,
           }
           return(invisible(NULL))
         }
-        # The folder API takes a scalar paired.end. A collapsed pair
-        # contributes one R1 FASTA. Preserve legacy names for uniform SE.
         paired <- all(runs$LibraryLayout == "PAIRED")
         ORFik::STAR.align.folder(
           input.dir = input_dir, output.dir = output_dir, keep.contaminants = keep.contaminants,
-          index.dir = index, steps = "co", paired.end = paired && !did_collapse
+          index.dir = index, steps = "co", paired.end = paired
         )
         if (!paired) {
           for (stage in c("contaminants_depletion")) {
@@ -706,7 +709,7 @@ pipeline_align_contaminants_one_organism <- function(pipeline, organism, config,
         }
       },
       args = list(runs = runs, input_dir = input_dir, output_dir = output_dir,
-                  keep.contaminants = keep.contaminants, index = index, mixed = mixed, did_collapse = did_collapse),
+                  keep.contaminants = keep.contaminants, index = index, mixed = mixed),
       logfile_out = file.path(pipeline_log_base(config), "console", "contam", paste0(experiment, ".out.log")),
       logfile_err = file.path(pipeline_log_base(config), "console", "contam", paste0(experiment, ".err.log")),
       on_poll = function() pipeline_checklist(pipelines, config)

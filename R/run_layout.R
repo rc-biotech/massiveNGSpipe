@@ -18,7 +18,11 @@ run_output_files <- function(files, run, suffix, prefixes = c("", "trimmed_", "t
 }
 
 run_report_files <- function(dir, run, suffix) {
-  run_output_files(list.files(dir, full.names = TRUE), run, suffix, c("report_", "trimmed_", ""))
+  # A mate override can leave the original paired fastp report alongside its replacement.
+  exact <- file.path(dir, paste0("report_", run, suffix))
+  if (file.exists(exact)) return(exact)
+  hits <- run_output_files(list.files(dir, full.names = TRUE), run, suffix, c("report_", "trimmed_", ""))
+  if (length(hits) == 1L) hits else character()
 }
 
 # Return an index into each run's own input vector. Only intact pairs

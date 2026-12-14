@@ -249,6 +249,21 @@ status_per_study <- function(pipelines, config, show_status_per_exp, show_done,
               all_organism = all_organism))
 }
 
+# Resolve within one study, before renaming mate stems or joining adapter data.
+# A literal Run (including a local ID ending in _1) wins over any stale mate reports.
+resolve_trim_reports <- function(stats, runs) {
+  if (!"raw_library" %in% names(stats)) return(stats)
+  stems <- stats$raw_library
+  ids <- output_run_id(stems, runs)
+  # Without metadata, retain distinct local IDs such as sample_1 and sample_2.
+  if (is.null(runs)) return(stats[which(stems == ids | !(ids %in% stems))])
+  unique_id <- !duplicated(ids) & !duplicated(ids, fromLast = TRUE)
+  rows <- which(stems == ids | unique_id)
+  out <- stats[rows]
+  out[, raw_library := ids[rows]]
+  out
+}
+
 #' Store total trimming and alignment stats for pipeline
 #' @param status_per_study_list a list, the output of \link{status_per_study}
 #' @return invisible(NULL)
@@ -267,16 +282,13 @@ save_report <- function(status_per_study_list) {
   dt <- pipeline_summary_alignment(alignment.stats.all, summary_stats_dir)
 
   message("- Loading trimming stats for all studies..")
-  dt.trim <- rbindlist(lapply(trimmed.out.all, function(f) {
-    dt.trim.single <- try(ORFik::trimming.table(f), silent = TRUE)
-    if (is(dt.trim.single, "try-error")) dt.trim.single <- data.table()
-    return(dt.trim.single)
-  }), fill = TRUE)
-
   valid_path <- file.path(report_dir, "FINAL_LIST.csv")
   valid_runs <- if (file.exists(valid_path)) fread(valid_path, integer64 = "double") else NULL
-  if (!is.null(valid_runs) && "raw_library" %in% names(dt.trim))
-    dt.trim[, raw_library := output_run_id(raw_library, valid_runs$Run)]
+  dt.trim <- rbindlist(lapply(trimmed.out.all, function(f) {
+    dt.trim.single <- try(ORFik::trimming.table(f), silent = TRUE)
+    if (is(dt.trim.single, "try-error")) return(data.table())
+    resolve_trim_reports(dt.trim.single, valid_runs$Run)
+  }), fill = TRUE)
 
   # Enrich with each study's own adapter_barcode_table.csv (written by
   # pipeline_trim() for RFP libraries, see check_adapter_barcode_quality()
