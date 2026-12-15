@@ -570,6 +570,7 @@ harmonize_coldata_columns <- function(count_lists) {
 #' @return the cbind'd object
 #' @noRd
 safe_se_cbind <- function(count_lists) {
+  check_count_rownames(count_lists)
   out <- try(do.call(BiocGenerics::cbind, count_lists), silent = TRUE)
 
   if (!inherits(out, "try-error")) {
@@ -602,6 +603,35 @@ safe_se_cbind <- function(count_lists) {
   )
 
   stop(msg, call. = FALSE)
+}
+
+#' Stop when count tables of equal or unequal size have different rows
+#'
+#' Count tables made on different annotation caches (e.g. before / after ORFik
+#' leaves out transcripts wrapping the origin of a circular sequence) must not be
+#' column-bound: names the studies whose row names differ from the majority.
+#' @param count_lists named list of SummarizedExperiment (or similar) objects
+#' @return invisible TRUE, or an error naming the stale elements
+#' @noRd
+check_count_rownames <- function(count_lists) {
+  rn <- lapply(count_lists, rownames)
+  if (length(rn) < 2 || any(vapply(rn, is.null, logical(1)))) return(invisible(TRUE))
+  keys <- vapply(rn, function(x) paste(x, collapse = "\r"), character(1))
+  if (length(unique(keys)) == 1) return(invisible(TRUE))
+  ref <- rn[[which(keys == names(sort(table(keys), decreasing = TRUE))[1])[1]]]
+  bad <- which(keys != paste(ref, collapse = "\r"))
+  lab <- if (is.null(names(count_lists))) as.character(bad) else names(count_lists)[bad]
+  detail <- vapply(bad, function(i) {
+    miss <- setdiff(ref, rn[[i]]); extra <- setdiff(rn[[i]], ref)
+    paste0(" nrow=", length(rn[[i]]), ", missing ", length(miss), ", extra ", length(extra),
+           if (length(miss) + length(extra) == 0) " (same rows, other order)" else "",
+           if (length(extra)) paste0(" e.g. ", paste(head(extra, 3), collapse = ", ")) else "",
+           if (length(miss)) paste0(" missing e.g. ", paste(head(miss, 3), collapse = ", ")) else "")
+  }, character(1))
+  stop("cbind refused: count tables have different rows than the majority (nrow=", length(ref), ").\n",
+       paste0(lab, ":", detail, collapse = "\n"),
+       "\nFix: recount these studies on the current annotation cache (reset their pcounts flag).",
+       call. = FALSE)
 }
 
 #' Merge all studies per organism

@@ -260,3 +260,19 @@ test_that("collection library totals and gene-level sizes are keyed by Run (LIBS
   expect_error(collection_total_counts(se_bad), "unique Run")
   expect_error(collection_gene_lib_sizes(se[1:2, ], NULL, tx_lengths = tl[3:5], primary_file = NA_character_), "missing")
 })
+
+test_that("safe_se_cbind refuses count tables with different row names (stale annotation cache)", {
+  mk <- function(rows) SummarizedExperiment::SummarizedExperiment(
+    assays = list(counts = matrix(seq_along(rows), ncol = 1, dimnames = list(rows, NULL))))
+  ok <- c("tx1", "tx2", "tx3")
+  err <- tryCatch(safe_se_cbind(list(s1 = mk(ok), s2 = mk(ok), stale = mk(c("tx1", "tx2", "wrap")))),
+                  error = function(e) e)
+  expect_s3_class(err, "error")
+  expect_match(conditionMessage(err), "stale: nrow=3, missing 1, extra 1 e.g. wrap", fixed = TRUE)
+  expect_match(conditionMessage(err), "recount", fixed = TRUE)
+  err <- tryCatch(safe_se_cbind(list(s1 = mk(ok), s2 = mk(ok), stale = mk(c(ok, "wrap")))),
+                  error = function(e) e)
+  expect_match(conditionMessage(err), "stale: nrow=4, missing 0, extra 1", fixed = TRUE)
+  expect_error(safe_se_cbind(list(s1 = mk(ok), s2 = mk(rev(ok)))), "other order")
+  expect_identical(ncol(safe_se_cbind(list(s1 = mk(ok), s2 = mk(ok)))), 2L)
+})
