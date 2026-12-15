@@ -14,6 +14,7 @@ oligo_candidates_update(
   n_overrepresented = 10L,
   n_peaks_by_study = 100L,
   rrna_fasta = NULL,
+  trna_fasta = NULL,
   contaminant_index = NULL,
   threads = 4L,
   star = getOption("massiveNGSpipe.star_binary", ORFik::STAR.install()),
@@ -37,10 +38,13 @@ oligo_candidates_update(
 
 \item{n_peaks_by_study}{peaks in the per-study table (default 100)}
 
-\item{rrna_fasta}{rRNA reference fasta; NULL resolves \code{rrna_qc_reference(organism, must_exist = FALSE)},
+\item{rrna_fasta}{rRNA reference fasta (a classes.tsv with seqname, class, source next to it is used); NULL resolves \code{rrna_qc_reference(organism, must_exist = FALSE)},
 else \code{<ref>/<organism>/rRNA.fasta}}
 
-\item{contaminant_index}{STAR index used to annotate non-rRNA sequences (NULL: the organism's
+\item{trna_fasta}{tRNA reference used first to classify non-rRNA sequences (NULL: \code{trna_qc_reference(organism)},
+else \code{<ref>/<organism>/tRNA.fasta}; NA: skip)}
+
+\item{contaminant_index}{STAR index used to annotate the remaining non-rRNA sequences (NULL: the organism's
 \code{STAR_index/contaminants_genomeDir} if it exists; NA: skip)}
 
 \item{threads}{STAR threads}

@@ -95,3 +95,16 @@ test_that("oligo_greedy_cluster joins overlapping intervals to the heaviest seed
   cl <- massiveNGSpipe:::oligo_greedy_cluster(c("r", "r", "r", "q"), "+", c(10L, 12L, 50L, 12L), c(40L, 41L, 80L, 41L), c(1, 5, 3, 2))
   expect_equal(cl, c(1L, 1L, 2L, 3L))
 })
+
+test_that("tRNA labels and trna_qc_reference resolution", {
+  cl <- data.table::data.table(record = c("Homo_sapiens_tRNA-Gly-GCC-1-1", "MT-TL1"), class = c("tRNA_nuclear:Gly-GCC", "tRNA_mt"))
+  expect_equal(massiveNGSpipe:::oligo_trna_labels(c("Homo_sapiens_tRNA-Gly-GCC-1-1", "MT-TL1", "tK(CUU)D1_tRNA"), cl),
+               c("tRNA:Gly-GCC", "tRNA:mt:MT-TL1", "tRNA:tK(CUU)D1_tRNA"))
+  d <- tempfile("ref"); dir.create(file.path(d, "homo_sapiens", "trna_qc", "v1"), recursive = TRUE)
+  on.exit(unlink(d, recursive = TRUE), add = TRUE)
+  fa <- file.path(d, "homo_sapiens", "trna_qc", "v1", "homo_sapiens_tRNA_qc_v1.fa"); writeLines(c(">a", "ACGT"), fa)
+  expect_equal(trna_qc_reference("Homo sapiens", ref_dir = d), fa)
+  expect_true(is.na(trna_qc_reference("mus_musculus", ref_dir = d, must_exist = FALSE)))
+  expect_error(trna_qc_reference("mus_musculus", ref_dir = d))
+  expect_null(massiveNGSpipe:::oligo_trna_reference("homo_sapiens", NA, d))
+})

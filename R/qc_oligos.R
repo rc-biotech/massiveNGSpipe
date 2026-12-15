@@ -43,7 +43,9 @@ NULL
 #' @param n_peaks_by_study peaks in the per-study table (default 100)
 #' @param rrna_fasta rRNA reference fasta (a classes.tsv with seqname, class, source next to it is used); NULL resolves \code{rrna_qc_reference(organism, must_exist = FALSE)},
 #'   else \code{<ref>/<organism>/rRNA.fasta}
-#' @param contaminant_index STAR index used to annotate non-rRNA sequences (NULL: the organism's
+#' @param trna_fasta tRNA reference used first to classify non-rRNA sequences (NULL: \code{trna_qc_reference(organism)},
+#'   else \code{<ref>/<organism>/tRNA.fasta}; NA: skip)
+#' @param contaminant_index STAR index used to annotate the remaining non-rRNA sequences (NULL: the organism's
 #'   \code{STAR_index/contaminants_genomeDir} if it exists; NA: skip)
 #' @param threads STAR threads
 #' @param star path to STAR
@@ -52,7 +54,7 @@ NULL
 #' @export
 oligo_candidates_update <- function(collection, organism = NULL, out_dir = NULL, top_n = 5000L, rpf_lengths = 25:35,
                                     min_share = 1e-3, n_overrepresented = 10L, n_peaks_by_study = 100L,
-                                    rrna_fasta = NULL, contaminant_index = NULL, threads = 4L,
+                                    rrna_fasta = NULL, trna_fasta = NULL, contaminant_index = NULL, threads = 4L,
                                     star = getOption("massiveNGSpipe.star_binary", ORFik::STAR.install()),
                                     BPPARAM = BiocParallel::SerialParam()) {
   df <- if (is.character(collection)) ORFik::read.experiment(collection, validate = FALSE, output.env = new.env()) else collection
@@ -106,6 +108,17 @@ oligo_candidates_update <- function(collection, organism = NULL, out_dir = NULL,
   top[, width := nchar(seq)]
   # contaminant annotation of recurrent non-rRNA sequences
   cand <- unique(top[is.na(record) & share >= min_share, seq])
+  tref <- oligo_trna_reference(organism, trna_fasta, file.path(out_dir, "oligo_reference"))
+  trh <- NULL
+  if (!is.null(tref) && length(cand)) {
+    tidx <- rrna_qc_index(tref$fasta, tref$index_dir, star = star)
+    trh <- tryCatch(oligo_align_unique(cand, tidx, tmp_dir, threads, star, record_order = tref$records, mismatches = 2L),
+                    error = function(e) { message("  tRNA annotation skipped: ", conditionMessage(e)); NULL })
+    if (!is.null(trh) && nrow(trh)) {
+      trh[, label := oligo_trna_labels(record, tref$classes)]
+      cand <- setdiff(cand, trh$seq)
+    }
+  }
   cont <- if (!is.na(contaminant_index) && length(cand))
     tryCatch(oligo_align_unique(cand, contaminant_index, tmp_dir, threads, star, record_order = NULL, mismatches = 1L),
              error = function(e) { message("  contaminant annotation skipped: ", conditionMessage(e)); NULL }) else NULL
@@ -114,6 +127,9 @@ oligo_candidates_update <- function(collection, organism = NULL, out_dir = NULL,
     cont[, label := oligo_contaminant_labels(record, organism)]
     top[cont, `:=`(class_label = paste0("contaminant:", i.label), c_record = i.record, c_strand = i.strand,
                    c_start = i.start, c_end = i.end), on = "seq"]
+  }
+  if (!is.null(trh) && nrow(trh)) {
+    top[trh, `:=`(class_label = i.label, c_record = i.record, c_strand = i.strand, c_start = i.start, c_end = i.end), on = "seq"]
   }
   top[class_label == "unannotated" & grepl("^A{10,}$|^(.)\\1{9,}$", seq), class_label := "homopolymer"]
   # per-library summaries
@@ -145,7 +161,9 @@ oligo_candidates_update <- function(collection, organism = NULL, out_dir = NULL,
   man <- list(product = "depletion oligo candidates", function_name = "massiveNGSpipe::oligo_candidates_update",
               version = as.character(utils::packageVersion("massiveNGSpipe")), date_utc = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
               collection = if (is.character(collection)) collection else ORFik::name(df), organism = organism,
-              rrna_fasta = ref$fasta, rrna_reference_kind = ref$kind, contaminant_index = contaminant_index,
+              rrna_fasta = ref$fasta, rrna_reference_kind = ref$kind,
+              trna_fasta = if (is.null(tref)) NA_character_ else tref$fasta, trna_reference_kind = if (is.null(tref)) NA_character_ else tref$kind,
+              contaminant_index = contaminant_index,
               top_n = top_n, rpf_lengths = range(rpf_lengths), min_share = min_share,
               libraries = nrow(lib), libraries_with_collapsed = sum(tech$collapsed_file %in% TRUE),
               libraries_used_for_shares = sum(tech$used_for_shares %in% TRUE),
@@ -251,31 +269,71 @@ oligo_rrna_reference <- function(organism, rrna_fasta = NULL, work_dir) {
       if (!file.exists(rrna_fasta)) stop("No rRNA reference for ", organism)
     }
   }
-  s <- Biostrings::readDNAStringSet(rrna_fasta)
+  oligo_load_reference(rrna_fasta, kind, work_dir, organism, "rRNA", oligo_guess_class)
+}
+
+#' Load a small QC reference (fasta + classes.tsv next to it, else deduplicated copy with guessed classes in work_dir)
+#' @noRd
+oligo_load_reference <- function(fasta_in, kind, work_dir, organism, prefix, guess) {
+  s <- Biostrings::readDNAStringSet(fasta_in)
   names(s) <- sub(" .*", "", names(s))
-  cls_file <- file.path(dirname(rrna_fasta), "classes.tsv")
-  if (kind %in% c("rrna_qc", "given") && file.exists(cls_file)) {
+  cls_file <- file.path(dirname(fasta_in), "classes.tsv")
+  sub_dir <- file.path(work_dir, prefix)
+  if (kind %in% c("rrna_qc", "trna_qc", "given") && file.exists(cls_file)) {
     cl <- fread(cls_file)
     classes <- data.table(record = as.character(cl$seqname), class = as.character(cl$class),
                           source = if ("source" %in% names(cl)) as.character(cl$source) else NA_character_)
-    index_dir <- file.path(dirname(rrna_fasta), "STAR_index")
-    if (!file.exists(file.path(index_dir, "SA"))) index_dir <- file.path(work_dir, "STAR_index")
-    fasta <- rrna_fasta
+    index_dir <- file.path(dirname(fasta_in), "STAR_index")
+    if (!file.exists(file.path(index_dir, "SA"))) index_dir <- file.path(sub_dir, "STAR_index")
+    fasta <- fasta_in
   } else {
-    keep <- !duplicated(as.character(s))
-    s <- s[keep]
-    dir.create(work_dir, showWarnings = FALSE, recursive = TRUE)
-    fasta <- file.path(work_dir, paste0(gsub(" +", "_", tolower(organism)), "_rRNA_oligo.fa"))
+    s <- s[!duplicated(as.character(s))]
+    dir.create(sub_dir, showWarnings = FALSE, recursive = TRUE)
+    fasta <- file.path(sub_dir, paste0(gsub(" +", "_", tolower(organism)), "_", prefix, "_oligo.fa"))
     old <- if (file.exists(fasta)) Biostrings::readDNAStringSet(fasta) else NULL
     if (is.null(old) || !identical(as.character(old), as.character(s))) {
-      Biostrings::writeXStringSet(s, fasta); unlink(file.path(work_dir, "STAR_index"), recursive = TRUE)
+      Biostrings::writeXStringSet(s, fasta); unlink(file.path(sub_dir, "STAR_index"), recursive = TRUE)
     }
-    classes <- data.table(record = names(s), class = oligo_guess_class(names(s), Biostrings::width(s)), source = NA_character_)
-    index_dir <- file.path(work_dir, "STAR_index")
+    classes <- data.table(record = names(s), class = guess(names(s), Biostrings::width(s)), source = NA_character_)
+    index_dir <- file.path(sub_dir, "STAR_index")
   }
   classes <- classes[record %in% names(s)]
   seqs <- stats::setNames(as.character(s), names(s))
   list(fasta = fasta, index_dir = index_dir, classes = classes, records = names(s), seqs = seqs, kind = kind)
+}
+
+#' Versioned tRNA QC fasta of an organism
+#'
+#' Resolves \code{<ref_dir>/<organism>/trna_qc/<version>/<organism>_tRNA_qc_<version>.fa} (GtRNAdb high-confidence mature
+#' nuclear tRNAs + CCA and the Ensembl mitochondrial tRNAs, with \code{classes.tsv}, MANIFEST and README). QC and labels
+#' only: the pipeline contaminant reference \code{tRNA.fasta} is separate.
+#' @inheritParams rrna_qc_reference
+#' @return path of the fasta (character), or NA_character_
+#' @export
+trna_qc_reference <- function(organism, version = "v1", ref_dir = ORFik::config()["ref"], must_exist = TRUE) {
+  stopifnot(is.character(organism), length(organism) == 1, !is.na(organism), nzchar(organism),
+            is.character(version), length(version) == 1, grepl("^v[0-9]+$", version))
+  org <- gsub(" +", "_", tolower(trimws(organism)))
+  fa <- file.path(path.expand(unname(ref_dir)), org, "trna_qc", version, paste0(org, "_tRNA_qc_", version, ".fa"))
+  if (file.exists(fa)) return(fa)
+  if (must_exist) stop("No tRNA QC reference ", version, " for ", org, " (expected ", fa, ")")
+  NA_character_
+}
+
+#' tRNA reference for the oligo classification: trna_qc v1, else the organism's tRNA.fasta, else NULL
+#' @noRd
+oligo_trna_reference <- function(organism, trna_fasta = NULL, work_dir) {
+  if (identical(trna_fasta, NA) || identical(trna_fasta, NA_character_)) return(NULL)
+  kind <- "given"
+  if (is.null(trna_fasta)) {
+    trna_fasta <- trna_qc_reference(organism, must_exist = FALSE); kind <- "trna_qc"
+    if (is.na(trna_fasta)) {
+      trna_fasta <- file.path(path.expand(ORFik::config()["ref"]), gsub(" +", "_", tolower(organism)), "tRNA.fasta")
+      kind <- "tRNA_fasta"
+      if (!file.exists(trna_fasta)) return(NULL)
+    }
+  }
+  oligo_load_reference(trna_fasta, kind, work_dir, organism, "tRNA", function(nm, w) rep("tRNA", length(nm)))
 }
 
 oligo_guess_class <- function(nm, width) {
@@ -465,6 +523,14 @@ oligo_contaminant_labels <- function(records, organism) {
   ok <- !is.na(i)
   lab[ok] <- paste0(nm[ok], fifelse(is.na(s$biotype[i][ok]), "", paste0(" (", s$biotype[i][ok], ")")))
   lab
+}
+
+#' "tRNA:<isotype-anticodon>" (nuclear, from trna_qc classes), "tRNA:mt:<gene>" or "tRNA:<record>"
+#' @noRd
+oligo_trna_labels <- function(record, classes) {
+  cl <- classes$class[match(record, classes$record)]
+  fifelse(!is.na(cl) & startsWith(cl, "tRNA_nuclear:"), paste0("tRNA:", sub("^tRNA_nuclear:", "", cl)),
+          fifelse(!is.na(cl) & cl == "tRNA_mt", paste0("tRNA:mt:", record), paste0("tRNA:", record)))
 }
 
 oligo_revcomp <- function(x) {
