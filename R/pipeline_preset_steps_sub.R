@@ -1499,20 +1499,30 @@ pipeline_convert_bigwig <- function(df_list, config) {
 
 #' Library input type of the study count tables (pcounts step)
 #'
-#' RFP-like experiments count their P-site covRle ("cov": one count per read at its P site). RNA-seq covRle is
-#' full-read base coverage, so counting it gives reads x overlapped bases (70-280x the reads, 2026-12-02 finding);
-#' RNA experiments therefore count the aligned reads ("ofst", score weighted = read counts; collapsed rows carry their
-#' duplicate count in the score). \code{aligned/.rna_strand/count_unit.rds} (list with \code{lib_type = "ofst"|"cov"})
-#' still overrides the default for an RNA experiment.
+#' Count tables count READS. The covRle is a read count only when it holds one position per read (P-site covRle
+#' of P-shifted libraries, files \code{<Run>_pshifted.cov*}): those are counted as "cov" (fast range sums). Every
+#' other covRle is full-read (ranged) base coverage built from the aligned reads (RNA-seq, disome, SSU and any
+#' library without P-shifting): counting it gives reads x overlapped bases (RNA 70-280x, 2026-12-02; disome ~30-60x
+#' and SSU ~30-40x, 2026-12-15 t1215-35). Those count the aligned reads ("ofst", score weighted = read counts,
+#' collapsed rows carry their duplicate count in the score).
+#' \code{aligned/.rna_strand/count_unit.rds} may only force "ofst"; a "cov" override (written 2026-10-13 by the
+#' RNA/Ribo failure audit to reproduce the then pre-repair default) is ignored for ranged covRle, with a message.
 #' @param df an ORFik experiment
 #' @param lib_folder the experiment's library folder (holds .rna_strand/)
 #' @return "cov" or "ofst"
 #' @noRd
 pcounts_lib_type <- function(df, lib_folder = libFolder(df)) {
-  if (!all(toupper(as.character(df$libtype)) %in% c("RNA", "RNA-SEQ", "RNASEQ"))) return("cov")
+  cov_files <- tryCatch(ORFik::filepath(df, "cov"), error = function(e) character())
+  point_cov <- length(cov_files) == nrow(df) && length(cov_files) > 0 &&
+    all(grepl("_pshifted\\.cov(qs|rds)$", basename(cov_files)))
   unit_path <- file.path(lib_folder, ".rna_strand", "count_unit.rds")
-  if (file.exists(unit_path)) return(match.arg(readRDS(unit_path)$lib_type, c("ofst", "cov")))
-  "ofst"
+  if (file.exists(unit_path)) {
+    unit <- match.arg(readRDS(unit_path)$lib_type, c("ofst", "cov"))
+    if (unit == "cov" && !point_cov)
+      message("pcounts: ignoring count_unit.rds lib_type = 'cov' (ranged covRle would count reads x bases): ", unit_path)
+    if (unit == "ofst" || !point_cov) return("ofst")
+  }
+  if (point_cov) "cov" else "ofst"
 }
 
 #' @inheritParams pipeline_create_ofst

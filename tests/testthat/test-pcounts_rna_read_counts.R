@@ -1,5 +1,6 @@
-# RNA count tables must be read counts (score-weighted ofst), not sums of full-read base coverage (2026-12-02: the
-# pcounts step counted RNA covRle, giving 70-280x the reads). RFP keeps counting its P-site covRle.
+# Count tables must be read counts: score-weighted ofst, not sums of full-read base coverage (2026-12-02: the pcounts
+# step counted RNA covRle, 70-280x the reads; 2026-12-15 t1215-54: disome / SSU and 'cov' overrides the same).
+# Only P-site (point) covRle of P-shifted libraries is counted as covRle.
 # Self-contained: ORFik's template experiment (4 RNA ofst libraries) with synthetic whole-chromosome regions.
 
 rna_template <- function() {
@@ -24,22 +25,60 @@ whole_genome_regions <- function(df) {
   grl
 }
 
-test_that("pcounts_lib_type(): RNA counts reads (ofst), RFP counts P-site coverage, count_unit.rds overrides", {
+# covRle file names as ORFik::filepath(df, "cov") returns them: P-site (point) covRle of P-shifted libraries end in
+# "_pshifted.cov<ext>", full-read (ranged) covRle of RNA / disome / SSU libraries do not.
+mock_cov_files <- function(kind, env = parent.frame()) {
+  replace_orfik_binding("filepath", function(df, type, ...) {
+    stopifnot(identical(type, "cov"))
+    if (identical(kind, "missing")) stop("File did not exist, did you create covRle yet?")
+    paste0("/x/aligned/cov_RLE/", ORFik::runIDs(df), if (identical(kind, "point")) "_pshifted.covqs" else ".covqs")
+  }, env = env)
+}
+# evaluate code with the mocked covRle file names (restored when with_cov() returns)
+with_cov <- function(kind, code) { mock_cov_files(kind); force(code) }
+
+test_that("pcounts_lib_type(): only P-site (point) covRle is counted as 'cov'; ranged covRle counts reads ('ofst')", {
   df <- ORFik::ORFik.template.experiment()
-  expect_identical(pcounts_lib_type(df[df$libtype == "RNA", ]), "ofst")
-  expect_identical(pcounts_lib_type(df[df$libtype == "RFP", ]), "cov")
-  rna <- df[df$libtype == "RNA", ]
-  # override file in a temp library folder (never write into the ORFik install that holds the template)
-  root <- withr::local_tempdir()
-  expect_identical(pcounts_lib_type(rna, lib_folder = root), "ofst")
-  dir.create(file.path(root, ".rna_strand"))
-  saveRDS(list(lib_type = "cov"), file.path(root, ".rna_strand", "count_unit.rds"))
-  expect_identical(pcounts_lib_type(rna, lib_folder = root), "cov")
+  rfp <- df[df$libtype == "RFP", ]; rna <- df[df$libtype == "RNA", ]
+  root <- withr::local_tempdir()  # library folder without .rna_strand/count_unit.rds
+  with_cov("point", {expect_identical(pcounts_lib_type(rfp, lib_folder = root), "cov") })
+  # ranged covRle (RNA, disome, SSU and any non-P-shifted library): reads x overlapped nt -> count reads
+  with_cov("ranged", {expect_identical(pcounts_lib_type(rfp, lib_folder = root), "ofst") })
+  with_cov("ranged", {expect_identical(pcounts_lib_type(rna, lib_folder = root), "ofst") })
+  dis <- rfp; dis$libtype <- "disome"; ssu <- rfp; ssu$libtype <- "SSU"
+  with_cov("ranged", {expect_identical(pcounts_lib_type(dis, lib_folder = root), "ofst")
+          expect_identical(pcounts_lib_type(ssu, lib_folder = root), "ofst") })
+  # no covRle yet: count reads
+  with_cov("missing", {expect_identical(pcounts_lib_type(rfp, lib_folder = root), "ofst") })
+  # mixed point and ranged files: not all point -> reads
+  (function() {
+    replace_orfik_binding("filepath", function(df, type, ...)
+      c(paste0("/x/", ORFik::runIDs(df)[1], "_pshifted.covqs"), paste0("/x/", ORFik::runIDs(df)[-1], ".covqs")))
+    expect_identical(pcounts_lib_type(rfp, lib_folder = root), "ofst")
+  })()
 })
 
-test_that("pipeline_count_table_psites() dispatches RNA to ofst and RFP (unchanged) to cov, both mapper branches", {
+test_that("pcounts_lib_type(): a count_unit.rds 'cov' override never forces coverage counts of ranged covRle", {
   df <- ORFik::ORFik.template.experiment()
+  rna <- df[df$libtype == "RNA", ]; rfp <- df[df$libtype == "RFP", ]
+  # override file in a temp library folder (never write into the ORFik install that holds the template)
+  root <- withr::local_tempdir(); dir.create(file.path(root, ".rna_strand"))
+  unit <- file.path(root, ".rna_strand", "count_unit.rds")
+  saveRDS(list(lib_type = "cov"), unit)
+  with_cov("ranged", {expect_message(lt <- pcounts_lib_type(rna, lib_folder = root), "ignoring count_unit.rds")
+    expect_identical(lt, "ofst") })
+  with_cov("point", {expect_identical(pcounts_lib_type(rfp, lib_folder = root), "cov") })
+  saveRDS(list(lib_type = "ofst"), unit)
+  with_cov("point", {expect_identical(pcounts_lib_type(rfp, lib_folder = root), "ofst") })
+  with_cov("ranged", {expect_identical(pcounts_lib_type(rna, lib_folder = root), "ofst") })
+})
+
+test_that("pipeline_count_table_psites() counts P-site covRle as cov and RNA / disome (ranged) as ofst, both branches", {
+  df <- ORFik::ORFik.template.experiment()
+  dis <- df[df$libtype == "RFP", ]; dis$libtype <- "disome"
   calls <- list()
+  replace_orfik_binding("filepath", function(df, type, ...)
+    paste0("/x/", ORFik::runIDs(df), if (all(df$libtype == "RFP")) "_pshifted.covqs" else ".covqs"))
   local_mocked_bindings(
     step_is_next_not_done = function(...) TRUE, set_flag = function(...) invisible(TRUE),
     bpparam_from_config = function(...) BiocParallel::SerialParam(),
@@ -49,11 +88,11 @@ test_that("pipeline_count_table_psites() dispatches RNA to ofst and RFP (unchang
     })
   config <- list(all_mappers = TRUE, split_unique_mappers = TRUE)
   # (remove.experiments() warns about libraries never loaded into the environment: irrelevant here)
-  suppressWarnings(pipeline_count_table_psites(list(df[df$libtype == "RFP", ], df[df$libtype == "RNA", ]), config))
+  suppressWarnings(pipeline_count_table_psites(list(df[df$libtype == "RFP", ], df[df$libtype == "RNA", ], dis), config))
   got <- data.table::rbindlist(calls)
-  expect_identical(got$libtype, c("RFP", "RFP", "RNA", "RNA"))
-  expect_identical(got$unique, c(FALSE, TRUE, FALSE, TRUE))
-  expect_identical(got$lib.type, c("cov", "cov", "ofst", "ofst"))
+  expect_identical(got$libtype, c("RFP", "RFP", "RNA", "RNA", "disome", "disome"))
+  expect_identical(got$unique, c(FALSE, TRUE, FALSE, TRUE, FALSE, TRUE))
+  expect_identical(got$lib.type, c("cov", "cov", "ofst", "ofst", "ofst", "ofst"))
 })
 
 test_that("RNA count-table column sums equal the libraries' score-weighted read totals (all and unique branches)", {
