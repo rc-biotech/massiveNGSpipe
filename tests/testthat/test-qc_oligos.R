@@ -90,3 +90,8 @@ test_that("oligo_technical_ranking merges length variants and ranks adapters", {
   expect_equal(nrow(o), 1L); expect_equal(o$sequence, v); expect_equal(o$n_studies, 2L)
   expect_equal(o$mean_share_supporting, mean(c(0.015, 0.02)))
 })
+
+test_that("oligo_greedy_cluster joins overlapping intervals to the heaviest seed", {
+  cl <- massiveNGSpipe:::oligo_greedy_cluster(c("r", "r", "r", "q"), "+", c(10L, 12L, 50L, 12L), c(40L, 41L, 80L, 41L), c(1, 5, 3, 2))
+  expect_equal(cl, c(1L, 1L, 2L, 3L))
+})

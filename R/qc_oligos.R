@@ -41,7 +41,7 @@ NULL
 #' @param min_share share of a library's reads above which a library supports a peak or sequence (default 0.001)
 #' @param n_overrepresented sequences per library in the overrepresented table (default 10)
 #' @param n_peaks_by_study peaks in the per-study table (default 100)
-#' @param rrna_fasta rRNA reference fasta; NULL resolves \code{rrna_qc_reference(organism, must_exist = FALSE)},
+#' @param rrna_fasta rRNA reference fasta (a classes.tsv with seqname, class, source next to it is used); NULL resolves \code{rrna_qc_reference(organism, must_exist = FALSE)},
 #'   else \code{<ref>/<organism>/rRNA.fasta}
 #' @param contaminant_index STAR index used to annotate non-rRNA sequences (NULL: the organism's
 #'   \code{STAR_index/contaminants_genomeDir} if it exists; NA: skip)
@@ -112,7 +112,8 @@ oligo_candidates_update <- function(collection, organism = NULL, out_dir = NULL,
   top[, class_label := fifelse(!is.na(record), paste0("rRNA:", class), "unannotated")]
   if (!is.null(cont) && nrow(cont)) {
     cont[, label := oligo_contaminant_labels(record, organism)]
-    top[cont, class_label := paste0("contaminant:", i.label), on = "seq"]
+    top[cont, `:=`(class_label = paste0("contaminant:", i.label), c_record = i.record, c_strand = i.strand,
+                   c_start = i.start, c_end = i.end), on = "seq"]
   }
   top[class_label == "unannotated" & grepl("^A{10,}$|^(.)\\1{9,}$", seq), class_label := "homopolymer"]
   # per-library summaries
@@ -253,7 +254,7 @@ oligo_rrna_reference <- function(organism, rrna_fasta = NULL, work_dir) {
   s <- Biostrings::readDNAStringSet(rrna_fasta)
   names(s) <- sub(" .*", "", names(s))
   cls_file <- file.path(dirname(rrna_fasta), "classes.tsv")
-  if (kind == "rrna_qc" && file.exists(cls_file)) {
+  if (kind %in% c("rrna_qc", "given") && file.exists(cls_file)) {
     cl <- fread(cls_file)
     classes <- data.table(record = as.character(cl$seqname), class = as.character(cl$class),
                           source = if ("source" %in% names(cl)) as.character(cl$source) else NA_character_)
@@ -338,7 +339,15 @@ oligo_technical_ranking <- function(tech, top, min_share) {
   n_lib <- uniqueN(top$Run)
   # length variants (same first 20 nt) are one candidate; the most abundant variant represents it
   nr <- top[is.na(record)]
-  nr[, grp := substring(seq, 1L, 20L)]
+  # contaminant hits: overlapping hits on the same record (5' or 3' length variants) are one candidate
+  nr[, grp := paste0("u:", substring(seq, 1L, 20L))]
+  if ("c_record" %in% names(nr) && any(!is.na(nr$c_record))) {
+    h <- unique(nr[!is.na(c_record), .(c_record, c_strand, c_start, c_end, seq)])
+    w <- nr[!is.na(c_record), .(w = sum(share)), by = seq]
+    h[, w := w$w[match(seq, w$seq)]]
+    h[, cl := oligo_greedy_cluster(c_record, c_strand, c_start, c_end, w)]
+    nr[h, grp := paste0("c:", i.cl), on = "seq"]
+  }
   rep_seq <- nr[, .(n = sum(count)), by = .(grp, seq)][order(-n)][!duplicated(grp), .(grp, sequence = seq)]
   per <- nr[, .(share = sum(share), label = class_label[which.max(count)]), by = .(grp, Run, study)]
   ov <- per[share >= min_share, .(n_libraries = uniqueN(Run), n_studies = uniqueN(study), mean_share_supporting = mean(share),
@@ -369,18 +378,7 @@ oligo_rrna_peaks <- function(frags, ref, libs, min_share = 1e-3, min_overlap = 0
   f <- frags[, .(reads = sum(count), sum_share = sum(share)), by = .(record, strand, start, end)]
   f[, mean_share := sum_share / n_lib]
   setorder(f, -mean_share)
-  f[, peak := NA_integer_]
-  s_rec <- character(); s_str <- character(); s_start <- integer(); s_end <- integer()
-  pk <- integer(nrow(f))
-  for (i in seq_len(nrow(f))) {
-    ov <- pmin(s_end, f$end[i]) - pmax(s_start, f$start[i]) + 1L
-    w <- pmin(s_end - s_start + 1L, f$end[i] - f$start[i] + 1L)
-    j <- which(s_rec == f$record[i] & s_str == f$strand[i] & ov >= min_overlap * w)
-    if (length(j)) pk[i] <- j[1] else if (length(s_rec) < max_peaks) {
-      s_rec <- c(s_rec, f$record[i]); s_str <- c(s_str, f$strand[i])
-      s_start <- c(s_start, f$start[i]); s_end <- c(s_end, f$end[i]); pk[i] <- length(s_rec)
-    } else pk[i] <- NA_integer_
-  }
+  pk <- oligo_greedy_cluster(f$record, f$strand, f$start, f$end, f$mean_share, min_overlap, max_peaks)
   f[, peak := pk]
   f <- f[!is.na(peak)]
   per_lib <- merge(frags, f[, .(record, strand, start, end, peak)], by = c("record", "strand", "start", "end"))
@@ -414,6 +412,27 @@ oligo_rrna_peaks <- function(frags, ref, libs, min_share = 1e-3, min_overlap = 0
              median_share_pct = 100 * median_share, reads, n_libraries, frac_libraries, n_studies, frac_studies,
              seed_share_of_peak)]
   list(peaks = p, by_study = pl)
+}
+
+#' Greedy clustering of intervals: in order of decreasing weight, an interval joins the first cluster whose seed it
+#' overlaps by >= min_overlap of the shorter one (same record and strand), else seeds a new cluster (max_clusters)
+#' @return integer cluster id per interval (NA when max_clusters was reached), ids ordered by seed weight
+#' @noRd
+oligo_greedy_cluster <- function(record, strand, start, end, weight, min_overlap = 0.5, max_clusters = .Machine$integer.max) {
+  n <- length(start); record <- rep_len(as.character(record), n); strand <- rep_len(as.character(strand), n)
+  o <- order(-weight)
+  s_rec <- character(); s_str <- character(); s_start <- integer(); s_end <- integer()
+  pk <- rep(NA_integer_, length(o))
+  for (i in o) {
+    ov <- pmin(s_end, end[i]) - pmax(s_start, start[i]) + 1L
+    w <- pmin(s_end - s_start + 1L, end[i] - start[i] + 1L)
+    j <- which(s_rec == record[i] & s_str == strand[i] & ov >= min_overlap * w)
+    if (length(j)) pk[i] <- j[1] else if (length(s_rec) < max_clusters) {
+      s_rec <- c(s_rec, record[i]); s_str <- c(s_str, strand[i])
+      s_start <- c(s_start, start[i]); s_end <- c(s_end, end[i]); pk[i] <- length(s_rec)
+    }
+  }
+  pk
 }
 
 oligo_peaks_by_study <- function(peaks, n_peaks) {
