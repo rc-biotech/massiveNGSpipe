@@ -1,0 +1,462 @@
+#' Depletion oligo candidates of an organism collection (QC only)
+#'
+#' Lists what a lab could deplete or block in the next Ribo-seq library of an organism, from STORED products only
+#' (no realignment of libraries, no change to any pipeline output; reads are never removed from the data):
+#' \itemize{
+#'   \item technical candidates per library from the fastp JSON (\code{trim/report_<Run>.json}) and the adapter
+#'     table (\code{trim/adapter_barcode_table.csv}): adapter, adapter-dimer %, too-short %, too-long %, reads
+#'     without a removed adapter, and the most abundant trimmed sequences (the head of the collapsed reads
+#'     \code{trim/*\/collapsed_trimmed_<Run>.fasta.gz}, which ORFik writes sorted by count);
+#'   \item an organism ranking of adapters and of recurrent overrepresented non-rRNA sequences (annotated against
+#'     the contaminant STAR index when given, labelled with gene symbol and biotype; nuclear tRNAs are not in the
+#'     Ensembl contaminant fasta, so tRNA fragments may be labelled with a tRNA-derived lncRNA or left unannotated);
+#'   \item biological candidates: the most abundant rRNA fragments in the RPF length window, clustered into peaks,
+#'     with the antisense (reverse-complement) oligo of the dominant fragment, its position on the rRNA, its share of
+#'     the reads and the number of libraries and studies that support it.
+#' }
+#' The rRNA hits come from ONE small STAR run of the pooled unique top sequences of all libraries against the rRNA
+#' reference (\code{\link{rrna_qc_reference}}, else the GTF-derived \code{rRNA.fasta}, which lacks 18S/28S in human
+#' and mouse). Shares are of all trimmed reads (fastp passed reads) and count only the \code{top_n} most abundant
+#' unique sequences of each library, so they are lower bounds; \code{top_n_share} gives the covered fraction.
+#' @name qc_oligos
+NULL
+
+#' Write the depletion oligo candidate tables of a collection
+#'
+#' Output (\code{out_dir}, default \code{<collection result folder>/QC}):
+#' \itemize{
+#'   \item \code{oligo_technical_by_library.csv}: one row per Run (fastp counts, adapter, top-sequence shares)
+#'   \item \code{oligo_overrepresented_by_library.csv}: the \code{n_overrepresented} most abundant sequences per Run
+#'   \item \code{oligo_technical_organism.csv}: adapters and recurrent non-rRNA sequences ranked over the collection
+#'   \item \code{oligo_rrna_peaks.csv}: biological candidates (rRNA fragment peaks in the RPF window, ranked by the
+#'     mean share per library) with \code{oligo_antisense}
+#'   \item \code{oligo_rrna_peaks_by_study.csv}: share of the top \code{n_peaks_by_study} peaks per study
+#'   \item \code{oligo_candidates_manifest.json}: parameters, references, counts, date
+#' }
+#' @param collection collection name (e.g. "all_samples-Homo_sapiens") or its ORFik experiment (RFP)
+#' @param organism organism name, default \code{ORFik::organism(df)}
+#' @param out_dir output folder, default \code{file.path(ORFik::resFolder(df), "QC")}
+#' @param top_n most abundant unique trimmed sequences read per library (default 5000)
+#' @param rpf_lengths fragment widths that count as RPF-sized (default 25:35)
+#' @param min_share share of a library's reads above which a library supports a peak or sequence (default 0.001)
+#' @param n_overrepresented sequences per library in the overrepresented table (default 10)
+#' @param n_peaks_by_study peaks in the per-study table (default 100)
+#' @param rrna_fasta rRNA reference fasta; NULL resolves \code{rrna_qc_reference(organism, must_exist = FALSE)},
+#'   else \code{<ref>/<organism>/rRNA.fasta}
+#' @param contaminant_index STAR index used to annotate non-rRNA sequences (NULL: the organism's
+#'   \code{STAR_index/contaminants_genomeDir} if it exists; NA: skip)
+#' @param threads STAR threads
+#' @param star path to STAR
+#' @param BPPARAM BiocParallel param over libraries (reading the JSON and collapsed reads)
+#' @return list of the written tables, invisibly
+#' @export
+oligo_candidates_update <- function(collection, organism = NULL, out_dir = NULL, top_n = 5000L, rpf_lengths = 25:35,
+                                    min_share = 1e-3, n_overrepresented = 10L, n_peaks_by_study = 100L,
+                                    rrna_fasta = NULL, contaminant_index = NULL, threads = 4L,
+                                    star = getOption("massiveNGSpipe.star_binary", ORFik::STAR.install()),
+                                    BPPARAM = BiocParallel::SerialParam()) {
+  df <- if (is.character(collection)) ORFik::read.experiment(collection, validate = FALSE, output.env = new.env()) else collection
+  stopifnot(all(df$libtype == "RFP"))
+  if (is.null(organism)) organism <- ORFik::organism(df)
+  if (is.null(out_dir)) out_dir <- file.path(ORFik::resFolder(df), "QC")
+  dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+  tmp_dir <- file.path(out_dir, "tmp_oligo"); dir.create(tmp_dir, showWarnings = FALSE, recursive = TRUE)
+  on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
+  ref <- oligo_rrna_reference(organism, rrna_fasta, file.path(out_dir, "oligo_reference"))
+  idx <- rrna_qc_index(ref$fasta, ref$index_dir, star = star)
+  if (is.null(contaminant_index)) {
+    ci <- file.path(path.expand(ORFik::config()["ref"]), gsub(" +", "_", tolower(organism)), "STAR_index", "contaminants_genomeDir")
+    contaminant_index <- if (file.exists(file.path(ci, "SA"))) ci else NA_character_
+  }
+  aligned <- ORFik::libFolder(df, mode = "all", unique_mappers = FALSE)
+  lib <- data.table(Run = as.character(ORFik::runIDs(df)), study_dir = dirname(aligned))
+  lib[, study := basename(study_dir)]
+  lib <- unique(lib, by = "Run")
+  message("- Depletion oligos: reading fastp JSON and top ", top_n, " sequences of ", nrow(lib), " libraries")
+  per_lib <- BiocParallel::bplapply(seq_len(nrow(lib)), function(i) {
+    r <- lib$Run[i]; tdir <- file.path(lib$study_dir[i], "trim")
+    js <- file.path(tdir, paste0("report_", r, ".json"))
+    tech <- if (file.exists(js)) tryCatch(oligo_fastp_stats(js), error = function(e) oligo_fastp_stats(NULL)) else oligo_fastp_stats(NULL)
+    col <- oligo_collapsed_file(tdir, r)
+    top <- if (!is.na(col)) tryCatch(oligo_top_sequences(col, top_n), error = function(e) NULL) else NULL
+    list(tech = cbind(data.table(Run = r, collapsed_file = !is.na(col) && !is.null(top)), tech), top = top)
+  }, BPPARAM = BPPARAM)
+  tech <- rbindlist(lapply(per_lib, `[[`, "tech"), fill = TRUE)
+  tech <- merge(lib[, .(Run, study)], tech, by = "Run", all.x = TRUE, sort = FALSE)
+  ab <- oligo_adapter_tables(unique(lib$study_dir))
+  if (nrow(ab)) tech <- merge(tech, ab, by = "Run", all.x = TRUE, sort = FALSE)
+  top <- rbindlist(lapply(seq_along(per_lib), function(i) {
+    x <- per_lib[[i]]$top; if (is.null(x) || !nrow(x)) return(NULL); x[, Run := lib$Run[i]]; x }))
+  rm(per_lib)
+  tech[, topN_reads := top[, .(n = sum(count)), by = Run][tech, on = "Run", n]]
+  tech[, total_reads := as.numeric(passed_reads)]
+  # no JSON, or the collapsed reads hold more reads than fastp passed (collapsed from another trim): no denominator
+  tech[, used_for_shares := collapsed_file == TRUE & !is.na(total_reads) & total_reads > 0 & total_reads >= topN_reads]
+  tech[, top_n_share := fifelse(used_for_shares, topN_reads / total_reads, NA_real_)]
+  top <- top[Run %in% tech[(used_for_shares), Run]]
+  if (!nrow(top)) stop("No library of the collection has collapsed reads and a fastp report")
+  # one STAR run of the pooled unique sequences
+  useq <- unique(top$seq)
+  message("- Depletion oligos: aligning ", length(useq), " unique sequences to ", basename(ref$fasta))
+  hits <- oligo_align_unique(useq, idx, tmp_dir, threads, star, record_order = ref$records)
+  hits <- merge(hits, ref$classes, by = "record", all.x = TRUE, sort = FALSE)
+  top[, totals := tech$total_reads[match(Run, tech$Run)]]
+  top[, share := count / totals]
+  top <- merge(top, hits, by = "seq", all.x = TRUE, sort = FALSE)
+  top[, width := nchar(seq)]
+  # contaminant annotation of recurrent non-rRNA sequences
+  cand <- unique(top[is.na(record) & share >= min_share, seq])
+  cont <- if (!is.na(contaminant_index) && length(cand))
+    tryCatch(oligo_align_unique(cand, contaminant_index, tmp_dir, threads, star, record_order = NULL, mismatches = 1L),
+             error = function(e) { message("  contaminant annotation skipped: ", conditionMessage(e)); NULL }) else NULL
+  top[, class_label := fifelse(!is.na(record), paste0("rRNA:", class), "unannotated")]
+  if (!is.null(cont) && nrow(cont)) {
+    cont[, label := oligo_contaminant_labels(record, organism)]
+    top[cont, class_label := paste0("contaminant:", i.label), on = "seq"]
+  }
+  top[class_label == "unannotated" & grepl("^A{10,}$|^(.)\\1{9,}$", seq), class_label := "homopolymer"]
+  # per-library summaries
+  rr <- top[!is.na(record), .(rRNA_share_topN = sum(count)), by = Run]
+  rrp <- top[!is.na(record) & width %in% rpf_lengths, .(rRNA_rpf_share_topN = sum(count)), by = Run]
+  tech[rr, rRNA_share_topN := i.rRNA_share_topN / total_reads, on = "Run"]
+  tech[rrp, rRNA_rpf_share_topN := i.rRNA_rpf_share_topN / total_reads, on = "Run"]
+  tech[(used_for_shares) & is.na(rRNA_share_topN), rRNA_share_topN := 0]
+  tech[(used_for_shares) & is.na(rRNA_rpf_share_topN), rRNA_rpf_share_topN := 0]
+  setorder(top, Run, -count)
+  ov <- top[, .SD[seq_len(min(.N, n_overrepresented))], by = Run,
+            .SDcols = c("seq", "width", "count", "share", "class_label", "record", "start")]
+  ov[, rank := seq_len(.N), by = Run]
+  ov <- merge(lib[, .(Run, study)], ov, by = "Run", sort = FALSE)
+  t1 <- ov[rank == 1L, .(Run, top1_seq = seq, top1_share = share, top1_class = class_label)]
+  tech <- merge(tech, t1, by = "Run", all.x = TRUE, sort = FALSE)
+  # organism tables
+  top[, study := lib$study[match(Run, lib$Run)]]
+  org_tech <- oligo_technical_ranking(tech, top, min_share)
+  peaks <- oligo_rrna_peaks(top[!is.na(record) & width %in% rpf_lengths], ref, tech[(used_for_shares), .(Run, study)],
+                            min_share = min_share)
+  by_study <- oligo_peaks_by_study(peaks, n_peaks_by_study)
+  peaks$by_study <- NULL
+  setcolorder(tech, c("Run", "study"))
+  out <- list(oligo_technical_by_library = tech, oligo_overrepresented_by_library = ov,
+              oligo_technical_organism = org_tech, oligo_rrna_peaks = peaks$peaks,
+              oligo_rrna_peaks_by_study = by_study)
+  for (n in names(out)) oligo_fwrite_atomic(out[[n]], file.path(out_dir, paste0(n, ".csv")))
+  man <- list(product = "depletion oligo candidates", function_name = "massiveNGSpipe::oligo_candidates_update",
+              version = as.character(utils::packageVersion("massiveNGSpipe")), date_utc = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+              collection = if (is.character(collection)) collection else ORFik::name(df), organism = organism,
+              rrna_fasta = ref$fasta, rrna_reference_kind = ref$kind, contaminant_index = contaminant_index,
+              top_n = top_n, rpf_lengths = range(rpf_lengths), min_share = min_share,
+              libraries = nrow(lib), libraries_with_collapsed = sum(tech$collapsed_file %in% TRUE),
+              libraries_used_for_shares = sum(tech$used_for_shares %in% TRUE),
+              libraries_with_fastp_json = sum(!is.na(tech$raw_reads)), unique_sequences = length(useq),
+              rrna_peaks = nrow(out$oligo_rrna_peaks),
+              note = "QC only: shares are lower bounds from the top_n unique sequences per library; no read is removed from any pipeline output.")
+  jsonlite::write_json(man, file.path(out_dir, "oligo_candidates_manifest.json"), auto_unbox = TRUE, pretty = TRUE)
+  message("- Depletion oligos: ", nrow(out$oligo_rrna_peaks), " rRNA peaks, ", nrow(org_tech), " technical rows -> ", out_dir)
+  invisible(out)
+}
+
+#' Technical counts of one fastp JSON report
+#' @param json path of a fastp JSON report (NULL gives a row of NA)
+#' @return one-row data.table: raw_reads, passed_reads, adapter, adapter_trimmed_pct, dimer_pct, too_short_pct,
+#'   too_long_pct, low_quality_pct, too_many_N_pct, duplication_pct
+#' @export
+oligo_fastp_stats <- function(json) {
+  na <- data.table(raw_reads = NA_real_, passed_reads = NA_real_, adapter = NA_character_, adapter_trimmed_pct = NA_real_,
+                   dimer_pct = NA_real_, too_short_pct = NA_real_, too_long_pct = NA_real_, low_quality_pct = NA_real_,
+                   too_many_N_pct = NA_real_, duplication_pct = NA_real_)
+  if (is.null(json)) return(na)
+  j <- jsonlite::fromJSON(json, simplifyVector = FALSE)
+  num <- function(x) if (is.null(x)) NA_real_ else as.numeric(x)
+  raw <- num(j$summary$before_filtering$total_reads)
+  if (!is.na(raw) && !is.null(j$read2_before_filtering)) raw <- raw / 2  # paired: count read pairs
+  fr <- j$filtering_result
+  pct <- function(x) 100 * num(x) / ifelse(is.na(raw) || raw == 0, NA_real_, if (is.null(j$read2_before_filtering)) raw else 2 * raw)
+  ad <- j$adapter_cutting$read1_adapter_sequence
+  if (is.null(ad) || identical(ad, "unspecified")) {
+    m <- regmatches(j$command %||% "", regexpr("--adapter_sequence[= ]+[ACGTN]+", j$command %||% ""))
+    ad <- if (length(m)) sub("--adapter_sequence[= ]+", "", m) else NA_character_
+  }
+  passed <- num(j$summary$after_filtering$total_reads)
+  if (!is.na(passed) && !is.null(j$read2_after_filtering)) passed <- passed / 2
+  data.table(raw_reads = raw, passed_reads = passed, adapter = as.character(ad),
+             adapter_trimmed_pct = pct(j$adapter_cutting$adapter_trimmed_reads),
+             dimer_pct = pct(fr$adapter_dimer_reads), too_short_pct = pct(fr$too_short_reads),
+             too_long_pct = pct(fr$too_long_reads), low_quality_pct = pct(fr$low_quality_reads),
+             too_many_N_pct = pct(fr$too_many_N_reads), duplication_pct = 100 * num(j$duplication$rate))
+}
+
+`%||%` <- function(a, b) if (is.null(a)) b else a
+
+#' Collapsed trimmed reads of a Run (NA if none)
+#' @noRd
+oligo_collapsed_file <- function(trim_dir, run) {
+  f <- list.files(trim_dir, pattern = paste0("^collapsed_trimmed_", run, "(_1)?\\.(fasta|fa)(\\.gz)?$"),
+                  recursive = TRUE, full.names = TRUE)
+  f <- f[!grepl("/(old|backup|bak)", f, ignore.case = TRUE)]
+  if (!length(f)) return(NA_character_)
+  f[order(nchar(dirname(f)))][1]
+}
+
+#' Most abundant unique sequences of a collapsed read file
+#'
+#' Reads the first \code{top_n} records of an ORFik collapsed fasta (\code{>seq<i>_x<count>}, written sorted by
+#' count) and returns them sorted by count (the file order is not trusted).
+#' @param collapsed_fasta collapsed reads (fasta, may be gzipped)
+#' @param top_n number of records to read
+#' @return data.table(seq, count)
+#' @export
+oligo_top_sequences <- function(collapsed_fasta, top_n = 5000L) {
+  con <- if (grepl("\\.gz$", collapsed_fasta)) gzfile(collapsed_fasta, "r") else file(collapsed_fasta, "r")
+  on.exit(close(con))
+  l <- readLines(con, n = 2L * top_n, warn = FALSE)
+  if (length(l) < 2L) return(data.table(seq = character(), count = numeric()))
+  h <- seq(1L, length(l) - 1L, by = 2L)
+  stopifnot(all(startsWith(l[h], ">")))
+  x <- data.table(seq = toupper(l[h + 1L]), count = rrna_qc_multiplicity(sub(" .*", "", substring(l[h], 2L))))
+  x <- x[, .(count = sum(count)), by = seq]
+  setorder(x, -count)
+  x[]
+}
+
+#' Adapter tables of the studies (Run, no_adapter_removed_pct, barcode sizes)
+#' @noRd
+oligo_adapter_tables <- function(study_dirs) {
+  rbindlist(lapply(study_dirs, function(d) {
+    f <- file.path(d, "trim", "adapter_barcode_table.csv")
+    if (!file.exists(f)) return(NULL)
+    a <- tryCatch(fread(f, colClasses = "character"), error = function(e) NULL)
+    if (is.null(a) || !"id" %in% names(a)) return(NULL)
+    g <- function(col) if (col %in% names(a)) suppressWarnings(as.numeric(a[[col]])) else NA_real_
+    data.table(Run = a$id, no_adapter_removed_pct = g("reads_no_adapter_removed fastp(%)"),
+               barcode5p_size = g("barcode5p_size"), barcode3p_size = g("barcode3p_size"))
+  }), fill = TRUE)[!duplicated(Run)]
+}
+
+#' rRNA reference used for the oligo candidates
+#'
+#' The versioned rRNA QC fasta (\code{rrna_qc_reference}) when it exists, else the GTF-derived \code{rRNA.fasta}
+#' of the organism with identical records collapsed (written to \code{work_dir}; references are never modified).
+#' @return list(fasta, index_dir, classes = data.table(record, class, source), records, kind)
+#' @noRd
+oligo_rrna_reference <- function(organism, rrna_fasta = NULL, work_dir) {
+  kind <- "given"
+  if (is.null(rrna_fasta)) {
+    rrna_fasta <- rrna_qc_reference(organism, must_exist = FALSE)
+    kind <- "rrna_qc"
+    if (is.na(rrna_fasta)) {
+      rrna_fasta <- file.path(path.expand(ORFik::config()["ref"]), gsub(" +", "_", tolower(organism)), "rRNA.fasta")
+      kind <- "gtf_rRNA_fasta"
+      if (!file.exists(rrna_fasta)) stop("No rRNA reference for ", organism)
+    }
+  }
+  s <- Biostrings::readDNAStringSet(rrna_fasta)
+  names(s) <- sub(" .*", "", names(s))
+  cls_file <- file.path(dirname(rrna_fasta), "classes.tsv")
+  if (kind == "rrna_qc" && file.exists(cls_file)) {
+    cl <- fread(cls_file)
+    classes <- data.table(record = as.character(cl$seqname), class = as.character(cl$class),
+                          source = if ("source" %in% names(cl)) as.character(cl$source) else NA_character_)
+    index_dir <- file.path(dirname(rrna_fasta), "STAR_index")
+    if (!file.exists(file.path(index_dir, "SA"))) index_dir <- file.path(work_dir, "STAR_index")
+    fasta <- rrna_fasta
+  } else {
+    keep <- !duplicated(as.character(s))
+    s <- s[keep]
+    dir.create(work_dir, showWarnings = FALSE, recursive = TRUE)
+    fasta <- file.path(work_dir, paste0(gsub(" +", "_", tolower(organism)), "_rRNA_oligo.fa"))
+    old <- if (file.exists(fasta)) Biostrings::readDNAStringSet(fasta) else NULL
+    if (is.null(old) || !identical(as.character(old), as.character(s))) {
+      Biostrings::writeXStringSet(s, fasta); unlink(file.path(work_dir, "STAR_index"), recursive = TRUE)
+    }
+    classes <- data.table(record = names(s), class = oligo_guess_class(names(s), Biostrings::width(s)), source = NA_character_)
+    index_dir <- file.path(work_dir, "STAR_index")
+  }
+  classes <- classes[record %in% names(s)]
+  seqs <- stats::setNames(as.character(s), names(s))
+  list(fasta = fasta, index_dir = index_dir, classes = classes, records = names(s), seqs = seqs, kind = kind)
+}
+
+oligo_guess_class <- function(nm, width) {
+  out <- rep("rRNA", length(nm))
+  rx <- c(`5.8S` = "5[._-]?8S|RDN58|Rn5-8s", `5S` = "(^|[^.0-9])5S|RDN5-|Rn5s", `18S` = "18S|RDN18|Rn18s",
+          `25S/28S` = "2[58]S|RDN25|Rn28s", spacer = "ETS|ITS", mt = "^mt|MT-RNR|rnl|rns|15S|21S|12S|16S")
+  for (k in names(rx)) out[out == "rRNA" & grepl(rx[[k]], nm, ignore.case = TRUE)] <- k
+  out
+}
+
+#' Align unique sequences once to a small STAR index; best alignment per sequence
+#'
+#' End-to-end, no splicing, at most \code{mismatches} mismatches; among equally good alignments the record that
+#' comes first in \code{record_order} wins (e.g. the 45S-split records before the 18S/28S variant records).
+#' @return data.table(seq, record, start, end, strand, mismatches)
+#' @noRd
+oligo_align_unique <- function(seqs, index_dir, tmp_dir, threads, star, record_order = NULL, mismatches = 2L) {
+  empty <- data.table(seq = character(), record = character(), start = integer(), end = integer(),
+                      strand = character(), mismatches = integer())
+  seqs <- unique(seqs[nchar(seqs) >= 15L])
+  if (!length(seqs)) return(empty)
+  dir.create(tmp_dir, showWarnings = FALSE, recursive = TRUE)
+  pre <- file.path(tmp_dir, paste0("oligo_", basename(index_dir), "_", Sys.getpid(), "_"))
+  fa <- paste0(pre, "in.fa")
+  writeLines(paste0(">q", seq_along(seqs), "\n", seqs), fa)
+  on.exit(unlink(c(fa, paste0(pre, c("Aligned.out.sam", "Log.out", "Log.progress.out", "SJ.out.tab", "Log.final.out")),
+                   paste0(pre, "tmp")), recursive = TRUE), add = TRUE)
+  args <- c("--genomeDir", index_dir, "--readFilesIn", fa, "--runThreadN", threads, "--alignIntronMax", 1,
+            "--alignEndsType", "EndToEnd", "--outFilterMismatchNmax", mismatches, "--outFilterMultimapNmax", 1000,
+            "--outSAMmultNmax", -1, "--outSAMattributes", "NM", "--outSAMmode", "NoQS", "--outSAMunmapped", "None",
+            "--outSAMtype", "SAM", "--outFilterScoreMinOverLread", 0, "--outFilterMatchNminOverLread", 0,
+            "--outFilterMatchNmin", 15, "--outFileNamePrefix", pre, "--outTmpDir", paste0(pre, "tmp"))
+  st <- system2(star, args, stdout = FALSE, stderr = FALSE)
+  sam <- paste0(pre, "Aligned.out.sam")
+  if (st != 0 || !file.exists(sam)) stop("STAR alignment failed against ", index_dir)
+  h <- tryCatch(suppressWarnings(fread(cmd = paste("grep -v '^@'", shQuote(sam)), sep = "\t", header = FALSE,
+                                       select = c(1:4, 6, 10, 12), fill = TRUE,
+                                       col.names = c("qname", "flag", "record", "pos", "cigar", "read", "nm"))),
+                error = function(e) NULL)
+  if (is.null(h) || !nrow(h)) return(empty)
+  h <- h[grepl("^[0-9]+M$", cigar)]
+  h[, mismatches := as.integer(sub("^NM:i:", "", nm))]
+  h[, `:=`(seq = seqs[as.integer(sub("^q", "", qname))], strand = fifelse(bitwAnd(flag, 16L) == 0L, "+", "-"),
+           start = as.integer(pos), end = as.integer(pos) + as.integer(sub("M$", "", cigar)) - 1L,
+           record = as.character(record))]
+  h[, prio := if (is.null(record_order)) 0L else match(record, record_order)]
+  setorder(h, qname, mismatches, prio)
+  h <- h[!duplicated(qname)]
+  h[, .(seq, record, start, end, strand, mismatches)]
+}
+
+#' Organism ranking of technical candidates
+#' @noRd
+oligo_technical_ranking <- function(tech, top, min_share) {
+  ad <- tech[!is.na(adapter) & nzchar(adapter), .(n_libraries = .N, n_studies = uniqueN(study),
+                                                   median_dimer_pct = as.numeric(stats::median(dimer_pct, na.rm = TRUE)),
+                                                   median_too_short_pct = as.numeric(stats::median(too_short_pct, na.rm = TRUE)),
+                                                   median_adapter_trimmed_pct = as.numeric(stats::median(adapter_trimmed_pct, na.rm = TRUE))),
+             by = .(sequence = adapter)]
+  ad[, `:=`(kind = "adapter", width = nchar(sequence), label = "3' adapter (fastp)")]
+  n_lib <- uniqueN(top$Run)
+  # length variants (same first 20 nt) are one candidate; the most abundant variant represents it
+  nr <- top[is.na(record)]
+  nr[, grp := substring(seq, 1L, 20L)]
+  rep_seq <- nr[, .(n = sum(count)), by = .(grp, seq)][order(-n)][!duplicated(grp), .(grp, sequence = seq)]
+  per <- nr[, .(share = sum(share), label = class_label[which.max(count)]), by = .(grp, Run, study)]
+  ov <- per[share >= min_share, .(n_libraries = uniqueN(Run), n_studies = uniqueN(study), mean_share_supporting = mean(share),
+                                  max_share = max(share), label = label[1]), by = grp]
+  ov <- merge(ov, rep_seq, by = "grp")[, grp := NULL]
+  ov[, `:=`(kind = "overrepresented_non_rRNA", width = nchar(sequence), frac_libraries = n_libraries / n_lib)]
+  ov <- ov[n_studies >= 2L]
+  setorder(ov, -n_studies, -n_libraries, -mean_share_supporting)
+  setorder(ad, -n_libraries)
+  res <- rbind(ad, ov, fill = TRUE)
+  res[, rank := seq_len(.N), by = kind]
+  setcolorder(res, c("kind", "rank", "sequence", "width", "label", "n_libraries", "n_studies"))
+  res[]
+}
+
+#' Cluster rRNA fragments into peaks and design the antisense oligo of each peak
+#'
+#' Fragments (record, strand, start, end) are ordered by their mean share per library; each fragment joins the first
+#' peak whose seed fragment it overlaps by at least \code{min_overlap} of the shorter of the two, otherwise it seeds
+#' a new peak. The oligo is the reverse complement of the seed fragment's reference sequence.
+#' @param frags data.table of rRNA hits per library (Run, study, record, strand, start, end, count, share)
+#' @param ref list from oligo_rrna_reference
+#' @param libs data.table(Run, study) of the libraries with collapsed reads (the denominators)
+#' @return list(peaks, by_study)
+#' @noRd
+oligo_rrna_peaks <- function(frags, ref, libs, min_share = 1e-3, min_overlap = 0.5, max_peaks = 2000L) {
+  n_lib <- nrow(libs)
+  f <- frags[, .(reads = sum(count), sum_share = sum(share)), by = .(record, strand, start, end)]
+  f[, mean_share := sum_share / n_lib]
+  setorder(f, -mean_share)
+  f[, peak := NA_integer_]
+  s_rec <- character(); s_str <- character(); s_start <- integer(); s_end <- integer()
+  pk <- integer(nrow(f))
+  for (i in seq_len(nrow(f))) {
+    ov <- pmin(s_end, f$end[i]) - pmax(s_start, f$start[i]) + 1L
+    w <- pmin(s_end - s_start + 1L, f$end[i] - f$start[i] + 1L)
+    j <- which(s_rec == f$record[i] & s_str == f$strand[i] & ov >= min_overlap * w)
+    if (length(j)) pk[i] <- j[1] else if (length(s_rec) < max_peaks) {
+      s_rec <- c(s_rec, f$record[i]); s_str <- c(s_str, f$strand[i])
+      s_start <- c(s_start, f$start[i]); s_end <- c(s_end, f$end[i]); pk[i] <- length(s_rec)
+    } else pk[i] <- NA_integer_
+  }
+  f[, peak := pk]
+  f <- f[!is.na(peak)]
+  per_lib <- merge(frags, f[, .(record, strand, start, end, peak)], by = c("record", "strand", "start", "end"))
+  pl <- per_lib[, .(share = sum(share), reads = sum(count)), by = .(peak, Run, study)]
+  # span: fragments carrying >= 5% of the peak's mean share
+  f[, peak_share := sum(mean_share), by = peak]
+  span <- f[mean_share >= 0.05 * peak_share, .(span_start = min(start), span_end = max(end)), by = peak]
+  seed <- f[f[, .I[1], by = peak]$V1, .(peak, record, strand, seed_start = start, seed_end = end,
+                                         seed_share_of_peak = mean_share / peak_share)]
+  st <- pl[, .(reads = sum(reads), mean_share = sum(share) / n_lib,
+               median_share = stats::median(c(share, rep(0, n_lib - .N))),
+               n_libraries = sum(share >= min_share), n_studies = uniqueN(study[share >= min_share])), by = peak]
+  st[, `:=`(frac_libraries = n_libraries / n_lib, frac_studies = n_studies / uniqueN(libs$study))]
+  p <- merge(seed, st, by = "peak")
+  p <- merge(p, span, by = "peak")
+  p <- merge(p, ref$classes, by = "record", all.x = TRUE, sort = FALSE)
+  p[, seed_width := seed_end - seed_start + 1L]
+  p[, fragment_seq := substring(ref$seqs[record], seed_start, seed_end)]
+  p[strand == "-", fragment_seq := oligo_revcomp(fragment_seq)]
+  p[, oligo_antisense := oligo_revcomp(fragment_seq)]
+  p[, oligo_gc_pct := 100 * nchar(gsub("[^GC]", "", oligo_antisense)) / nchar(oligo_antisense)]
+  off <- suppressWarnings(as.integer(sub("^.*:([0-9]+)-[0-9]+$", "\\1", p$source)))
+  p[, source_start := fifelse(!is.na(off), off + seed_start - 1L, NA_integer_)]
+  p[, source_acc := fifelse(!is.na(off), sub(":.*$", "", source), NA_character_)]
+  setorder(p, -mean_share)
+  p[, rank := seq_len(.N)]
+  p[, peak_id := sprintf("P%04d", rank)]
+  pl[, peak_id := p$peak_id[match(peak, p$peak)]]
+  p <- p[, .(peak_id, rank, record, class, strand, seed_start, seed_end, seed_width, source_acc, source_start,
+             span_start, span_end, fragment_seq, oligo_antisense, oligo_gc_pct, mean_share_pct = 100 * mean_share,
+             median_share_pct = 100 * median_share, reads, n_libraries, frac_libraries, n_studies, frac_studies,
+             seed_share_of_peak)]
+  list(peaks = p, by_study = pl)
+}
+
+oligo_peaks_by_study <- function(peaks, n_peaks) {
+  pl <- peaks$by_study
+  keep <- peaks$peaks$peak_id[seq_len(min(n_peaks, nrow(peaks$peaks)))]
+  pl <- pl[peak_id %in% keep]
+  if (!nrow(pl)) return(data.table(peak_id = character(), study = character(), libraries = integer(),
+                                   mean_share_pct = numeric(), max_share_pct = numeric()))
+  res <- pl[, .(libraries_with_reads = .N, mean_share_pct_with_reads = 100 * mean(share), max_share_pct = 100 * max(share)),
+            by = .(peak_id, study)]
+  setorder(res, peak_id, -mean_share_pct_with_reads)
+  res[]
+}
+
+#' Gene symbol and biotype of contaminant transcript records (record name when not found)
+#' @noRd
+oligo_contaminant_labels <- function(records, organism) {
+  d <- file.path(path.expand(ORFik::config()["ref"]), gsub(" +", "_", tolower(organism)))
+  lab <- records
+  sym <- file.path(d, "gene_symbol_tx_table.fst"); bt <- file.path(d, "biotype_per_gene.fst")
+  if (!file.exists(sym)) return(lab)
+  s <- setDT(fst::read_fst(sym, columns = c("ensembl_gene_id", "external_gene_name", "ensembl_tx_name")))
+  s <- s[ensembl_tx_name %in% records][!duplicated(ensembl_tx_name)]
+  if (file.exists(bt)) {
+    b <- setDT(fst::read_fst(bt))[!duplicated(gene_id)]
+    s[, biotype := b$biotype[match(ensembl_gene_id, b$gene_id)]]
+  } else s[, biotype := NA_character_]
+  i <- match(records, s$ensembl_tx_name)
+  nm <- fifelse(is.na(s$external_gene_name[i]) | !nzchar(s$external_gene_name[i]), s$ensembl_gene_id[i], s$external_gene_name[i])
+  ok <- !is.na(i)
+  lab[ok] <- paste0(nm[ok], fifelse(is.na(s$biotype[i][ok]), "", paste0(" (", s$biotype[i][ok], ")")))
+  lab
+}
+
+oligo_revcomp <- function(x) {
+  out <- rep(NA_character_, length(x)); ok <- !is.na(x) & nzchar(x)
+  if (any(ok)) out[ok] <- as.character(Biostrings::reverseComplement(Biostrings::DNAStringSet(x[ok])))
+  out
+}
+
+oligo_fwrite_atomic <- function(x, path) {
+  tmp <- paste0(path, ".tmp", Sys.getpid())
+  fwrite(x, tmp)
+  if (!file.rename(tmp, path)) stop("Could not write ", path)
+  invisible(path)
+}
