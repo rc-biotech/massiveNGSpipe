@@ -187,3 +187,24 @@ rrna_qc_genome_seq <- function(rows, fa) {
   s[minus] <- as.character(Biostrings::reverseComplement(Biostrings::DNAStringSet(s[minus])))
   unname(s)
 }
+
+#' Versioned rRNA QC fasta of an organism
+#'
+#' Resolves \code{<ref_dir>/<organism>/rrna_qc/<version>/<organism>_rRNA_qc_<version>.fa} (with \code{classes.tsv},
+#' \code{MANIFEST.json} and a README next to it). QC and labels only: never a depletion or alignment reference.
+#' @param organism organism folder name or scientific name ("homo_sapiens", "Homo sapiens")
+#' @param version reference version folder, default "v1"
+#' @param ref_dir references directory, default \code{ORFik::config()["ref"]}
+#' @param must_exist logical, default TRUE: error when the fasta is missing; FALSE returns NA_character_
+#' @return path of the fasta (character), or NA_character_
+#' @export
+rrna_qc_reference <- function(organism, version = "v1", ref_dir = ORFik::config()["ref"], must_exist = TRUE) {
+  stopifnot(is.character(organism), length(organism) == 1, !is.na(organism), nzchar(organism),
+            is.character(version), length(version) == 1, grepl("^v[0-9]+$", version))
+  org <- gsub(" +", "_", tolower(trimws(organism)))
+  name <- paste0(org, "_rRNA_qc_", version)
+  fa <- file.path(path.expand(unname(ref_dir)), org, "rrna_qc", version, paste0(name, ".fa"))
+  if (file.exists(fa)) return(fa)
+  if (must_exist) stop("No rRNA QC reference ", version, " for ", org, " (expected ", fa, ")")
+  NA_character_
+}

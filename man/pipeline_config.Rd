@@ -76,7 +76,8 @@ pipeline_config(
   count_cache = FALSE,
   dynamic_thread_count = getOption("massiveNGSpipe.dynamic_thread_count", TRUE),
   agent_config = agent_config_path(project_dir),
-  study_store = getOption("massiveNGSpipe.study_store", NULL)
+  study_store = getOption("massiveNGSpipe.study_store", NULL),
+  rrna_qc = FALSE
 )
 }
 \arguments{
@@ -414,6 +415,10 @@ pipeline reads it.}
 \item{study_store}{folder of the study store shared by the projects of all modalities (SRA run tables and the
 agent study cache, see \code{\link{study_store_runinfo}}), or NULL (default): per-project \code{metadata/} as before.
 Never point a local (private) project at the store of the online projects.}
+
+\item{rrna_qc}{logical, default FALSE (no behaviour change). Opt-in rRNA QC (measure and label only, never
+contaminant depletion: ncRNA / rRNA reads are always kept). TRUE marks the project for the rRNA QC measurements
+against the versioned QC fasta of the organism (\code{\link{rrna_qc_reference}}, see \code{\link{rrna_qc}}).}
 
 \item{BPPARAM_MAIN}{BiocParallel::MulticoreParam(length(pipeline_steps))
 The main parallel backend for pipeline, specifying logging behavoir etc.}

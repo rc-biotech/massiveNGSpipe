@@ -59,3 +59,26 @@ test_that("rrna_like_summits flags a spliced multi-mapper 28S summit and not a u
   expect_equal(sp$rrna_record, "X_28S")
   expect_false(any(res$seqnames == "chrB"))  # unique-dominated summit is not a candidate
 })
+
+test_that("pipeline_config() leaves rRNA QC off by default and validates the option", {
+  expect_false(formals(pipeline_config)$rrna_qc)
+  testthat::local_mocked_bindings(blas_set_num_threads = function(...) NULL, omp_set_num_threads = function(...) NULL,
+                                  .package = "RhpcBLASctl")
+  mk <- function(...) pipeline_config(project_dir = tempfile("mNGSp_test_"), mode = "local", preset = "empty",
+                                      verbose = FALSE, google_url = NULL, ...)
+  expect_false(mk()$rrna_qc)
+  expect_true(mk(rrna_qc = TRUE)$rrna_qc)
+  expect_error(mk(rrna_qc = NA))
+  expect_error(mk(rrna_qc = "yes"))
+})
+
+test_that("rrna_qc_reference() resolves the versioned fasta and reports a missing one", {
+  d <- tempfile("refs"); on.exit(unlink(d, recursive = TRUE), add = TRUE)
+  fa <- file.path(d, "homo_sapiens", "rrna_qc", "v1", "homo_sapiens_rRNA_qc_v1.fa")
+  dir.create(dirname(fa), recursive = TRUE); writeLines(c(">x", "ACGT"), fa)
+  expect_identical(rrna_qc_reference("homo_sapiens", ref_dir = d), fa)
+  expect_identical(rrna_qc_reference("Homo sapiens", ref_dir = d), fa)
+  expect_error(rrna_qc_reference("mus_musculus", ref_dir = d), "No rRNA QC reference")
+  expect_identical(rrna_qc_reference("mus_musculus", ref_dir = d, must_exist = FALSE), NA_character_)
+  expect_error(rrna_qc_reference("homo_sapiens", version = "1", ref_dir = d))
+})
