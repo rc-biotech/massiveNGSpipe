@@ -2,7 +2,10 @@
 #'
 #' This is called flags
 #' @param preset character, default "Ribo-seq".
-#'  Alternatives: c("Ribo-seq", "RNA-seq", "disome", "empty")
+#'  Alternatives: c("Ribo-seq", "RNA-seq", "disome", "SSU", "PAS-seq", "empty").
+#'  "PAS-seq" (poly(A)-site / 3'-end sequencing, opt-in, R/pas_seq.R): poly(A) trim, end-to-end alignment, no
+#'  P-shift; step "pas_sites" writes read 3' ends (poly(A) sites) as the pshifted files, so covRle, bigWig and
+#'  count tables are 3'-end tracks.
 #' @param mode either of c("online", "local"). Local will disable some steps
 #' like the fetch step (as data is already presumed to exist locally etc)
 #' @param contam logical, FALSE, do contamint removal, using a seperat made
@@ -11,7 +14,7 @@
 #' (see \code{?demultiplex}, R/pipeline_demultiplex.R).
 #' @return a character vector with names being the grouping in functions
 libtype_flags <- function(preset, mode = "online", contam = FALSE, demultiplex = FALSE) {
-  valid_presets <- c("Ribo-seq", "RNA-seq", "disome", "SSU","empty")
+  valid_presets <- c("Ribo-seq", "RNA-seq", "disome", "SSU", "PAS-seq", "empty")
 
   download_flags <- if (mode == "online") {
     c(fetch = "start", fetch = "fetch")
@@ -30,6 +33,8 @@ libtype_flags <- function(preset, mode = "online", contam = FALSE, demultiplex =
   } else if (preset %in% c("RNA-seq")) {
     trim_flags <- c()
     c(cigar_collapse = "cigar_collapse")
+  } else if (preset == "PAS-seq") {
+    c(pas_sites = "pas_sites")
   } else if (preset %in% c("SSU", "disome", "empty")) {
     c()
   } else stop("Currently valid preset pipelines are of types: ",

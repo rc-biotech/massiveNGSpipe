@@ -77,7 +77,9 @@ pipeline_config(
   dynamic_thread_count = getOption("massiveNGSpipe.dynamic_thread_count", TRUE),
   agent_config = agent_config_path(project_dir),
   study_store = getOption("massiveNGSpipe.study_store", NULL),
-  rrna_qc = FALSE
+  rrna_qc = FALSE,
+  pas_protocol = NULL,
+  pas_site_reads = c("polyA", "all")[1]
 )
 }
 \arguments{
@@ -110,7 +112,10 @@ sample) and reason. See \code{blacklist_read()}; the online sheet URL is read fr
 not use google sheet.}
 
 \item{preset}{character, default "Ribo-seq".
-Alternatives: c("Ribo-seq", "RNA-seq", "disome", "empty")}
+Alternatives: c("Ribo-seq", "RNA-seq", "disome", "SSU", "PAS-seq", "empty").
+"PAS-seq" (poly(A)-site / 3'-end sequencing, opt-in, R/pas_seq.R): poly(A) trim, end-to-end alignment, no
+P-shift; step "pas_sites" writes read 3' ends (poly(A) sites) as the pshifted files, so covRle, bigWig and
+count tables are 3'-end tracks.}
 
 \item{flags}{named character vector, with cut points, where can
 the pipeline continue if it breaks? Is defined in combination with
@@ -419,6 +424,13 @@ Never point a local (private) project at the store of the online projects.}
 \item{rrna_qc}{logical, default FALSE (no behaviour change). Opt-in rRNA QC (measure and label only, never
 contaminant depletion: ncRNA / rRNA reads are always kept). TRUE marks the project for the rRNA QC measurements
 against the versioned QC fasta of the organism (\code{\link{rrna_qc_reference}}, see \code{\link{rrna_qc}}).}
+
+\item{pas_protocol}{NULL (default) or a PAS-seq protocol (\code{pas_protocol_rules()$protocol}), one for all runs
+or a vector named by Run; only used by preset "PAS-seq". \code{trim/pas_protocol_manual.csv} (Run, protocol,
+front) of a study wins.}
+
+\item{pas_site_reads}{"polyA" (default) or "all": which reads give the 3'-end (poly(A) site) tracks of the
+PAS-seq preset. "polyA" uses only reads whose poly(A) tail was seen; "all" also uses reads that end before it.}
 
 \item{BPPARAM_MAIN}{BiocParallel::MulticoreParam(length(pipeline_steps))
 The main parallel backend for pipeline, specifying logging behavoir etc.}

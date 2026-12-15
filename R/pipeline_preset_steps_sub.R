@@ -121,12 +121,15 @@ pipeline_trim <- function(pipeline, config, pipelines = list(pipeline)) {
         # the compact reference is built once per organism here, before any parallel trim job needs it
         insert_settings <- insert_trim_settings(config)
         insert_reference <- NULL
-        if (nrow(runs) > 0 && insert_reference_needed(insert_settings)) {
+        # PAS-seq preset: own poly(A) trim + collapse (R/pas_seq.R), no insert finder / barcode detector
+        pas <- is_pas_preset(config)
+        if (pas && nrow(runs) > 0) pas_trim_runs(runs, all_files, trimmed_dir, config, experiment)
+        if (!pas && nrow(runs) > 0 && insert_reference_needed(insert_settings)) {
           insert_reference <- tryCatch(insert_reference_build(pipeline$organisms[[organism]]$annotation, index),
             error = function(e) { message("insert reference for ", organism, " failed: ", conditionMessage(e)); NULL })
         }
 
-        if (nrow(runs) > 0) {
+        if (!pas && nrow(runs) > 0) {
           run_experiment_subprocess(
             func = function(all_files, runs, mode, target_dir, trimmed_dir, source_dir, config, experiment,
                             barcode_detector = "guarded", trim_method = "serial", trim_workers = NULL,
@@ -469,7 +472,10 @@ pipeline_align_one_organism <- function(pipeline, organism, config, pipelines = 
                                      keep.index.in.memory = keep.index.in.memory,
                                      keep.unaligned.genome = keep.unaligned.genome,
                                      star.path = star.path, fastp = fastp.path, max.cpus = run_threads,
-                                     limit.bam.sort.ram = ram_limit), sort_arg))
+                                     limit.bam.sort.ram = ram_limit),
+                                     # PAS-seq: no soft clipping at the read 3' end = the poly(A) site
+                                     if (is_pas_preset(config)) list(alignment.type = "EndToEnd"),
+                                     sort_arg))
           }
 
           scratch <- resolve_align_scratch(file1, output_dir, run, config)

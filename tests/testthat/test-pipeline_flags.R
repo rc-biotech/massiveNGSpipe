@@ -37,7 +37,7 @@ test_that("libtype_flags: contam=TRUE prepends a contam flag to align_clean", {
 
 test_that("libtype_flags: invalid preset errors with a clean, readable message", {
   expect_error(libtype_flags("not-a-real-preset"),
-              regexp = "Currently valid preset pipelines are of types: Ribo-seq, RNA-seq, disome, SSU, empty",
+              regexp = "Currently valid preset pipelines are of types: Ribo-seq, RNA-seq, disome, SSU, PAS-seq, empty",
               fixed = TRUE)
 })
 

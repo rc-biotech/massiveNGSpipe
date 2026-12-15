@@ -8,7 +8,10 @@ libtype_flags(preset, mode = "online", contam = FALSE, demultiplex = FALSE)
 }
 \arguments{
 \item{preset}{character, default "Ribo-seq".
-Alternatives: c("Ribo-seq", "RNA-seq", "disome", "empty")}
+Alternatives: c("Ribo-seq", "RNA-seq", "disome", "SSU", "PAS-seq", "empty").
+"PAS-seq" (poly(A)-site / 3'-end sequencing, opt-in, R/pas_seq.R): poly(A) trim, end-to-end alignment, no
+P-shift; step "pas_sites" writes read 3' ends (poly(A) sites) as the pshifted files, so covRle, bigWig and
+count tables are 3'-end tracks.}
 
 \item{mode}{either of c("online", "local"). Local will disable some steps
 like the fetch step (as data is already presumed to exist locally etc)}

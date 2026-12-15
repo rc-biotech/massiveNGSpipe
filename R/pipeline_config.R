@@ -271,6 +271,11 @@
 #' @param rrna_qc logical, default FALSE (no behaviour change). Opt-in rRNA QC (measure and label only, never
 #' contaminant depletion: ncRNA / rRNA reads are always kept). TRUE marks the project for the rRNA QC measurements
 #' against the versioned QC fasta of the organism (\code{\link{rrna_qc_reference}}, see \code{\link{rrna_qc}}).
+#' @param pas_protocol NULL (default) or a PAS-seq protocol (\code{pas_protocol_rules()$protocol}), one for all runs
+#' or a vector named by Run; only used by preset "PAS-seq". \code{trim/pas_protocol_manual.csv} (Run, protocol,
+#' front) of a study wins.
+#' @param pas_site_reads "polyA" (default) or "all": which reads give the 3'-end (poly(A) site) tracks of the
+#' PAS-seq preset. "polyA" uses only reads whose poly(A) tail was seen; "all" also uses reads that end before it.
 #' @param discord_webhook = discord_connection_default_cached()
 #' @param BPPARAM_MAIN BiocParallel::MulticoreParam(length(pipeline_steps))
 #' The main parallel backend for pipeline, specifying logging behavoir etc.
@@ -357,7 +362,9 @@ pipeline_config <- function(project_dir = file.path(dirname(config)[1], "NGS_pip
                             dynamic_thread_count = getOption("massiveNGSpipe.dynamic_thread_count", TRUE),
                             agent_config = agent_config_path(project_dir),
                             study_store = getOption("massiveNGSpipe.study_store", NULL),
-                            rrna_qc = FALSE) {
+                            rrna_qc = FALSE,
+                            pas_protocol = NULL,
+                            pas_site_reads = c("polyA", "all")[1]) {
   # Caps each forked worker's OWN internal BLAS/OpenMP thread pool to
   # the same bound as threads_blas_cap above -- see that parameter's
   # own roxygen for why the worker COUNT cap alone isn't sufficient.
@@ -391,6 +398,8 @@ pipeline_config <- function(project_dir = file.path(dirname(config)[1], "NGS_pip
   stopifnot(isTRUE(wait_for_upstream_stages) || isFALSE(wait_for_upstream_stages),
             isTRUE(skip_failed_organisms) || isFALSE(skip_failed_organisms))
   stopifnot(isTRUE(rrna_qc) || isFALSE(rrna_qc))
+  stopifnot(pas_site_reads %in% c("polyA", "all"), length(pas_site_reads) == 1)
+  if (!is.null(pas_protocol)) stopifnot(all(pas_protocol %in% pas_protocol_rules()$protocol))
   stopifnot(is(pipeline_steps, "list"))
   if (preset == "empty") message("Using empty preset, now add your steps: using add_step_to_pipeline()")
   if (preset != "empty") stopifnot(is(pipeline_steps[[1]], "function"))
@@ -457,7 +466,9 @@ pipeline_config <- function(project_dir = file.path(dirname(config)[1], "NGS_pip
               dynamic_thread_count = dynamic_thread_count,
               agent_config = agent_config,
               study_store = study_store,
-              rrna_qc = rrna_qc
+              rrna_qc = rrna_qc,
+              pas_protocol = pas_protocol,
+              pas_site_reads = pas_site_reads
               ))
 }
 
