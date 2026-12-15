@@ -130,6 +130,10 @@ trna_reference_fetch <- function(organism, ref_dir = ORFik::config()["ref"],
     message("tRNAscan reference: none for ", organism, " (", reason, ")")
     return(invisible(NULL))
   }
+  pins <- data.table::fread(system.file("extdata", "gtrnadb_r22_pinned.tsv", package = "massiveNGSpipe", mustWork = TRUE),
+                            sep = "\t", colClasses = "character")
+  pin_note <- pins$note[pins$organism == basename(dir) & pins$genome_id == genome$genome_id]
+  pin_note <- if (length(pin_note) == 1 && !is.na(pin_note)) pin_note else ""
   page <- paste0("https://gtrnadb.ucsc.edu/genomes/", genome$domain, "/", genome$genome_id, "/")
   tarname <- paste0(genome$file_prefix, "-tRNAs.tar.gz")
   url <- paste0(page, tarname)
@@ -189,6 +193,7 @@ trna_reference_fetch <- function(organism, ref_dir = ORFik::config()["ref"],
                paste0("- Downloaded: ", Sys.Date(), "; md5 `", md5, "`; ", file.size(tar), " bytes"),
                paste0("- GtRNAdb genome build: ", genome$name, " [", genome$genome_id, "]"),
                paste0("- tRNAscan-SE version (GtRNAdb run page): ", version),
+               if (nzchar(pin_note)) paste0("- Genome choice: ", pin_note),
                "- Build check: not run (compare the build above with species_info.csv before using bed coordinates)", "",
                if (has_conf) "High-confidence set: `*-confidence-set.*`, `*-tRNAs.fa` and `*-mature-tRNAs.fa`; `*-detailed.*`, `*-filtered-tRNAs.fa` and extra `*.bed` rows hold the rest." else
                  "Older GtRNAdb entry without a separate confidence-set file: `*-tRNAs.fa`, `*.bed` and the `.out` file are the GtRNAdb gene set.",

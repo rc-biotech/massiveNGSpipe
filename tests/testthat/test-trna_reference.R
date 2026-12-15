@@ -97,3 +97,12 @@ test_that("backfill reports existing, installed and missing per folder", {
   b2 <- trna_reference_backfill(ref, pause = 0, index = idx)
   expect_equal(b2[folder == "xus_specius"]$status, "existing")
 })
+
+test_that("a pinned genome writes its note (strain) into the README", {
+  ref <- tempfile("ref"); dir.create(file.path(ref, "campylobacter_jejuni"), recursive = TRUE)
+  i2 <- data.table::data.table(domain = "bacteria", genome_id = "Camp_jeju_jejuni_NCTC_11168_ATCC_700819",
+                               name = "Campylobacter jejuni subsp. jejuni NCTC 11168 ATCC 700819", file_prefix = "campJeju")
+  local_mocked_bindings(trna_download = mock_download("campJeju"))
+  x <- trna_reference_fetch("Campylobacter jejuni", ref_dir = ref, index = i2)
+  expect_true(any(grepl("^- Genome choice: same strain", readLines(x$readme))))
+})
