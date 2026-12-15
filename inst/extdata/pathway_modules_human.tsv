@@ -1,0 +1,706 @@
+module	symbol	hgene	label	group
+RP	FAU	ENSG00000149806	Ribosomal proteins	Translation machinery
+RP	RPL10	ENSG00000147403	Ribosomal proteins	Translation machinery
+RP	RPL10A	ENSG00000198755	Ribosomal proteins	Translation machinery
+RP	RPL11	ENSG00000142676	Ribosomal proteins	Translation machinery
+RP	RPL12	ENSG00000197958	Ribosomal proteins	Translation machinery
+RP	RPL13	ENSG00000167526	Ribosomal proteins	Translation machinery
+RP	RPL13A	ENSG00000142541	Ribosomal proteins	Translation machinery
+RP	RPL14	ENSG00000188846	Ribosomal proteins	Translation machinery
+RP	RPL15	ENSG00000174748	Ribosomal proteins	Translation machinery
+RP	RPL17	ENSG00000265681	Ribosomal proteins	Translation machinery
+RP	RPL18	ENSG00000063177	Ribosomal proteins	Translation machinery
+RP	RPL18A	ENSG00000105640	Ribosomal proteins	Translation machinery
+RP	RPL19	ENSG00000108298	Ribosomal proteins	Translation machinery
+RP	RPL21	ENSG00000122026	Ribosomal proteins	Translation machinery
+RP	RPL22	ENSG00000116251	Ribosomal proteins	Translation machinery
+RP	RPL23	ENSG00000125691	Ribosomal proteins	Translation machinery
+RP	RPL23A	ENSG00000198242	Ribosomal proteins	Translation machinery
+RP	RPL24	ENSG00000114391	Ribosomal proteins	Translation machinery
+RP	RPL26	ENSG00000161970	Ribosomal proteins	Translation machinery
+RP	RPL27	ENSG00000131469	Ribosomal proteins	Translation machinery
+RP	RPL27A	ENSG00000166441	Ribosomal proteins	Translation machinery
+RP	RPL28	ENSG00000108107	Ribosomal proteins	Translation machinery
+RP	RPL29	ENSG00000162244	Ribosomal proteins	Translation machinery
+RP	RPL3	ENSG00000100316	Ribosomal proteins	Translation machinery
+RP	RPL30	ENSG00000156482	Ribosomal proteins	Translation machinery
+RP	RPL31	ENSG00000071082	Ribosomal proteins	Translation machinery
+RP	RPL32	ENSG00000144713	Ribosomal proteins	Translation machinery
+RP	RPL34	ENSG00000109475	Ribosomal proteins	Translation machinery
+RP	RPL35	ENSG00000136942	Ribosomal proteins	Translation machinery
+RP	RPL35A	ENSG00000182899	Ribosomal proteins	Translation machinery
+RP	RPL36	ENSG00000130255	Ribosomal proteins	Translation machinery
+RP	RPL36A	ENSG00000241343	Ribosomal proteins	Translation machinery
+RP	RPL37	ENSG00000145592	Ribosomal proteins	Translation machinery
+RP	RPL37A	ENSG00000197756	Ribosomal proteins	Translation machinery
+RP	RPL38	ENSG00000172809	Ribosomal proteins	Translation machinery
+RP	RPL39	ENSG00000198918	Ribosomal proteins	Translation machinery
+RP	RPL4	ENSG00000174444	Ribosomal proteins	Translation machinery
+RP	RPL41	ENSG00000229117	Ribosomal proteins	Translation machinery
+RP	RPL5	ENSG00000122406	Ribosomal proteins	Translation machinery
+RP	RPL6	ENSG00000089009	Ribosomal proteins	Translation machinery
+RP	RPL7	ENSG00000147604	Ribosomal proteins	Translation machinery
+RP	RPL7A	ENSG00000148303	Ribosomal proteins	Translation machinery
+RP	RPL8	ENSG00000161016	Ribosomal proteins	Translation machinery
+RP	RPL9	ENSG00000163682	Ribosomal proteins	Translation machinery
+RP	RPLP0	ENSG00000089157	Ribosomal proteins	Translation machinery
+RP	RPLP1	ENSG00000137818	Ribosomal proteins	Translation machinery
+RP	RPLP2	ENSG00000177600	Ribosomal proteins	Translation machinery
+RP	RPS10	ENSG00000124614	Ribosomal proteins	Translation machinery
+RP	RPS11	ENSG00000142534	Ribosomal proteins	Translation machinery
+RP	RPS12	ENSG00000112306	Ribosomal proteins	Translation machinery
+RP	RPS13	ENSG00000110700	Ribosomal proteins	Translation machinery
+RP	RPS14	ENSG00000164587	Ribosomal proteins	Translation machinery
+RP	RPS15	ENSG00000115268	Ribosomal proteins	Translation machinery
+RP	RPS15A	ENSG00000134419	Ribosomal proteins	Translation machinery
+RP	RPS16	ENSG00000105193	Ribosomal proteins	Translation machinery
+RP	RPS17	ENSG00000182774	Ribosomal proteins	Translation machinery
+RP	RPS18	ENSG00000231500	Ribosomal proteins	Translation machinery
+RP	RPS19	ENSG00000105372	Ribosomal proteins	Translation machinery
+RP	RPS2	ENSG00000140988	Ribosomal proteins	Translation machinery
+RP	RPS20	ENSG00000008988	Ribosomal proteins	Translation machinery
+RP	RPS21	ENSG00000171858	Ribosomal proteins	Translation machinery
+RP	RPS23	ENSG00000186468	Ribosomal proteins	Translation machinery
+RP	RPS24	ENSG00000138326	Ribosomal proteins	Translation machinery
+RP	RPS25	ENSG00000118181	Ribosomal proteins	Translation machinery
+RP	RPS26	ENSG00000197728	Ribosomal proteins	Translation machinery
+RP	RPS27	ENSG00000177954	Ribosomal proteins	Translation machinery
+RP	RPS27A	ENSG00000143947	Ribosomal proteins	Translation machinery
+RP	RPS28	ENSG00000233927	Ribosomal proteins	Translation machinery
+RP	RPS29	ENSG00000213741	Ribosomal proteins	Translation machinery
+RP	RPS3	ENSG00000149273	Ribosomal proteins	Translation machinery
+RP	RPS3A	ENSG00000145425	Ribosomal proteins	Translation machinery
+RP	RPS4X	ENSG00000198034	Ribosomal proteins	Translation machinery
+RP	RPS5	ENSG00000083845	Ribosomal proteins	Translation machinery
+RP	RPS6	ENSG00000137154	Ribosomal proteins	Translation machinery
+RP	RPS7	ENSG00000171863	Ribosomal proteins	Translation machinery
+RP	RPS8	ENSG00000142937	Ribosomal proteins	Translation machinery
+RP	RPS9	ENSG00000170889	Ribosomal proteins	Translation machinery
+RP	RPSA	ENSG00000168028	Ribosomal proteins	Translation machinery
+RP	UBA52	ENSG00000221983	Ribosomal proteins	Translation machinery
+TOP_nonRP	BTF3	ENSG00000145741	5'TOP, non-RP	Translation machinery
+TOP_nonRP	EEF1A1	ENSG00000156508	5'TOP, non-RP	Translation machinery
+TOP_nonRP	EEF1B2	ENSG00000114942	5'TOP, non-RP	Translation machinery
+TOP_nonRP	EEF1D	ENSG00000104529	5'TOP, non-RP	Translation machinery
+TOP_nonRP	EEF1G	ENSG00000254772	5'TOP, non-RP	Translation machinery
+TOP_nonRP	EEF2	ENSG00000167658	5'TOP, non-RP	Translation machinery
+TOP_nonRP	EIF3E	ENSG00000104408	5'TOP, non-RP	Translation machinery
+TOP_nonRP	EIF3F	ENSG00000175390	5'TOP, non-RP	Translation machinery
+TOP_nonRP	EIF3H	ENSG00000147677	5'TOP, non-RP	Translation machinery
+TOP_nonRP	EIF4B	ENSG00000063046	5'TOP, non-RP	Translation machinery
+TOP_nonRP	HNRNPA1	ENSG00000135486	5'TOP, non-RP	Translation machinery
+TOP_nonRP	NACA	ENSG00000196531	5'TOP, non-RP	Translation machinery
+TOP_nonRP	NPM1	ENSG00000181163	5'TOP, non-RP	Translation machinery
+TOP_nonRP	PABPC1	ENSG00000070756	5'TOP, non-RP	Translation machinery
+TOP_nonRP	RACK1	ENSG00000204628	5'TOP, non-RP	Translation machinery
+TOP_nonRP	TPT1	ENSG00000133112	5'TOP, non-RP	Translation machinery
+TOP_nonRP	VIM	ENSG00000026025	5'TOP, non-RP	Translation machinery
+TransFactors	EIF1	ENSG00000173812	Translation factors	Translation machinery
+TransFactors	EIF1AX	ENSG00000173674	Translation factors	Translation machinery
+TransFactors	EIF2S1	ENSG00000134001	Translation factors	Translation machinery
+TransFactors	EIF2S2	ENSG00000125977	Translation factors	Translation machinery
+TransFactors	EIF2S3	ENSG00000130741	Translation factors	Translation machinery
+TransFactors	EIF2B1	ENSG00000111361	Translation factors	Translation machinery
+TransFactors	EIF2B2	ENSG00000119718	Translation factors	Translation machinery
+TransFactors	EIF2B3	ENSG00000070785	Translation factors	Translation machinery
+TransFactors	EIF2B4	ENSG00000115211	Translation factors	Translation machinery
+TransFactors	EIF2B5	ENSG00000145191	Translation factors	Translation machinery
+TransFactors	EIF3A	ENSG00000107581	Translation factors	Translation machinery
+TransFactors	EIF3B	ENSG00000106263	Translation factors	Translation machinery
+TransFactors	EIF3C	ENSG00000184110	Translation factors	Translation machinery
+TransFactors	EIF3D	ENSG00000100353	Translation factors	Translation machinery
+TransFactors	EIF3G	ENSG00000130811	Translation factors	Translation machinery
+TransFactors	EIF3I	ENSG00000084623	Translation factors	Translation machinery
+TransFactors	EIF3J	ENSG00000104131	Translation factors	Translation machinery
+TransFactors	EIF3K	ENSG00000178982	Translation factors	Translation machinery
+TransFactors	EIF3L	ENSG00000100129	Translation factors	Translation machinery
+TransFactors	EIF3M	ENSG00000149100	Translation factors	Translation machinery
+TransFactors	EIF4A1	ENSG00000161960	Translation factors	Translation machinery
+TransFactors	EIF4A2	ENSG00000156976	Translation factors	Translation machinery
+TransFactors	EIF4E	ENSG00000151247	Translation factors	Translation machinery
+TransFactors	EIF4G1	ENSG00000114867	Translation factors	Translation machinery
+TransFactors	EIF4G2	ENSG00000110321	Translation factors	Translation machinery
+TransFactors	EIF4H	ENSG00000106682	Translation factors	Translation machinery
+TransFactors	EIF5	ENSG00000100664	Translation factors	Translation machinery
+TransFactors	EIF5A	ENSG00000132507	Translation factors	Translation machinery
+TransFactors	EIF5B	ENSG00000158417	Translation factors	Translation machinery
+TransFactors	EIF6	ENSG00000242372	Translation factors	Translation machinery
+TransFactors	EEF1E1	ENSG00000124802	Translation factors	Translation machinery
+TransFactors	ETF1	ENSG00000120705	Translation factors	Translation machinery
+TransFactors	GSPT1	ENSG00000103342	Translation factors	Translation machinery
+TransFactors	ABCE1	ENSG00000164163	Translation factors	Translation machinery
+TransFactors	DHPS	ENSG00000095059	Translation factors	Translation machinery
+TransFactors	DOHH	ENSG00000129932	Translation factors	Translation machinery
+RiBi	FBL	ENSG00000105202	Ribosome biogenesis	Translation machinery
+RiBi	NOP56	ENSG00000101361	Ribosome biogenesis	Translation machinery
+RiBi	NOP58	ENSG00000055044	Ribosome biogenesis	Translation machinery
+RiBi	DKC1	ENSG00000130826	Ribosome biogenesis	Translation machinery
+RiBi	NCL	ENSG00000115053	Ribosome biogenesis	Translation machinery
+RiBi	NOP2	ENSG00000111641	Ribosome biogenesis	Translation machinery
+RiBi	GAR1	ENSG00000109534	Ribosome biogenesis	Translation machinery
+RiBi	NHP2	ENSG00000145912	Ribosome biogenesis	Translation machinery
+RiBi	NOP10	ENSG00000182117	Ribosome biogenesis	Translation machinery
+RiBi	SNU13	ENSG00000100138	Ribosome biogenesis	Translation machinery
+RiBi	NAT10	ENSG00000135372	Ribosome biogenesis	Translation machinery
+RiBi	NOP14	ENSG00000087269	Ribosome biogenesis	Translation machinery
+RiBi	NOP16	ENSG00000048162	Ribosome biogenesis	Translation machinery
+RiBi	BOP1	ENSG00000261236	Ribosome biogenesis	Translation machinery
+RiBi	PES1	ENSG00000100029	Ribosome biogenesis	Translation machinery
+RiBi	WDR12	ENSG00000138442	Ribosome biogenesis	Translation machinery
+RiBi	RRP1	ENSG00000160214	Ribosome biogenesis	Translation machinery
+RiBi	RRP9	ENSG00000114767	Ribosome biogenesis	Translation machinery
+RiBi	RRP12	ENSG00000052749	Ribosome biogenesis	Translation machinery
+RiBi	RRS1	ENSG00000179041	Ribosome biogenesis	Translation machinery
+RiBi	NOC2L	ENSG00000188976	Ribosome biogenesis	Translation machinery
+RiBi	NOC3L	ENSG00000173145	Ribosome biogenesis	Translation machinery
+RiBi	NOC4L	ENSG00000184967	Ribosome biogenesis	Translation machinery
+RiBi	UTP3	ENSG00000132467	Ribosome biogenesis	Translation machinery
+RiBi	UTP4	ENSG00000141076	Ribosome biogenesis	Translation machinery
+RiBi	UTP6	ENSG00000108651	Ribosome biogenesis	Translation machinery
+RiBi	UTP11	ENSG00000183520	Ribosome biogenesis	Translation machinery
+RiBi	UTP14A	ENSG00000156697	Ribosome biogenesis	Translation machinery
+RiBi	UTP15	ENSG00000164338	Ribosome biogenesis	Translation machinery
+RiBi	UTP18	ENSG00000011260	Ribosome biogenesis	Translation machinery
+RiBi	UTP20	ENSG00000120800	Ribosome biogenesis	Translation machinery
+RiBi	WDR3	ENSG00000065183	Ribosome biogenesis	Translation machinery
+RiBi	WDR43	ENSG00000163811	Ribosome biogenesis	Translation machinery
+RiBi	WDR46	ENSG00000227057	Ribosome biogenesis	Translation machinery
+RiBi	WDR75	ENSG00000115368	Ribosome biogenesis	Translation machinery
+RiBi	HEATR1	ENSG00000119285	Ribosome biogenesis	Translation machinery
+RiBi	NOL6	ENSG00000165271	Ribosome biogenesis	Translation machinery
+RiBi	NOL11	ENSG00000130935	Ribosome biogenesis	Translation machinery
+RiBi	PWP2	ENSG00000241945	Ribosome biogenesis	Translation machinery
+RiBi	TBL3	ENSG00000183751	Ribosome biogenesis	Translation machinery
+RiBi	DDX21	ENSG00000165732	Ribosome biogenesis	Translation machinery
+RiBi	DDX10	ENSG00000178105	Ribosome biogenesis	Translation machinery
+RiBi	DDX18	ENSG00000088205	Ribosome biogenesis	Translation machinery
+RiBi	DDX27	ENSG00000124228	Ribosome biogenesis	Translation machinery
+RiBi	DDX47	ENSG00000213782	Ribosome biogenesis	Translation machinery
+RiBi	DDX56	ENSG00000136271	Ribosome biogenesis	Translation machinery
+RiBi	POLR1A	ENSG00000068654	Ribosome biogenesis	Translation machinery
+RiBi	POLR1B	ENSG00000125630	Ribosome biogenesis	Translation machinery
+RiBi	POLR1C	ENSG00000171453	Ribosome biogenesis	Translation machinery
+RiBi	POLR1E	ENSG00000137054	Ribosome biogenesis	Translation machinery
+RiBi	NIP7	ENSG00000132603	Ribosome biogenesis	Translation machinery
+RiBi	NOP53	ENSG00000105373	Ribosome biogenesis	Translation machinery
+RiBi	GNL2	ENSG00000134697	Ribosome biogenesis	Translation machinery
+RiBi	GNL3	ENSG00000163938	Ribosome biogenesis	Translation machinery
+RiBi	MAK16	ENSG00000198042	Ribosome biogenesis	Translation machinery
+RiBi	BRIX1	ENSG00000113460	Ribosome biogenesis	Translation machinery
+RiBi	PPAN	ENSG00000130810	Ribosome biogenesis	Translation machinery
+RiBi	EBNA1BP2	ENSG00000117395	Ribosome biogenesis	Translation machinery
+RiBi	RPF2	ENSG00000197498	Ribosome biogenesis	Translation machinery
+RiBi	NSA2	ENSG00000164346	Ribosome biogenesis	Translation machinery
+RiBi	GTPBP4	ENSG00000107937	Ribosome biogenesis	Translation machinery
+RiBi	NMD3	ENSG00000169251	Ribosome biogenesis	Translation machinery
+RiBi	LSG1	ENSG00000041802	Ribosome biogenesis	Translation machinery
+RiBi	TSR1	ENSG00000167721	Ribosome biogenesis	Translation machinery
+RiBi	TSR2	ENSG00000158526	Ribosome biogenesis	Translation machinery
+RiBi	BYSL	ENSG00000112578	Ribosome biogenesis	Translation machinery
+RiBi	LTV1	ENSG00000135521	Ribosome biogenesis	Translation machinery
+RiBi	RIOK1	ENSG00000124784	Ribosome biogenesis	Translation machinery
+RiBi	RIOK2	ENSG00000058729	Ribosome biogenesis	Translation machinery
+RiBi	NOB1	ENSG00000141101	Ribosome biogenesis	Translation machinery
+RiBi	PNO1	ENSG00000115946	Ribosome biogenesis	Translation machinery
+aaRS	AARS1	ENSG00000090861	tRNA synthetases	Translation machinery
+aaRS	CARS1	ENSG00000110619	tRNA synthetases	Translation machinery
+aaRS	DARS1	ENSG00000115866	tRNA synthetases	Translation machinery
+aaRS	EPRS1	ENSG00000136628	tRNA synthetases	Translation machinery
+aaRS	FARSA	ENSG00000179115	tRNA synthetases	Translation machinery
+aaRS	FARSB	ENSG00000116120	tRNA synthetases	Translation machinery
+aaRS	GARS1	ENSG00000106105	tRNA synthetases	Translation machinery
+aaRS	HARS1	ENSG00000170445	tRNA synthetases	Translation machinery
+aaRS	IARS1	ENSG00000196305	tRNA synthetases	Translation machinery
+aaRS	KARS1	ENSG00000065427	tRNA synthetases	Translation machinery
+aaRS	LARS1	ENSG00000133706	tRNA synthetases	Translation machinery
+aaRS	MARS1	ENSG00000166986	tRNA synthetases	Translation machinery
+aaRS	NARS1	ENSG00000134440	tRNA synthetases	Translation machinery
+aaRS	QARS1	ENSG00000172053	tRNA synthetases	Translation machinery
+aaRS	RARS1	ENSG00000113643	tRNA synthetases	Translation machinery
+aaRS	SARS1	ENSG00000031698	tRNA synthetases	Translation machinery
+aaRS	TARS1	ENSG00000113407	tRNA synthetases	Translation machinery
+aaRS	VARS1	ENSG00000204394	tRNA synthetases	Translation machinery
+aaRS	WARS1	ENSG00000140105	tRNA synthetases	Translation machinery
+aaRS	YARS1	ENSG00000134684	tRNA synthetases	Translation machinery
+ISR	ATF4	ENSG00000128272	ISR (ATF4 targets)	Stress response
+ISR	ATF5	ENSG00000169136	ISR (ATF4 targets)	Stress response
+ISR	PPP1R15A	ENSG00000087074	ISR (ATF4 targets)	Stress response
+ISR	DDIT3	ENSG00000175197	ISR (ATF4 targets)	Stress response
+ISR	SLC35A4	ENSG00000176087	ISR (ATF4 targets)	Stress response
+ISR	ASNS	ENSG00000070669	ISR (ATF4 targets)	Stress response
+ISR	CHAC1	ENSG00000128965	ISR (ATF4 targets)	Stress response
+ISR	TRIB3	ENSG00000101255	ISR (ATF4 targets)	Stress response
+ER_UPR	HSPA5	ENSG00000044574	ER chaperones / UPR	Stress response
+ER_UPR	HSP90B1	ENSG00000166598	ER chaperones / UPR	Stress response
+ER_UPR	CALR	ENSG00000179218	ER chaperones / UPR	Stress response
+ER_UPR	CANX	ENSG00000127022	ER chaperones / UPR	Stress response
+ER_UPR	PDIA3	ENSG00000167004	ER chaperones / UPR	Stress response
+ER_UPR	PDIA4	ENSG00000155660	ER chaperones / UPR	Stress response
+ER_UPR	PDIA6	ENSG00000143870	ER chaperones / UPR	Stress response
+ER_UPR	P4HB	ENSG00000185624	ER chaperones / UPR	Stress response
+ER_UPR	DNAJB11	ENSG00000090520	ER chaperones / UPR	Stress response
+ER_UPR	DNAJC3	ENSG00000102580	ER chaperones / UPR	Stress response
+ER_UPR	DNAJB9	ENSG00000128590	ER chaperones / UPR	Stress response
+ER_UPR	HYOU1	ENSG00000149428	ER chaperones / UPR	Stress response
+ER_UPR	SDF2L1	ENSG00000128228	ER chaperones / UPR	Stress response
+ER_UPR	MANF	ENSG00000145050	ER chaperones / UPR	Stress response
+ER_UPR	CRELD2	ENSG00000184164	ER chaperones / UPR	Stress response
+ER_UPR	SEL1L	ENSG00000071537	ER chaperones / UPR	Stress response
+ER_UPR	HERPUD1	ENSG00000051108	ER chaperones / UPR	Stress response
+ER_UPR	XBP1	ENSG00000100219	ER chaperones / UPR	Stress response
+ER_UPR	EDEM1	ENSG00000134109	ER chaperones / UPR	Stress response
+ER_UPR	SEC61A1	ENSG00000058262	ER chaperones / UPR	Stress response
+ER_UPR	SEC61B	ENSG00000106803	ER chaperones / UPR	Stress response
+ER_UPR	SEC61G	ENSG00000132432	ER chaperones / UPR	Stress response
+ER_UPR	SSR1	ENSG00000124783	ER chaperones / UPR	Stress response
+ER_UPR	SSR2	ENSG00000163479	ER chaperones / UPR	Stress response
+ER_UPR	SSR3	ENSG00000114850	ER chaperones / UPR	Stress response
+ER_UPR	SSR4	ENSG00000180879	ER chaperones / UPR	Stress response
+ER_UPR	ERP29	ENSG00000089248	ER chaperones / UPR	Stress response
+ER_UPR	ERO1A	ENSG00000197930	ER chaperones / UPR	Stress response
+HeatShock	HSPA1A	ENSG00000204389	Heat shock	Stress response
+HeatShock	HSPA1B	ENSG00000204388	Heat shock	Stress response
+HeatShock	HSPA8	ENSG00000109971	Heat shock	Stress response
+HeatShock	HSPA4	ENSG00000170606	Heat shock	Stress response
+HeatShock	HSP90AA1	ENSG00000080824	Heat shock	Stress response
+HeatShock	HSP90AB1	ENSG00000096384	Heat shock	Stress response
+HeatShock	DNAJB1	ENSG00000132002	Heat shock	Stress response
+HeatShock	DNAJA1	ENSG00000086061	Heat shock	Stress response
+HeatShock	HSPH1	ENSG00000120694	Heat shock	Stress response
+HeatShock	HSPE1	ENSG00000115541	Heat shock	Stress response
+HeatShock	HSPD1	ENSG00000144381	Heat shock	Stress response
+HeatShock	HSPB1	ENSG00000106211	Heat shock	Stress response
+HeatShock	BAG3	ENSG00000151929	Heat shock	Stress response
+HeatShock	STIP1	ENSG00000168439	Heat shock	Stress response
+HeatShock	CHORDC1	ENSG00000110172	Heat shock	Stress response
+HeatShock	FKBP4	ENSG00000004478	Heat shock	Stress response
+HeatShock	AHSA1	ENSG00000100591	Heat shock	Stress response
+HeatShock	CACYBP	ENSG00000116161	Heat shock	Stress response
+HeatShock	HSPA4L	ENSG00000164070	Heat shock	Stress response
+HeatShock	DNAJB6	ENSG00000105993	Heat shock	Stress response
+ISG	IFIT1	ENSG00000185745	Interferon response	Stress response
+ISG	IFIT2	ENSG00000119922	Interferon response	Stress response
+ISG	IFIT3	ENSG00000119917	Interferon response	Stress response
+ISG	IFIT5	ENSG00000152778	Interferon response	Stress response
+ISG	ISG15	ENSG00000187608	Interferon response	Stress response
+ISG	ISG20	ENSG00000172183	Interferon response	Stress response
+ISG	MX1	ENSG00000157601	Interferon response	Stress response
+ISG	MX2	ENSG00000183486	Interferon response	Stress response
+ISG	OAS1	ENSG00000089127	Interferon response	Stress response
+ISG	OAS2	ENSG00000111335	Interferon response	Stress response
+ISG	OAS3	ENSG00000111331	Interferon response	Stress response
+ISG	OASL	ENSG00000135114	Interferon response	Stress response
+ISG	IFI44	ENSG00000137965	Interferon response	Stress response
+ISG	IFI44L	ENSG00000137959	Interferon response	Stress response
+ISG	IFI6	ENSG00000126709	Interferon response	Stress response
+ISG	IFI27	ENSG00000165949	Interferon response	Stress response
+ISG	IFI35	ENSG00000068079	Interferon response	Stress response
+ISG	RSAD2	ENSG00000134321	Interferon response	Stress response
+ISG	IFITM1	ENSG00000185885	Interferon response	Stress response
+ISG	IFITM3	ENSG00000142089	Interferon response	Stress response
+ISG	STAT1	ENSG00000115415	Interferon response	Stress response
+ISG	STAT2	ENSG00000170581	Interferon response	Stress response
+ISG	IRF7	ENSG00000185507	Interferon response	Stress response
+ISG	IRF9	ENSG00000213928	Interferon response	Stress response
+ISG	USP18	ENSG00000184979	Interferon response	Stress response
+ISG	RIGI	ENSG00000107201	Interferon response	Stress response
+ISG	IFIH1	ENSG00000115267	Interferon response	Stress response
+ISG	BST2	ENSG00000130303	Interferon response	Stress response
+ISG	XAF1	ENSG00000132530	Interferon response	Stress response
+ISG	HERC5	ENSG00000138646	Interferon response	Stress response
+ISG	CMPK2	ENSG00000134326	Interferon response	Stress response
+ISG	EIF2AK2	ENSG00000055332	Interferon response	Stress response
+ISG	PARP9	ENSG00000138496	Interferon response	Stress response
+ISG	DTX3L	ENSG00000163840	Interferon response	Stress response
+MitoRP	MRPL1	ENSG00000169288	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL10	ENSG00000159111	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL11	ENSG00000174547	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL12	ENSG00000262814	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL13	ENSG00000172172	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL14	ENSG00000180992	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL15	ENSG00000137547	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL16	ENSG00000166902	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL17	ENSG00000158042	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL18	ENSG00000112110	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL19	ENSG00000115364	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL2	ENSG00000112651	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL20	ENSG00000242485	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL21	ENSG00000197345	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL22	ENSG00000082515	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL23	ENSG00000214026	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL24	ENSG00000143314	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL27	ENSG00000108826	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL28	ENSG00000086504	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL3	ENSG00000114686	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL30	ENSG00000185414	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL32	ENSG00000106591	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL33	ENSG00000243147	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL34	ENSG00000130312	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL35	ENSG00000132313	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL36	ENSG00000171421	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL37	ENSG00000116221	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL38	ENSG00000204316	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL39	ENSG00000154719	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL4	ENSG00000105364	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL40	ENSG00000185608	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL41	ENSG00000182154	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL42	ENSG00000198015	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL43	ENSG00000055950	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL44	ENSG00000135900	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL45	ENSG00000278845	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL46	ENSG00000259494	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL47	ENSG00000136522	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL48	ENSG00000175581	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL49	ENSG00000149792	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL50	ENSG00000136897	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL51	ENSG00000111639	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL52	ENSG00000172590	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL53	ENSG00000204822	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL54	ENSG00000183617	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL55	ENSG00000162910	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL57	ENSG00000173141	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL58	ENSG00000167862	Mitoribosome	Organelle and metabolism
+MitoRP	MRPL9	ENSG00000143436	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS10	ENSG00000048544	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS11	ENSG00000181991	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS12	ENSG00000128626	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS14	ENSG00000120333	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS15	ENSG00000116898	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS16	ENSG00000182180	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS17	ENSG00000239789	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS18A	ENSG00000096080	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS18B	ENSG00000204568	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS18C	ENSG00000163319	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS2	ENSG00000122140	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS21	ENSG00000266472	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS22	ENSG00000175110	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS23	ENSG00000181610	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS24	ENSG00000062582	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS25	ENSG00000131368	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS26	ENSG00000125901	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS27	ENSG00000113048	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS28	ENSG00000147586	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS30	ENSG00000112996	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS31	ENSG00000102738	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS33	ENSG00000090263	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS34	ENSG00000074071	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS35	ENSG00000061794	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS5	ENSG00000144029	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS6	ENSG00000243927	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS7	ENSG00000125445	Mitoribosome	Organelle and metabolism
+MitoRP	MRPS9	ENSG00000135972	Mitoribosome	Organelle and metabolism
+OXPHOS	ATP5F1A	ENSG00000152234	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5F1AP1	ENSG00000234861	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5F1AP10	ENSG00000277297	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5F1AP2	ENSG00000227682	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5F1AP3	ENSG00000263232	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5F1AP4	ENSG00000258877	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5F1AP7	ENSG00000241571	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5F1AP8	ENSG00000234720	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5F1B	ENSG00000110955	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5F1BP1	ENSG00000231635	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5F1C	ENSG00000165629	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5F1CP1	ENSG00000224004	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5F1D	ENSG00000099624	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5F1E	ENSG00000124172	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5F1EP1	ENSG00000250922	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5F1EP2	ENSG00000180389	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5IF1	ENSG00000130770	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5IF1-AS1	ENSG00000270605	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC1	ENSG00000159199	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC1P1	ENSG00000230157	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC1P2	ENSG00000283016	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC1P3	ENSG00000242244	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC1P4	ENSG00000227440	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC1P5	ENSG00000227590	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC1P6	ENSG00000214318	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC1P7	ENSG00000232734	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC1P8	ENSG00000224948	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC2	ENSG00000135390	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC2P1	ENSG00000225712	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC2P2	ENSG00000258401	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC2P3	ENSG00000230482	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC2P4	ENSG00000228847	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC2P5	ENSG00000249253	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MC3	ENSG00000154518	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5ME	ENSG00000169020	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MF	ENSG00000241468	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MF-PTCD1	ENSG00000248919	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MFP1	ENSG00000224421	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MFP2	ENSG00000228834	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MFP3	ENSG00000232851	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MFP4	ENSG00000256826	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MFP5	ENSG00000256103	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MFP6	ENSG00000261102	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MFP7	ENSG00000230801	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MG	ENSG00000167283	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MGL	ENSG00000249222	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MGP1	ENSG00000256280	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MGP2	ENSG00000232362	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MGP3	ENSG00000249256	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MGP4	ENSG00000225176	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MGP5	ENSG00000242561	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MGP6	ENSG00000267376	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MGP7	ENSG00000267189	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MGP8	ENSG00000271332	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MJ	ENSG00000156411	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MK	ENSG00000173915	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5MKP1	ENSG00000231549	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PB	ENSG00000116459	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PBP1	ENSG00000224451	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PBP2	ENSG00000214342	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PBP3	ENSG00000214003	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PBP4	ENSG00000214025	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PBP5	ENSG00000254944	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PBP6	ENSG00000219806	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PBP7	ENSG00000261424	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PBP8	ENSG00000270880	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PD	ENSG00000167863	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PDP1	ENSG00000261679	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PDP2	ENSG00000229184	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PDP3	ENSG00000213954	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PDP4	ENSG00000234925	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PF	ENSG00000154723	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PFP1	ENSG00000237701	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PFP2	ENSG00000237472	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PFP3	ENSG00000254112	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PFP4	ENSG00000184084	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5PO	ENSG00000241837	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	ATP5POP1	ENSG00000159186	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	COX4I1	ENSG00000131143	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	COX5A	ENSG00000178741	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	COX5B	ENSG00000135940	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	COX6A1	ENSG00000111775	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	COX6B1	ENSG00000126267	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	COX6C	ENSG00000164919	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	COX7A2	ENSG00000112695	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	COX7B	ENSG00000131174	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	COX7C	ENSG00000127184	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	COX8A	ENSG00000176340	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	CYC1	ENSG00000179091	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFA1	ENSG00000125356	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFA10	ENSG00000130414	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFA11	ENSG00000174886	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFA12	ENSG00000184752	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFA13	ENSG00000186010	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFA2	ENSG00000131495	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFA3	ENSG00000170906	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFA4	ENSG00000189043	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFA5	ENSG00000128609	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFA6	ENSG00000184983	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFA7	ENSG00000267855	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFA8	ENSG00000119421	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFA9	ENSG00000139180	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFB1	ENSG00000183648	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFB10	ENSG00000140990	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFB11	ENSG00000147123	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFB2	ENSG00000090266	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFB3	ENSG00000119013	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFB4	ENSG00000065518	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFB5	ENSG00000136521	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFB6	ENSG00000165264	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFB7	ENSG00000099795	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFB8	ENSG00000166136	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFB9	ENSG00000147684	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFC1	ENSG00000109390	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFC2	ENSG00000151366	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFS1	ENSG00000023228	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFS2	ENSG00000158864	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFS3	ENSG00000213619	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFS4	ENSG00000164258	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFS5	ENSG00000168653	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFS6	ENSG00000145494	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFS7	ENSG00000115286	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFS8	ENSG00000110717	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFV1	ENSG00000167792	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFV2	ENSG00000178127	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	NDUFV3	ENSG00000160194	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	SDHA	ENSG00000073578	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	SDHB	ENSG00000117118	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	SDHC	ENSG00000143252	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	SDHD	ENSG00000204370	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	UQCR10	ENSG00000184076	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	UQCR11	ENSG00000127540	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	UQCRB	ENSG00000156467	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	UQCRC1	ENSG00000010256	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	UQCRC2	ENSG00000140740	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	UQCRFS1	ENSG00000169021	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	UQCRH	ENSG00000173660	OXPHOS (nuclear)	Organelle and metabolism
+OXPHOS	UQCRQ	ENSG00000164405	OXPHOS (nuclear)	Organelle and metabolism
+Proteasome	PSMA1	ENSG00000129084	Proteasome	Organelle and metabolism
+Proteasome	PSMA2	ENSG00000106588	Proteasome	Organelle and metabolism
+Proteasome	PSMA3	ENSG00000100567	Proteasome	Organelle and metabolism
+Proteasome	PSMA4	ENSG00000041357	Proteasome	Organelle and metabolism
+Proteasome	PSMA5	ENSG00000143106	Proteasome	Organelle and metabolism
+Proteasome	PSMA6	ENSG00000100902	Proteasome	Organelle and metabolism
+Proteasome	PSMA7	ENSG00000101182	Proteasome	Organelle and metabolism
+Proteasome	PSMA8	ENSG00000154611	Proteasome	Organelle and metabolism
+Proteasome	PSMB1	ENSG00000008018	Proteasome	Organelle and metabolism
+Proteasome	PSMB10	ENSG00000205220	Proteasome	Organelle and metabolism
+Proteasome	PSMB11	ENSG00000222028	Proteasome	Organelle and metabolism
+Proteasome	PSMB2	ENSG00000126067	Proteasome	Organelle and metabolism
+Proteasome	PSMB3	ENSG00000277791	Proteasome	Organelle and metabolism
+Proteasome	PSMB4	ENSG00000159377	Proteasome	Organelle and metabolism
+Proteasome	PSMB5	ENSG00000100804	Proteasome	Organelle and metabolism
+Proteasome	PSMB6	ENSG00000142507	Proteasome	Organelle and metabolism
+Proteasome	PSMB7	ENSG00000136930	Proteasome	Organelle and metabolism
+Proteasome	PSMB8	ENSG00000204264	Proteasome	Organelle and metabolism
+Proteasome	PSMB9	ENSG00000240065	Proteasome	Organelle and metabolism
+Proteasome	PSMC1	ENSG00000100764	Proteasome	Organelle and metabolism
+Proteasome	PSMC2	ENSG00000161057	Proteasome	Organelle and metabolism
+Proteasome	PSMC3	ENSG00000165916	Proteasome	Organelle and metabolism
+Proteasome	PSMC4	ENSG00000013275	Proteasome	Organelle and metabolism
+Proteasome	PSMC5	ENSG00000087191	Proteasome	Organelle and metabolism
+Proteasome	PSMC6	ENSG00000100519	Proteasome	Organelle and metabolism
+Proteasome	PSMD1	ENSG00000173692	Proteasome	Organelle and metabolism
+Proteasome	PSMD10	ENSG00000101843	Proteasome	Organelle and metabolism
+Proteasome	PSMD11	ENSG00000108671	Proteasome	Organelle and metabolism
+Proteasome	PSMD12	ENSG00000197170	Proteasome	Organelle and metabolism
+Proteasome	PSMD13	ENSG00000185627	Proteasome	Organelle and metabolism
+Proteasome	PSMD14	ENSG00000115233	Proteasome	Organelle and metabolism
+Proteasome	PSMD2	ENSG00000175166	Proteasome	Organelle and metabolism
+Proteasome	PSMD3	ENSG00000108344	Proteasome	Organelle and metabolism
+Proteasome	PSMD4	ENSG00000159352	Proteasome	Organelle and metabolism
+Proteasome	PSMD5	ENSG00000095261	Proteasome	Organelle and metabolism
+Proteasome	PSMD6	ENSG00000163636	Proteasome	Organelle and metabolism
+Proteasome	PSMD7	ENSG00000103035	Proteasome	Organelle and metabolism
+Proteasome	PSMD8	ENSG00000099341	Proteasome	Organelle and metabolism
+Proteasome	PSMD9	ENSG00000110801	Proteasome	Organelle and metabolism
+Glycolysis	HK1	ENSG00000156515	Glycolysis	Organelle and metabolism
+Glycolysis	HK2	ENSG00000159399	Glycolysis	Organelle and metabolism
+Glycolysis	GPI	ENSG00000105220	Glycolysis	Organelle and metabolism
+Glycolysis	PFKL	ENSG00000141959	Glycolysis	Organelle and metabolism
+Glycolysis	PFKM	ENSG00000152556	Glycolysis	Organelle and metabolism
+Glycolysis	PFKP	ENSG00000067057	Glycolysis	Organelle and metabolism
+Glycolysis	ALDOA	ENSG00000149925	Glycolysis	Organelle and metabolism
+Glycolysis	TPI1	ENSG00000111669	Glycolysis	Organelle and metabolism
+Glycolysis	GAPDH	ENSG00000111640	Glycolysis	Organelle and metabolism
+Glycolysis	PGK1	ENSG00000102144	Glycolysis	Organelle and metabolism
+Glycolysis	PGAM1	ENSG00000171314	Glycolysis	Organelle and metabolism
+Glycolysis	ENO1	ENSG00000074800	Glycolysis	Organelle and metabolism
+Glycolysis	PKM	ENSG00000067225	Glycolysis	Organelle and metabolism
+Glycolysis	LDHA	ENSG00000134333	Glycolysis	Organelle and metabolism
+Sterol	ACAT2	ENSG00000120437	Sterol synthesis	Organelle and metabolism
+Sterol	HMGCS1	ENSG00000112972	Sterol synthesis	Organelle and metabolism
+Sterol	HMGCR	ENSG00000113161	Sterol synthesis	Organelle and metabolism
+Sterol	MVK	ENSG00000110921	Sterol synthesis	Organelle and metabolism
+Sterol	PMVK	ENSG00000163344	Sterol synthesis	Organelle and metabolism
+Sterol	MVD	ENSG00000167508	Sterol synthesis	Organelle and metabolism
+Sterol	IDI1	ENSG00000067064	Sterol synthesis	Organelle and metabolism
+Sterol	FDPS	ENSG00000160752	Sterol synthesis	Organelle and metabolism
+Sterol	FDFT1	ENSG00000079459	Sterol synthesis	Organelle and metabolism
+Sterol	SQLE	ENSG00000104549	Sterol synthesis	Organelle and metabolism
+Sterol	LSS	ENSG00000160285	Sterol synthesis	Organelle and metabolism
+Sterol	CYP51A1	ENSG00000001630	Sterol synthesis	Organelle and metabolism
+Sterol	TM7SF2	ENSG00000149809	Sterol synthesis	Organelle and metabolism
+Sterol	MSMO1	ENSG00000052802	Sterol synthesis	Organelle and metabolism
+Sterol	NSDHL	ENSG00000147383	Sterol synthesis	Organelle and metabolism
+Sterol	HSD17B7	ENSG00000132196	Sterol synthesis	Organelle and metabolism
+Sterol	EBP	ENSG00000147155	Sterol synthesis	Organelle and metabolism
+Sterol	SC5D	ENSG00000109929	Sterol synthesis	Organelle and metabolism
+Sterol	DHCR7	ENSG00000172893	Sterol synthesis	Organelle and metabolism
+Sterol	DHCR24	ENSG00000116133	Sterol synthesis	Organelle and metabolism
+Sterol	LDLR	ENSG00000130164	Sterol synthesis	Organelle and metabolism
+Sterol	INSIG1	ENSG00000186480	Sterol synthesis	Organelle and metabolism
+Sterol	SREBF2	ENSG00000198911	Sterol synthesis	Organelle and metabolism
+CellCycle	MKI67	ENSG00000148773	Cell cycle	Proliferation
+CellCycle	TOP2A	ENSG00000131747	Cell cycle	Proliferation
+CellCycle	CCNB1	ENSG00000134057	Cell cycle	Proliferation
+CellCycle	CCNB2	ENSG00000157456	Cell cycle	Proliferation
+CellCycle	CCNA2	ENSG00000145386	Cell cycle	Proliferation
+CellCycle	CDK1	ENSG00000170312	Cell cycle	Proliferation
+CellCycle	BUB1	ENSG00000169679	Cell cycle	Proliferation
+CellCycle	BUB1B	ENSG00000156970	Cell cycle	Proliferation
+CellCycle	AURKA	ENSG00000087586	Cell cycle	Proliferation
+CellCycle	AURKB	ENSG00000178999	Cell cycle	Proliferation
+CellCycle	PLK1	ENSG00000166851	Cell cycle	Proliferation
+CellCycle	CDC20	ENSG00000117399	Cell cycle	Proliferation
+CellCycle	KIF11	ENSG00000138160	Cell cycle	Proliferation
+CellCycle	KIF20A	ENSG00000112984	Cell cycle	Proliferation
+CellCycle	KIF2C	ENSG00000142945	Cell cycle	Proliferation
+CellCycle	TPX2	ENSG00000088325	Cell cycle	Proliferation
+CellCycle	NUSAP1	ENSG00000137804	Cell cycle	Proliferation
+CellCycle	CENPF	ENSG00000117724	Cell cycle	Proliferation
+CellCycle	CENPE	ENSG00000138778	Cell cycle	Proliferation
+CellCycle	UBE2C	ENSG00000175063	Cell cycle	Proliferation
+CellCycle	BIRC5	ENSG00000089685	Cell cycle	Proliferation
+CellCycle	TTK	ENSG00000112742	Cell cycle	Proliferation
+CellCycle	NDC80	ENSG00000080986	Cell cycle	Proliferation
+CellCycle	PCNA	ENSG00000132646	Cell cycle	Proliferation
+CellCycle	MCM2	ENSG00000073111	Cell cycle	Proliferation
+CellCycle	MCM3	ENSG00000112118	Cell cycle	Proliferation
+CellCycle	MCM4	ENSG00000104738	Cell cycle	Proliferation
+CellCycle	MCM5	ENSG00000100297	Cell cycle	Proliferation
+CellCycle	MCM6	ENSG00000076003	Cell cycle	Proliferation
+CellCycle	MCM7	ENSG00000166508	Cell cycle	Proliferation
+CellCycle	RRM1	ENSG00000167325	Cell cycle	Proliferation
+CellCycle	RRM2	ENSG00000171848	Cell cycle	Proliferation
+CellCycle	TYMS	ENSG00000176890	Cell cycle	Proliferation
+Histones	H1-1	ENSG00000124610	Histones (repl.)	Proliferation
+Histones	H1-2	ENSG00000187837	Histones (repl.)	Proliferation
+Histones	H1-3	ENSG00000124575	Histones (repl.)	Proliferation
+Histones	H1-4	ENSG00000168298	Histones (repl.)	Proliferation
+Histones	H1-5	ENSG00000184357	Histones (repl.)	Proliferation
+Histones	H2AC1	ENSG00000164508	Histones (repl.)	Proliferation
+Histones	H2AC11	ENSG00000196787	Histones (repl.)	Proliferation
+Histones	H2AC12	ENSG00000274997	Histones (repl.)	Proliferation
+Histones	H2AC13	ENSG00000196747	Histones (repl.)	Proliferation
+Histones	H2AC14	ENSG00000276368	Histones (repl.)	Proliferation
+Histones	H2AC15	ENSG00000275221	Histones (repl.)	Proliferation
+Histones	H2AC16	ENSG00000276903	Histones (repl.)	Proliferation
+Histones	H2AC17	ENSG00000278677	Histones (repl.)	Proliferation
+Histones	H2AC18	ENSG00000288825	Histones (repl.)	Proliferation
+Histones	H2AC19	ENSG00000288859	Histones (repl.)	Proliferation
+Histones	H2AC20	ENSG00000184260	Histones (repl.)	Proliferation
+Histones	H2AC21	ENSG00000184270	Histones (repl.)	Proliferation
+Histones	H2AC25	ENSG00000181218	Histones (repl.)	Proliferation
+Histones	H2AC4	ENSG00000278463	Histones (repl.)	Proliferation
+Histones	H2AC6	ENSG00000180573	Histones (repl.)	Proliferation
+Histones	H2AC7	ENSG00000196866	Histones (repl.)	Proliferation
+Histones	H2AC8	ENSG00000277075	Histones (repl.)	Proliferation
+Histones	H2BC1	ENSG00000146047	Histones (repl.)	Proliferation
+Histones	H2BC10	ENSG00000278588	Histones (repl.)	Proliferation
+Histones	H2BC11	ENSG00000124635	Histones (repl.)	Proliferation
+Histones	H2BC12	ENSG00000197903	Histones (repl.)	Proliferation
+Histones	H2BC13	ENSG00000185130	Histones (repl.)	Proliferation
+Histones	H2BC14	ENSG00000273703	Histones (repl.)	Proliferation
+Histones	H2BC15	ENSG00000233822	Histones (repl.)	Proliferation
+Histones	H2BC17	ENSG00000274641	Histones (repl.)	Proliferation
+Histones	H2BC18	ENSG00000203814	Histones (repl.)	Proliferation
+Histones	H2BC21	ENSG00000184678	Histones (repl.)	Proliferation
+Histones	H2BC26	ENSG00000196890	Histones (repl.)	Proliferation
+Histones	H2BC3	ENSG00000276410	Histones (repl.)	Proliferation
+Histones	H2BC4	ENSG00000180596	Histones (repl.)	Proliferation
+Histones	H2BC5	ENSG00000158373	Histones (repl.)	Proliferation
+Histones	H2BC6	ENSG00000274290	Histones (repl.)	Proliferation
+Histones	H2BC7	ENSG00000277224	Histones (repl.)	Proliferation
+Histones	H2BC8	ENSG00000273802	Histones (repl.)	Proliferation
+Histones	H2BC9	ENSG00000275713	Histones (repl.)	Proliferation
+Histones	H3C1	ENSG00000275714	Histones (repl.)	Proliferation
+Histones	H3C10	ENSG00000278828	Histones (repl.)	Proliferation
+Histones	H3C11	ENSG00000275379	Histones (repl.)	Proliferation
+Histones	H3C12	ENSG00000197153	Histones (repl.)	Proliferation
+Histones	H3C13	ENSG00000183598	Histones (repl.)	Proliferation
+Histones	H3C14	ENSG00000203811	Histones (repl.)	Proliferation
+Histones	H3C15	ENSG00000203852	Histones (repl.)	Proliferation
+Histones	H3C2	ENSG00000286522	Histones (repl.)	Proliferation
+Histones	H3C3	ENSG00000287080	Histones (repl.)	Proliferation
+Histones	H3C4	ENSG00000197409	Histones (repl.)	Proliferation
+Histones	H3C6	ENSG00000274750	Histones (repl.)	Proliferation
+Histones	H3C7	ENSG00000277775	Histones (repl.)	Proliferation
+Histones	H3C8	ENSG00000273983	Histones (repl.)	Proliferation
+Histones	H4C1	ENSG00000278637	Histones (repl.)	Proliferation
+Histones	H4C11	ENSG00000197238	Histones (repl.)	Proliferation
+Histones	H4C12	ENSG00000273542	Histones (repl.)	Proliferation
+Histones	H4C13	ENSG00000275126	Histones (repl.)	Proliferation
+Histones	H4C14	ENSG00000270882	Histones (repl.)	Proliferation
+Histones	H4C15	ENSG00000270276	Histones (repl.)	Proliferation
+Histones	H4C16	ENSG00000197837	Histones (repl.)	Proliferation
+Histones	H4C2	ENSG00000278705	Histones (repl.)	Proliferation
+Histones	H4C3	ENSG00000197061	Histones (repl.)	Proliferation
+Histones	H4C4	ENSG00000277157	Histones (repl.)	Proliferation
+Histones	H4C5	ENSG00000276966	Histones (repl.)	Proliferation
+Histones	H4C6	ENSG00000274618	Histones (repl.)	Proliferation
+Histones	H4C7	ENSG00000275663	Histones (repl.)	Proliferation
+Histones	H4C8	ENSG00000158406	Histones (repl.)	Proliferation
+Histones	H4C9	ENSG00000276180	Histones (repl.)	Proliferation

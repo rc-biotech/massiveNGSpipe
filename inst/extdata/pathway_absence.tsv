@@ -1,0 +1,22 @@
+scope	module	reason
+clade:Bacteria	TOP_nonRP	eukaryotic 5'TOP-class translation genes (eEF1B, eIF3 E/F/H, eIF4B, PABP, NAC, RACK1, TPT1) have no bacterial counterpart
+clade:Bacteria	TransFactors	eukaryotic initiation machinery (eIF2, eIF2B, eIF3, eIF4F, eIF5, eIF6, eRF1, ABCE1) is absent from bacteria
+clade:Bacteria	RiBi	nucleolar ribosome biogenesis factors and RNA polymerase I are eukaryote-specific
+clade:Bacteria	ISR	no eIF2 and no eIF2-alpha kinases, so no integrated stress response
+clade:Bacteria	ER_UPR	no endoplasmic reticulum
+clade:Bacteria	ISG	interferon system is vertebrate-specific
+clade:Bacteria	MitoRP	no mitochondria (the bacterial ribosome is shown in the ribosomal-protein column)
+clade:Bacteria	Proteasome	no 26S proteasome in these five species (only the ClpP / HslUV proteases)
+clade:Bacteria	Sterol	no sterol synthesis (four species use the MEP isoprenoid route; S. aureus uses mevalonate only for isoprenoids)
+clade:Bacteria	CellCycle	eukaryotic mitotic and replication-licensing machinery is absent
+clade:Protists	ISG	interferon system is vertebrate-specific
+clade:Protists	ISR	P. falciparum has eIF2-alpha kinases but no ATF4 / CHOP / GADD34 orthologs, so the ATF4 target set does not exist
+clade:Protists	Sterol	P. falciparum makes no sterols (MEP isoprenoids in the apicoplast; cholesterol is taken from the host)
+clade:Plants	ISG	interferon system is vertebrate-specific
+clade:Plants	ISR	plants have GCN2 and eIF2-alpha phosphorylation but no ATF4 / CHOP / GADD34 / TRIB3 orthologs
+clade:Fungi	ISG	interferon system is vertebrate-specific
+clade:Fungi	ISR	ATF4, ATF5, CHOP, GADD34 and TRIB3 have no fungal orthologs; yeast Gcn4 is a functional analogue with other targets (panel C)
+clade:Invertebrates	ISG	interferon system is vertebrate-specific
+sp:Caenorhabditis elegans	Sterol	sterol auxotroph: no squalene synthase, squalene epoxidase or lanosterol synthase; the mevalonate pathway stops at farnesyl
+sp:Drosophila melanogaster	Sterol	sterol auxotroph: no squalene synthase, squalene epoxidase or lanosterol synthase; sterols come from the diet
+clade:Bacteria	Histones	bacteria have no nucleosomal histones (nucleoid proteins HU/H-NS are unrelated)

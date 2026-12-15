@@ -44,6 +44,7 @@ Imports:
     IRanges,
     jsonlite,
     MatrixGenerics,
+    matrixStats,
     methods,
     openssl,
     plotly,
