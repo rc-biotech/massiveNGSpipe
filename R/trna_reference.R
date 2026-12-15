@@ -169,7 +169,7 @@ trna_reference_fetch <- function(organism, ref_dir = ORFik::config()["ref"],
             "-tRNAs.out" = "tRNAscan-SE table of the gene set (older entry, no separate confidence-set file)",
             "-tRNAs.out-noChrM" = "tRNAscan-SE table of the gene set, nuclear (older entry)",
             "-tRNAs.ss.sort" = "secondary structures of the gene set (older entry)",
-            "-tRNAs.bed" = "BED12 (0-based, introns as blocks) on the GtRNAdb genome build",
+            "-tRNAs.bed" = "BED12 (0-based, introns as blocks) on the GtRNAdb genome build; newer entries also list filtered/low-confidence predictions (subset by name to -tRNAs.fa)",
             "-tRNAs.gtf" = "GTF of all predictions",
             "-tRNAs_name_map.txt" = "tRNAscan-SE id to GtRNAdb name map",
             "-tRNAs.tar.gz" = "original GtRNAdb tarball (md5 above)")
@@ -190,7 +190,7 @@ trna_reference_fetch <- function(organism, ref_dir = ORFik::config()["ref"],
                paste0("- GtRNAdb genome build: ", genome$name, " [", genome$genome_id, "]"),
                paste0("- tRNAscan-SE version (GtRNAdb run page): ", version),
                "- Build check: not run (compare the build above with species_info.csv before using bed coordinates)", "",
-               if (has_conf) "High-confidence set: `*-confidence-set.*`, `*-tRNAs.fa`, `*-mature-tRNAs.fa` and `*.bed`; `*-detailed.*` and `*-filtered-tRNAs.fa` hold the rest." else
+               if (has_conf) "High-confidence set: `*-confidence-set.*`, `*-tRNAs.fa` and `*-mature-tRNAs.fa`; `*-detailed.*`, `*-filtered-tRNAs.fa` and extra `*.bed` rows hold the rest." else
                  "Older GtRNAdb entry without a separate confidence-set file: `*-tRNAs.fa`, `*.bed` and the `.out` file are the GtRNAdb gene set.",
                "Not a pipeline input: the contaminant tRNA reference stays `../../tRNA.fasta`.", "", "## Files", lines,
                "- `SHA256SUMS`: `sha256sum -c SHA256SUMS`"), file.path(stage, "README.md"))

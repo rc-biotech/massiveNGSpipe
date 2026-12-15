@@ -74,7 +74,7 @@ Every organism reference folder can hold the GtRNAdb (Genomic tRNA Database, rel
 of its species in \code{<ref_dir>/<organism>/tRNAscan/gtrnadb_r22/} with a relative symlink
 \code{tRNAscan/current -> gtrnadb_r22}. The folder has the unpacked GtRNAdb tarball
 (\code{<prefix>-tRNAs.fa}: genomic high-confidence tRNA genes with introns; \code{-mature-tRNAs.fa}: spliced, RNA
-alphabet, 3' CCA not added; \code{-tRNAs.bed}; \code{-confidence-set.out/.ss} (high-confidence set, newer entries);
+alphabet, 3' CCA not added; \code{-tRNAs.bed} (may include filtered predictions); \code{-confidence-set.out/.ss} (high-confidence set, newer entries);
 \code{-detailed.out/.ss} and \code{-filtered-tRNAs.fa} (all / filtered-out predictions); name map), the original
 tarball, \code{tRNAscan-SE_run_stats.txt}, \code{README.md} (source, release, genome build, tRNAscan-SE version, date,
 md5) and \code{SHA256SUMS}. It is a reference product only: the contaminant reference used in alignment stays
