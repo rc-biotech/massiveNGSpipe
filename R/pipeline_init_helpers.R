@@ -149,6 +149,10 @@ get_annotation_and_index <- function(organism,
     if (!isFALSE(getOption("mngsp.species_info", TRUE)))
       tryCatch(species_info_write(organism, dir, annotation),
                error = function(e) warning("species_info.csv not written for ", organism, ": ", conditionMessage(e)))
+    # 2026-12-15 (Hakon): GtRNAdb r22 tRNAscan-SE set in <dir>/tRNAscan/current when GtRNAdb has the species (miss recorded, never fails)
+    if (!isFALSE(getOption("mngsp.trna_reference", TRUE)))
+      tryCatch(trna_reference_fetch(organism, dir = dir),
+               error = function(e) message("tRNAscan reference not added for ", organism, ": ", conditionMessage(e)))
   }
   return(list(annotation = annotation, index = index))
 }
