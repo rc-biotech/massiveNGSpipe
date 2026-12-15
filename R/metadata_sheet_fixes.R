@@ -23,6 +23,10 @@ sheet_apply_fixes <- function(fixes, project = "NGS_pipeline", base_dir = "~/liv
   bad <- fixes[grepl("^[0-9]*\\.[0-9]+$", new)]
   if (nrow(bad)) stop("Bare decimal values would be corrupted by the sheet's locale (e.g. ", bad$new[1],
                       "); store them with a unit, e.g. 0.5h, 0.3uM, Triton_0.1pct")
+  if (!dry_run) {
+    release <- x_lock(project, base_dir)
+    on.exit(release())
+  }
   sheet <- modality_read(project, base_dir, use_google)
   missing_cols <- setdiff(unique(fixes$column), names(sheet))
   if (length(missing_cols)) stop("Sheet has no column(s): ", paste(missing_cols, collapse = ", "))

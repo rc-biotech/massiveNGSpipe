@@ -102,6 +102,10 @@ blacklist_add <- function(config, id, run_id = NA_character_, reason = NA_charac
 sheet_remove_runs <- function(runs, project = "NGS_pipeline", base_dir = "~/livemount/Bio_data",
                               note = "", use_google = TRUE, dry_run = TRUE) {
   runs <- unique(as.character(runs))
+  if (!dry_run) {
+    release <- x_lock(project, base_dir)
+    on.exit(release())
+  }
   sheet <- modality_read(project, base_dir, use_google)
   hit <- as.character(sheet$Run) %in% runs
   res <- data.table(Run = runs, status = ifelse(runs %in% sheet$Run, if (dry_run) "would_remove" else "removed", "run_missing"))

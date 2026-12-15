@@ -11,6 +11,7 @@ modality_fixture <- function() {
   mk("NGS_pipeline_RNA", rbindlist(list(row("R3", "RNA"), row("R4", "RNA", "y"), row("R9", "RNA"))))
   mk("NGS_pipeline_disome", rbindlist(list(row("D1", "disome"), row("R1b", "RFP"))))
   mk("NGS_pipeline_SSU", rbindlist(list(row("R7", "RNA"))))          # same run, other modality label
+  for (p in c("NGS_pipeline_PAS-seq", "NGS_pipeline_other")) mk(p, row("empty", "RNA")[0])
   base
 }
 
@@ -78,7 +79,7 @@ test_that("online and local families never mix", {
 })
 
 test_that("append never blanks values whose column is logical (all empty) in the destination", {
-  base <- tempfile("modality_types"); dir.create(file.path(base, "NGS_pipeline_RNA"), recursive = TRUE)
+  base <- modality_fixture()
   dest <- data.table(Run = c("A1", "A2"), LIBRARYTYPE = "RNA", TIMEPOINT = NA, BATCH = NA, REPLICATE = 1:2)
   fwrite(dest, file.path(base, "NGS_pipeline_RNA", "next_round_manual.csv"))
   rows <- data.table(Run = c("B1", "B2"), LIBRARYTYPE = "RNA", TIMEPOINT = c("24h", ""), BATCH = c("1", "b2"),
@@ -97,7 +98,6 @@ test_that("PAS-seq has an online home and runs = restricts the plan to the given
   expect_identical(modality_homes("online")[["PAS-seq"]], "NGS_pipeline_PAS-seq")
   expect_false("PAS-seq" %in% names(modality_homes("local")))       # no local PAS-seq project: parks in local_pipeline_other
   base <- modality_fixture()
-  dir.create(file.path(base, "NGS_pipeline_PAS-seq"))
   fwrite(rbind(fread(file.path(base, "NGS_pipeline", "next_round_manual.csv")),
                data.table(Run = "P1", BioProject = "P1", LIBRARYTYPE = "PAS-seq", CONDITION = "", REPLICATE = 1L, KEEP = TRUE)),
          file.path(base, "NGS_pipeline", "next_round_manual.csv"))
@@ -111,5 +111,5 @@ test_that("PAS-seq has an online home and runs = restricts the plan to the given
   expect_identical(pas$Run, "P1")
   expect_false("P1" %in% rfp$Run)
   expect_true(all(c("R2", "R5", "R6") %in% rfp$Run))                 # other foreign rows untouched
-  expect_false(file.exists(file.path(base, "NGS_pipeline_other", "next_round_manual.csv")))
+  expect_equal(nrow(modality_read("NGS_pipeline_other", base, FALSE)), 0L)
 })

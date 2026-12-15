@@ -45,9 +45,15 @@ sync_modalities <- function(family = c("online", "local"), base_dir = "~/livemou
   projects <- unique(unname(homes))
   stopifnot(length(projects) > 0, !other_project %in% projects)
   dir.create(backup_dir, showWarnings = FALSE, recursive = TRUE)
+  if (!dry_run) {
+    stopifnot(setequal(projects, unname(modality_homes(family))),
+              identical(other_project, modality_other_project(family)))
+    release <- x_lock(projects[1], base_dir)
+    on.exit(release())
+  }
   sheets <- lapply(setNames(projects, projects), function(p) modality_read(p, base_dir, use_google))
   other_path <- file.path(base_dir, other_project, "next_round_manual.csv")
-  other <- if (file.exists(other_path)) fread(other_path) else data.table()
+  other <- if (file.exists(other_path)) fread(other_path, integer64 = "double") else data.table()
   for (p in projects) if (ncol(sheets[[p]])) fwrite(sheets[[p]], file.path(backup_dir, paste0(p, "_before.csv")))
   if (nrow(other)) fwrite(other, file.path(backup_dir, paste0(other_project, "_before.csv")))
 
@@ -63,22 +69,27 @@ sync_modalities <- function(family = c("online", "local"), base_dir = "~/livemou
 
   # 1) destinations: fresh read, append, verify, write
   moves <- plan[action %in% c("move", "park")]
-  for (dest in setdiff(unique(moves$to), other_project)) {
-    rows <- modality_rows(sheets, moves[to == dest])
-    modality_append(dest, rows, base_dir, use_google)
-  }
-  if (nrow(moves[to == other_project])) {
-    rows <- modality_rows(sheets, moves[to == other_project])
-    dir.create(dirname(other_path), showWarnings = FALSE, recursive = TRUE)
-    updated <- rbindlist(list(other, rows[!Run %in% other$Run]), fill = TRUE)
-    write_csv_atomic(updated, other_path)
+  on.exit(.x_plan$current <- NULL, add = TRUE)
+  for (dest in unique(moves$to)) {
+    part <- moves[to == dest]
+    .x_plan$current <- part
+    rows <- modality_rows(sheets, part)
+    if (dest == other_project) {
+      rows <- x_filter(rows, dest, base_dir, use_google, transfer = part)
+      if (nrow(rows)) {
+        current <- modality_read(dest, base_dir, FALSE)
+        write_csv_atomic(rbindlist(list(current, rows), fill = TRUE), other_path)
+      }
+    } else {
+      modality_append(dest, rows, base_dir, use_google, transfer = part)
+    }
   }
   archive_path <- file.path(base_dir, other_project, "conflict_archive.csv")
   arch <- plan[action == "archive"]
   if (nrow(arch)) {
     rows <- modality_rows(sheets, arch)
     rows[, `:=`(archived_from = arch$from, archive_reason = arch$reason, archived_at = format(Sys.time(), tz = "UTC", usetz = TRUE))]
-    old <- if (file.exists(archive_path)) fread(archive_path) else data.table()
+    old <- if (file.exists(archive_path)) fread(archive_path, integer64 = "double") else data.table()
     dir.create(dirname(archive_path), showWarnings = FALSE, recursive = TRUE)
     write_csv_atomic(rbindlist(list(old, rows), fill = TRUE), archive_path)
   }
@@ -86,7 +97,7 @@ sync_modalities <- function(family = c("online", "local"), base_dir = "~/livemou
   remove <- plan[action %in% c("move", "park", "drop_duplicate")]
   confirmed <- modality_confirm(remove, base_dir, use_google, other_path, other_project)
   if (nrow(arch)) {
-    archived <- fread(archive_path)
+    archived <- fread(archive_path, integer64 = "double")
     confirmed <- c(confirmed, arch[paste(Run, from) %in% paste(archived$Run, archived$archived_from)]$Run)
     remove <- rbind(remove, arch)
   }
@@ -192,21 +203,25 @@ modality_plan_summary <- function(plan) {
 modality_url <- function(project, base_dir) {
   f <- file.path(base_dir, project, "google_api_url_table.csv")
   if (!file.exists(f)) stop("No google_api_url_table.csv for ", project)
-  fread(f)$id[1]
+  fread(f, integer64 = "double")$id[1]
 }
 
 #' @noRd
 modality_read <- function(project, base_dir, use_google) {
   if (use_google) return(read_sheet_safe(modality_url(project, base_dir)))
   f <- file.path(base_dir, project, "next_round_manual.csv")
-  if (file.exists(f)) metadata_legacy_columns(fread(f)) else data.table()
+  if (file.exists(f)) metadata_legacy_columns(fread(f, integer64 = "double")) else data.table()
 }
 
 #' @noRd
-modality_write <- function(project, dt, base_dir, use_google) {
+modality_write <- function(project, dt, base_dir, use_google, transfer = NULL) {
+  release <- x_lock(project, base_dir)
+  on.exit(release())
+  dt <- x_filter(dt, project, base_dir, use_google, replace = TRUE, transfer = transfer)
+  if (use_google) dt <- write_sheet_safe(dt, modality_url(project, base_dir),
+                                   project_dir = file.path(base_dir, project), transfer = transfer)
   local <- file.path(base_dir, project, "next_round_manual.csv")
   write_csv_atomic(dt, local, backup_dir = file.path(base_dir, project, "metadata_backups"))
-  if (use_google) write_sheet_safe(local, modality_url(project, base_dir), sheet = 1)
   invisible(dt)
 }
 
@@ -225,7 +240,10 @@ modality_rows <- function(sheets, plan_part) {
 #' (e.g. "24h" into a destination TIMEPOINT column that is all empty and therefore read as logical) both
 #' columns become character, so no appended value is blanked.
 #' @noRd
-modality_append <- function(project, rows, base_dir, use_google) {
+modality_append <- function(project, rows, base_dir, use_google, transfer = NULL) {
+  release <- x_lock(project, base_dir)
+  on.exit(release())
+  rows <- x_filter(rows, project, base_dir, use_google, transfer = transfer)
   current <- modality_read(project, base_dir, use_google)            # fresh read right before writing
   rows <- rows[!as.character(Run) %in% as.character(current$Run)]
   if (!nrow(rows)) return(invisible(current))
@@ -257,7 +275,7 @@ modality_append <- function(project, rows, base_dir, use_google) {
   if (nrow(updated) != nrow(current) + nrow(rows) || length(changed))
     stop("Appending to ", project, " would change existing rows (", paste(changed, collapse = ", "),
          "); nothing written")
-  modality_write(project, updated, base_dir, use_google)
+  modality_write(project, updated, base_dir, use_google, transfer)
   back <- modality_read(project, base_dir, use_google)
   if (nrow(back) != nrow(updated) || !all(as.character(rows$Run) %in% as.character(back$Run)))
     stop("Read-back of ", project, " does not contain the appended rows; sources left unchanged")
@@ -270,7 +288,7 @@ modality_append <- function(project, rows, base_dir, use_google) {
 modality_confirm <- function(remove, base_dir, use_google, other_path, other_project) {
   dests <- unique(remove$to)
   present <- unlist(lapply(dests, function(d) {
-    runs <- if (d == other_project) { if (file.exists(other_path)) fread(other_path)$Run else character() } else
+    runs <- if (d == other_project) { if (file.exists(other_path)) fread(other_path, integer64 = "double")$Run else character() } else
       modality_read(d, base_dir, use_google)$Run
     remove[to == d & Run %in% as.character(runs)]$Run
   }))

@@ -171,6 +171,10 @@ stage_new_runs <- function(runs, config, libtype = "RFP", sheets = data.table(Ru
   dropped <- list(metadata_failed = runs[BioProject %in% failed, .(Run, BioProject)],
                   not_in_sra = data.table(Run = setdiff(runs[!(BioProject %in% failed)]$Run, md$Run)))
   md <- md[Run %in% runs$Run][!duplicated(Run)]
+  allowed <- x_config(md, config)
+  dropped$excluded <- md[!Run %in% allowed$Run, .(Run, BioProject)]
+  md <- allowed
+  if (!nrow(md)) return(list(rows = md, dropped = rbindlist(dropped, idcol = "reason", fill = TRUE)))
   md <- pipeline_metadata_annotate(md)[!duplicated(Run)]
   bad_type <- !(as.character(md$LIBRARYTYPE) %in% keep_types | is.na(md$LIBRARYTYPE))
   dropped$annotated_other_type <- md[bad_type, .(Run, BioProject, annotated = LIBRARYTYPE, sample_title)]
@@ -215,6 +219,9 @@ stage_new_runs <- function(runs, config, libtype = "RFP", sheets = data.table(Ru
 #' @return invisible(list(appended, present, duplicated_runs))
 #' @export
 stage_append <- function(rows, project = "NGS_pipeline", base_dir = "~/livemount/Bio_data") {
+  release <- x_lock(project, base_dir)
+  on.exit(release())
+  rows <- x_filter(rows, project, base_dir, TRUE)
   sheet <- modality_read(project, base_dir, TRUE)
   rows <- rows[, intersect(names(sheet), names(rows)), with = FALSE]
   stopifnot(!any(rows$Run %in% sheet$Run))

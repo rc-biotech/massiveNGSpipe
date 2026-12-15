@@ -123,7 +123,7 @@ curation_loop_until_valid <- function(fix_loop, validate_correctness, config,
                                            only_curated = only_curated,
                                            libtypes = libtypes)
     if (!is.null(google_url) & update_google_sheet) {
-      write_sheet_safe(config$temp_metadata, google_url)
+      write_sheet_safe(config$temp_metadata, google_url, project_dir = config$project)
     } else message("Updated your local csv metadata file")
     if (finished | !fix_loop) break
   }
@@ -368,6 +368,11 @@ pipeline_validate_metadata <- function(dt, config,
                                        next_round_file = config$temp_metadata,
                                        libtypes = libtype_long_to_short(config$preset),
                                        max_drop_fraction = 0.5) {
+  if (!is.null(config$project) && identical(next_round_file, config$temp_metadata)) {
+    release <- x_lock(basename(config$project), dirname(config$project))
+    on.exit(release())
+    dt <- x_config(dt, config, replace = TRUE, refresh = TRUE)
+  }
   message("-- Validating metadata")
   message("- Total input samples: ", nrow(dt))
   if (nrow(dt) == 0) {
@@ -454,7 +459,11 @@ add_new_data <- function(accessions, config, organisms = "all",
                          open_google_sheet = interactive(),
                          organism_name_cleanup = TRUE,
                          BPPARAM = metadata_bpparam(accessions)) {
-  blacklist <- blacklist_read(config)
+  managed <- !is.null(x_family(basename(config$project)))
+  blacklist <- if (managed) {
+    x_blacklist(normalizePath(dirname(config$project), mustWork = TRUE),
+                basename(config$project), !is.null(google_url), config)
+  } else blacklist_read(config)
   whole <- blacklist[is.na(run_id)]$id
   if (any(whole %in% accessions)) {
     print(whole[whole %in% accessions])
@@ -462,9 +471,9 @@ add_new_data <- function(accessions, config, organisms = "all",
   }
   # Step1: Get all metadata
   all_SRA_metadata <- pipeline_metadata(accessions, config, BPPARAM = BPPARAM)
-  all_SRA_metadata <- blacklist_filter(all_SRA_metadata, blacklist)
-  if (isTRUE(attr(all_SRA_metadata, "removed") > 0))
-    message("Blacklist: removed ", attr(all_SRA_metadata, "removed"), " blacklisted samples")
+  all_SRA_metadata <- if (managed) x_config(all_SRA_metadata, config, !is.null(google_url)) else
+    blacklist_filter(all_SRA_metadata, blacklist)
+  if (!nrow(all_SRA_metadata)) return(invisible(NULL))
   # Step2: Filter out what you do not want
   filtered_SRA_metadata <- pipeline_metadata_filter(all_SRA_metadata, organisms,
                                                     LibraryLayouts, LibraryStrategy,
@@ -477,43 +486,42 @@ add_new_data <- function(accessions, config, organisms = "all",
   }
   all_SRA_metadata_RFP[, ScientificName := as.character(organism_names_check(ScientificName, context = "add_new_data"))]
   # Step5: Merge with existing finished metadata
+  release <- x_lock(basename(config$project), dirname(config$project))
+  on.exit(release())
   complete_metadata_dt <- data.table()
   new_studies_count <- nrow(all_SRA_metadata_RFP)
   if (!is.null(google_url)) {
     complete_metadata_dt <- read_sheet_safe(google_url)
-  } else if (file.exists(complete_metadata)) complete_metadata_dt <- fread(config$temp_metadata)
+  } else if (file.exists(config$temp_metadata)) complete_metadata_dt <- fread(config$temp_metadata, integer64 = "double")
   if (nrow(complete_metadata_dt) > 0) { # IF you have started before
-    new_studies <- !(paste0(all_SRA_metadata_RFP$study_accession, "___",
-                          all_SRA_metadata_RFP$ScientificName) %in%
-                   paste0(complete_metadata_dt$study_accession, "___",
-                          complete_metadata_dt$ScientificName)) &
-                  !(paste0(all_SRA_metadata_RFP$BioProject, "___",
-                           all_SRA_metadata_RFP$ScientificName) %in%
-                      paste0(complete_metadata_dt$BioProject, "___",
-                             complete_metadata_dt$ScientificName))
+    # A study can contain eligible Runs even when this species is already represented.
+    if (managed) {
+      new_studies <- !x_runs(all_SRA_metadata_RFP) %in% x_runs(complete_metadata_dt)
+    } else {
+      new_studies <- !(paste0(all_SRA_metadata_RFP$study_accession, "___",
+                            all_SRA_metadata_RFP$ScientificName) %in%
+                     paste0(complete_metadata_dt$study_accession, "___",
+                            complete_metadata_dt$ScientificName)) &
+                    !(paste0(all_SRA_metadata_RFP$BioProject, "___",
+                             all_SRA_metadata_RFP$ScientificName) %in%
+                        paste0(complete_metadata_dt$BioProject, "___",
+                               complete_metadata_dt$ScientificName))
+    }
     new_studies_count <- sum(new_studies)
     suppressWarnings(all_SRA_metadata_RFP[, STAGE := NULL])
     suppressWarnings(all_SRA_metadata_RFP[, Sex := NULL])
     all_SRA_metadata_RFP <- suppressWarnings(rbindlist(list(complete_metadata_dt,
                               all_SRA_metadata_RFP[new_studies,]), fill = TRUE))
     if (sum(!new_studies) > 0) {
-      message("Filtering out ", sum(!new_studies), " samples from study_species ids that already exist")
+      message("Filtering out ", sum(!new_studies), " samples already represented in the destination")
     }
   }
   message("Total samples before saving: ", nrow(all_SRA_metadata_RFP))
   message("New samples to annotate: ", new_studies_count)
-  fwrite(all_SRA_metadata_RFP, config$temp_metadata)
-  # Step6: Store as csv and open in google sheet and fix
-  # Create a new sheet or use existing one
-  #google_url <- gs4_create(name = "RFP_next_round_manual2.csv")
   google_url_defined <- !is.null(google_url)
-  if (google_url_defined) {
-    if (new_studies_count > 0) {
-      local_google_copy <- file.path(config$project, "temp_google_local.csv")
-      fwrite(all_SRA_metadata_RFP, local_google_copy)
-      write_sheet_safe(local_google_copy, google_url, sheet = 1)
-    }
-  }
+  if (new_studies_count > 0) x_save(all_SRA_metadata_RFP, config, google_url)
+  release()
+  on.exit(NULL)
 
   if(open_editor & interactive()) {
     if (google_url_defined & open_google_sheet & config$mode == "online") {
@@ -522,7 +530,7 @@ add_new_data <- function(accessions, config, organisms = "all",
       message("Update data for unique rows and press syncronize,",
               " then press 'done'!")
       DataEditR::data_edit(config$temp_metadata, read_fun = "fread") %>%
-        fwrite(config$temp_metadata)
+        x_save(config)
     }
   }
   return(invisible(NULL))
@@ -691,15 +699,7 @@ fill_with_random <- function(config, table_in = fread(config$temp_metadata), lib
 
   if (!is.null(config)) {
     message("Saving results to disc")
-    local_google_copy <- file.path(config$project, "temp_google_local.csv")
-    fwrite(table, config$temp_metadata)
-    fwrite(table, local_google_copy)
-    if (upload_to_google && !is.null(config$google_url)) {
-      message("Saving results to google drive sheet")
-      googlesheets4::write_sheet(read.csv(local_google_copy),
-                                 ss = config$google_url,
-                                 sheet = 1)
-    }
+    table <- x_save(table, config, if (upload_to_google) config$google_url)
   }
 
   return(table)

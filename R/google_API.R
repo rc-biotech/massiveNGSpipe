@@ -3,7 +3,8 @@ read_sheet_safe <- function(google_url, gargle_email = gargle_mail_safe()) {
 
   file <- tempfile(fileext = ".csv")
   drive_download(google_url, path = file, type = "csv", overwrite = TRUE)
-  sheet <- fread(file)
+  sheet <- withCallingHandlers(fread(file, integer64 = "double"),
+                               warning = function(w) stop(conditionMessage(w)))
   strip_double_quotes(sheet)   # fread (data.table 1.18.99) does not un-escape "" -> quotes would double per round trip
   metadata_legacy_columns(sheet) # UNIQUE -> COMMENT (renamed 2026-10-18)
   col_classes <- sapply(sheet, class)
@@ -37,8 +38,8 @@ sync_sheet_safe <- function(config, validate_to_complete_local = FALSE,
   return(invisible(NULL))
 }
 
-write_sheet_safe <- function(file, google_url, sheet = 1) {
-  write_sheet_safe_new(file, google_url, sheet = sheet - 1)
+write_sheet_safe <- function(file, google_url, sheet = 1, project_dir = NULL, transfer = NULL) {
+  write_sheet_safe_new(file, google_url, sheet = sheet - 1, project_dir = project_dir, transfer = transfer)
 }
 
 gargle_mail_safe <- function(email = NULL) {
@@ -59,7 +60,7 @@ gargle_mail_safe <- function(email = NULL) {
 
 write_sheet_safe_new <- function(file, google_url, sheet = 0,
                                  tmp_name = sprintf("tmp_paste_%s", format(Sys.time(), "%Y%m%d-%H%M%S")),
-                                 gargle_email = gargle_mail_safe()) {
+                                 gargle_email = gargle_mail_safe(), project_dir = NULL, transfer = NULL) {
   message("Uploading updated version to google sheet:")
   stopifnot(requireNamespace("googlesheets4"),
             requireNamespace("googledrive"),
@@ -68,7 +69,20 @@ write_sheet_safe_new <- function(file, google_url, sheet = 0,
             requireNamespace("jsonlite"),
             requireNamespace("gargle"))
 
-  if (!is(file, "data.frame")) file <- fread(file)
+  if (is.character(file) && basename(file) %in% c("next_round_manual.csv", "temp_google_local.csv"))
+    project_dir <- dirname(file)
+  if (!is(file, "data.frame")) file <- fread(file, integer64 = "double")
+  if (is.null(project_dir) && all(c("Run", "LIBRARYTYPE", "KEEP") %in% names(file)))
+    stop("Supply project_dir for metadata uploads")
+  if (!is.null(project_dir) && !is.null(x_family(basename(project_dir)))) {
+    project <- basename(project_dir)
+    base_dir <- dirname(project_dir)
+    release <- x_lock(project, base_dir)
+    on.exit(release())
+    if (sheet != 0 || !identical(as.character(google_url), as.character(modality_url(project, base_dir))))
+      stop("Unexpected metadata destination")
+    file <- x_filter(file, project, base_dir, TRUE, replace = TRUE, transfer = transfer)
+  }
   df <- file
   message("- Estimated upload time: ", max(5, round((nrow(file) / 15e3) * 30, 0)), " seconds..")
 
@@ -211,7 +225,7 @@ write_sheet_safe_new <- function(file, google_url, sheet = 0,
   # 5) Trash the temporary spreadsheet file
   suppressWarnings(googledrive::drive_trash(tmp_file))
 
-  invisible(TRUE)
+  invisible(if (is.null(project_dir)) TRUE else file)
 }
 
 #' Get pre-existing or create a new google sheet for metadata
