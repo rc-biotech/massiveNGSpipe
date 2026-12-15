@@ -25,6 +25,8 @@
 #' @param homes named character, LIBRARYTYPE -> project folder that processes it
 #' @param other_project project folder for modalities without a pipeline (local csv only)
 #' @param compare_cols annotation columns that must agree for a duplicate to be dropped
+#' @param runs character, default NULL (all runs). Restrict the plan (and therefore all writes) to these
+#'  Runs, e.g. to move a few relabelled rows without touching other foreign-modality rows
 #' @param on_conflict "keep" (default: conflicts stay where they are) or "archive": the home sheet's
 #'  row wins; the stray copy is appended to \code{<other_project>/conflict_archive.csv} (with the reason)
 #'  and removed from its sheet, but only if the Run remains in a sheet that is the home of its label there
@@ -37,7 +39,7 @@ sync_modalities <- function(family = c("online", "local"), base_dir = "~/livemou
                             homes = modality_homes(family), other_project = modality_other_project(family),
                             compare_cols = c("LIBRARYTYPE", "BATCH", "REPLICATE", "TIMEPOINT", "TISSUE", "CELL_LINE",
                                              "CONDITION", "GENE", "FRACTION", "INHIBITOR"),
-                            on_conflict = c("keep", "archive"),
+                            on_conflict = c("keep", "archive"), runs = NULL,
                             dry_run = TRUE, backup_dir = tempfile("modality_sync_"), use_google = TRUE) {
   family <- match.arg(family); on_conflict <- match.arg(on_conflict)
   projects <- unique(unname(homes))
@@ -46,11 +48,12 @@ sync_modalities <- function(family = c("online", "local"), base_dir = "~/livemou
   sheets <- lapply(setNames(projects, projects), function(p) modality_read(p, base_dir, use_google))
   other_path <- file.path(base_dir, other_project, "next_round_manual.csv")
   other <- if (file.exists(other_path)) fread(other_path) else data.table()
-  for (p in projects) fwrite(sheets[[p]], file.path(backup_dir, paste0(p, "_before.csv")))
+  for (p in projects) if (ncol(sheets[[p]])) fwrite(sheets[[p]], file.path(backup_dir, paste0(p, "_before.csv")))
   if (nrow(other)) fwrite(other, file.path(backup_dir, paste0(other_project, "_before.csv")))
 
   plan <- modality_plan(sheets, homes, other, other_project, compare_cols)
   if (on_conflict == "archive") plan <- modality_archive_eligible(plan, sheets, homes)
+  if (!is.null(runs)) plan <- plan[Run %in% as.character(runs)]
   fwrite(plan, file.path(backup_dir, "plan.csv"))
   modality_plan_summary(plan)
   if (dry_run) {
@@ -102,7 +105,8 @@ sync_modalities <- function(family = c("online", "local"), base_dir = "~/livemou
 modality_homes <- function(family = c("online", "local")) {
   family <- match.arg(family)
   if (family == "online") {
-    c(RFP = "NGS_pipeline", RNA = "NGS_pipeline_RNA", disome = "NGS_pipeline_disome", SSU = "NGS_pipeline_SSU")
+    c(RFP = "NGS_pipeline", RNA = "NGS_pipeline_RNA", disome = "NGS_pipeline_disome", SSU = "NGS_pipeline_SSU",
+      `PAS-seq` = "NGS_pipeline_PAS-seq")                            # poly(A)-site / 3'-end sequencing
   } else {
     c(RFP = "local_pipeline_ribo", RNA = "local_pipeline_RNA", disome = "local_pipeline_disome", SSU = "local_pipeline_SSU")
   }

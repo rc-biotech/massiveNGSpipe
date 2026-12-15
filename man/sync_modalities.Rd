@@ -14,6 +14,7 @@ sync_modalities(
   compare_cols = c("LIBRARYTYPE", "BATCH", "REPLICATE", "TIMEPOINT", "TISSUE",
     "CELL_LINE", "CONDITION", "GENE", "FRACTION", "INHIBITOR"),
   on_conflict = c("keep", "archive"),
+  runs = NULL,
   dry_run = TRUE,
   backup_dir = tempfile("modality_sync_"),
   use_google = TRUE
@@ -37,6 +38,9 @@ modality_other_project(family = c("online", "local"))
 \item{on_conflict}{"keep" (default: conflicts stay where they are) or "archive": the home sheet's
 row wins; the stray copy is appended to \code{<other_project>/conflict_archive.csv} (with the reason)
 and removed from its sheet, but only if the Run remains in a sheet that is the home of its label there}
+
+\item{runs}{character, default NULL (all runs). Restrict the plan (and therefore all writes) to these
+Runs, e.g. to move a few relabelled rows without touching other foreign-modality rows}
 
 \item{dry_run}{logical, default TRUE: only return the plan}
 

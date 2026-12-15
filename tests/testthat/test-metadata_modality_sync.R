@@ -92,3 +92,24 @@ test_that("append never blanks values whose column is logical (all empty) in the
   expect_identical(out$REPLICATE, c("1", "2", "3", "4"))
   expect_identical(out[Run %in% c("A1", "A2")]$TIMEPOINT, c("", ""))
 })
+
+test_that("PAS-seq has an online home and runs = restricts the plan to the given Runs", {
+  expect_identical(modality_homes("online")[["PAS-seq"]], "NGS_pipeline_PAS-seq")
+  expect_false("PAS-seq" %in% names(modality_homes("local")))       # no local PAS-seq project: parks in local_pipeline_other
+  base <- modality_fixture()
+  dir.create(file.path(base, "NGS_pipeline_PAS-seq"))
+  fwrite(rbind(fread(file.path(base, "NGS_pipeline", "next_round_manual.csv")),
+               data.table(Run = "P1", BioProject = "P1", LIBRARYTYPE = "PAS-seq", CONDITION = "", REPLICATE = 1L, KEEP = TRUE)),
+         file.path(base, "NGS_pipeline", "next_round_manual.csv"))
+  plan <- suppressMessages(sync_modalities("online", base_dir = base, use_google = FALSE, runs = c("P1", "R2"), dry_run = TRUE))
+  expect_setequal(plan$Run, c("P1", "R2"))
+  expect_identical(plan[Run == "P1"]$to, "NGS_pipeline_PAS-seq")
+  expect_identical(plan[Run == "P1"]$action, "move")
+  suppressMessages(sync_modalities("online", base_dir = base, use_google = FALSE, runs = "P1", dry_run = FALSE))
+  rfp <- fread(file.path(base, "NGS_pipeline", "next_round_manual.csv"))
+  pas <- fread(file.path(base, "NGS_pipeline_PAS-seq", "next_round_manual.csv"))
+  expect_identical(pas$Run, "P1")
+  expect_false("P1" %in% rfp$Run)
+  expect_true(all(c("R2", "R5", "R6") %in% rfp$Run))                 # other foreign rows untouched
+  expect_false(file.exists(file.path(base, "NGS_pipeline_other", "next_round_manual.csv")))
+})
