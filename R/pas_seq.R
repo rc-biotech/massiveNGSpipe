@@ -330,7 +330,7 @@ pas_tx_ends <- function(df) {
 pas_sites_one <- function(df_one_row, config, tx_ends, unique_only = FALSE) {
   bam <- df_one_row$filepath
   aligned_dir <- dirname(bam)
-  run <- if ("Run" %in% colnames(df_one_row)) df_one_row$Run else ORFik::remove.file_ext(bam, basename = TRUE)
+  run <- if ("Run" %in% colnames(df_one_row)) df_one_row$Run else ORFik:::remove.file_ext(bam, basename = TRUE)
   trimmed_dir <- file.path(dirname(aligned_dir), "trim")
   stats <- pas_trim_stats(trimmed_dir, run)
   reads <- if (is.null(config$pas_site_reads)) "polyA" else config$pas_site_reads
@@ -343,7 +343,7 @@ pas_sites_one <- function(df_one_row, config, tx_ends, unique_only = FALSE) {
   lib <- ORFik::libFolder(df_one_row, unique_mappers = unique_only)
   out_dir <- file.path(lib, "pshifted")
   dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
-  out <- file.path(out_dir, paste0(ORFik::remove.file_ext(bam, basename = TRUE), "_pshifted.ofst"))
+  out <- file.path(out_dir, paste0(ORFik:::remove.file_ext(bam, basename = TRUE), "_pshifted.ofst"))
   ORFik::export.ofst(sites, out)
   qc_dir <- file.path(lib, "pas_qc")
   dir.create(qc_dir, showWarnings = FALSE, recursive = TRUE)
@@ -376,7 +376,7 @@ pipeline_pas_sites <- function(df_list, config) {
       rows <- list()
       for (i in seq_len(nrow(df))) {
         d1 <- df[i, ]
-        run <- if ("Run" %in% colnames(d1)) d1$Run else ORFik::remove.file_ext(d1$filepath, basename = TRUE)
+        run <- if ("Run" %in% colnames(d1)) d1$Run else ORFik:::remove.file_ext(d1$filepath, basename = TRUE)
         if (run %in% done) next
         qc <- pas_sites_one(d1, config, tx_ends, unique_only)
         set_sample_flag(config, step_id, name(df), run, value = qc)
