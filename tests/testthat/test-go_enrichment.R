@@ -1,0 +1,206 @@
+library(data.table)
+
+toy_obo <- function() {
+  f <- tempfile(fileext = ".obo")
+  writeLines(c(
+    "format-version: 1.2", "data-version: releases/2099-01-01", "",
+    "[Term]", "id: GO:0000001", "name: root process", "namespace: biological_process", "",
+    "[Term]", "id: GO:0000002", "name: child A", "namespace: biological_process", "is_a: GO:0000001 ! root process", "",
+    "[Term]", "id: GO:0000003", "name: child B", "namespace: biological_process", "alt_id: GO:0000099",
+    "is_a: GO:0000001 ! root process", "",
+    "[Term]", "id: GO:0000004", "name: grandchild", "namespace: biological_process", "is_a: GO:0000002 ! child A",
+    "relationship: part_of GO:0000003 ! child B", "relationship: regulates GO:0000005 ! other", "",
+    "[Term]", "id: GO:0000005", "name: other", "namespace: molecular_function", "",
+    "[Term]", "id: GO:0000006", "name: old", "namespace: biological_process", "is_obsolete: true",
+    "replaced_by: GO:0000002", "",
+    "[Typedef]", "id: part_of", "name: part of"), f)
+  f
+}
+
+test_that("go_obo_read parses terms, relations, alt ids and obsolete terms", {
+  o <- go_obo_read(toy_obo())
+  expect_equal(o$version, "releases/2099-01-01")
+  expect_equal(nrow(o$terms), 6L)
+  expect_equal(o$terms[term_id == "GO:0000005", ontology], "MF")
+  expect_true(o$terms[term_id == "GO:0000006", obsolete])
+  expect_equal(o$terms[term_id == "GO:0000003", alt_ids], "GO:0000099")
+  expect_setequal(o$edges[child == "GO:0000004", paste(rel, parent)],
+                  c("is_a GO:0000002", "part_of GO:0000003", "regulates GO:0000005"))
+})
+
+test_that("go_ancestors follows is_a + part_of only and go_propagate maps alt / obsolete ids", {
+  o <- go_obo_read(toy_obo())
+  a <- go_ancestors(o$edges)
+  expect_setequal(a[term_id == "GO:0000004", ancestor], c("GO:0000004", "GO:0000002", "GO:0000003", "GO:0000001"))
+  d <- data.table(gene_id = c("g1", "g2", "g3", "g4"), term_id = c("GO:0000004", "GO:0000099", "GO:0000006", "GO:0000005"))
+  p <- go_propagate(d, a, o$terms)
+  expect_setequal(p[gene_id == "g1", term_id], c("GO:0000004", "GO:0000002", "GO:0000003", "GO:0000001"))
+  expect_setequal(p[gene_id == "g2", term_id], c("GO:0000003", "GO:0000001"))   # alt id -> primary id
+  expect_setequal(p[gene_id == "g3", term_id], c("GO:0000002", "GO:0000001"))   # obsolete -> replaced_by
+  expect_equal(p[gene_id == "g4", term_id], "GO:0000005")                        # not via regulates
+})
+
+test_that("go_map_source matches ids first (locus tag underscore variants) and only unique symbols", {
+  genes <- data.table(ensembl_gene_id = c("BSU_00010", "BSU_00020", "LOC123", "g4", "g5"),
+                      ensembl_tx_name = c("t1", "t2", "t3", "t4", "t5"),
+                      external_gene_name = c("dnaA", "dnaN", NA, "abcA", "dup"), uniprot_id = NA_character_)
+  keys <- go_gene_keys(genes)
+  src <- list(ids = data.table(id = c("P1", "P2", "P3"), key_value = go_norm_key(c("BSU00010", "X9", "Z1"))),
+              symbols = data.table(id = c("P2", "P3", "P4", "P5"), key_value = c("DNAN", "ABCA", "DUP", "DUP")),
+              go = data.table(id = c("P1", "P2", "P3", "P4", "P5"), term_id = c("GO:1", "GO:2", "GO:3", "GO:4", "GO:5")))
+  m <- go_map_source(keys, src)
+  expect_equal(m[gene_id == "BSU_00010", match], "id")
+  expect_equal(m[gene_id == "BSU_00020", term_id], "GO:2")
+  expect_equal(m[gene_id == "g4", match], "symbol")
+  expect_false("g5" %in% m$gene_id)           # ambiguous symbol in the source
+  bridge <- data.table(gene_id = "LOC123", key_value = "GID:123")
+  src2 <- list(ids = data.table(id = "P9", key_value = "GID:123"), symbols = data.table(id = character(), key_value = character()),
+               go = data.table(id = "P9", term_id = "GO:9"))
+  expect_equal(go_map_source(keys, src2)$gene_id, "LOC123")   # LOC ids carry their GeneID
+})
+
+toy_store <- function() {
+  set.seed(1)
+  genes <- sprintf("g%03d", 1:200)
+  gg <- rbind(data.table(gene_id = genes[1:40], term_id = "T1"), data.table(gene_id = genes[21:60], term_id = "T2"),
+              data.table(gene_id = genes[1:38], term_id = "T3"), data.table(gene_id = genes[100:150], term_id = "T4"),
+              data.table(gene_id = genes, term_id = "T5"))
+  terms <- data.table(term_id = paste0("T", 1:5), name = paste("term", 1:5), ontology = "BP", n_genes = gg[, .N, by = term_id]$N)
+  list(gene_go = gg, terms = terms, genes = genes)
+}
+
+test_that("go_ora equals the one-sided Fisher test and respects the universe", {
+  s <- toy_store()
+  sets <- go_sets(s, s$genes[1:180], min_size = 5, max_size = 190)
+  hits <- c(s$genes[1:15], s$genes[190:195])   # 190.. are outside the universe
+  r <- go_ora(sets, hits)
+  t1 <- r[term_id == "T1"]
+  expect_equal(t1$n_group, 15L); expect_equal(t1$n_universe, 180L); expect_equal(t1$n_hits, 15L)
+  ft <- fisher.test(matrix(c(15, 0, 25, 140), 2), alternative = "greater")$p.value
+  expect_equal(t1$pvalue, ft, tolerance = 1e-10)
+  expect_false("T5" %in% r$term_id && r[term_id == "T5", set_size] > 180)
+  expect_true(all(r$padj >= r$pvalue))
+})
+
+test_that("go_rank reproduces limma::cameraPR", {
+  skip_if_not_installed("limma")
+  s <- toy_store()
+  set.seed(2)
+  st <- setNames(rnorm(200), s$genes); st[1:40] <- st[1:40] + 1; st[100:150] <- st[100:150] - 0.5
+  sets <- go_sets(s, s$genes, min_size = 5, max_size = 150)
+  r <- go_rank(sets, st)
+  idx <- split(sets$gene_id, sets$term_id)
+  lim <- limma::cameraPR(st, lapply(idx, function(g) match(g, names(st))), inter.gene.cor = 0.01, sort = FALSE)
+  m <- r[match(rownames(lim), term_id)]
+  expect_equal(m$pvalue, lim$PValue, tolerance = 1e-8)
+  expect_equal(m$direction, as.character(lim$Direction))
+  expect_equal(r[term_id == "T1", direction], "Up")
+})
+
+test_that("go_reduce clusters overlapping significant terms", {
+  s <- toy_store()
+  sets <- go_sets(s, s$genes, min_size = 5, max_size = 150)
+  r <- go_reduce(go_ora(sets, s$genes[1:30]), sets, padj_max = 0.05)
+  expect_equal(r[term_id == "T1", cluster], r[term_id == "T3", cluster])   # 38/40 shared
+  expect_equal(sum(r[cluster == r[term_id == "T1", cluster], representative]), 1L)
+})
+
+test_that("go_contrast_groups builds 1D and 2D groups with directions", {
+  ids <- sprintf("g%03d", 1:6)
+  res <- rbind(
+    data.table(measure = "rna", gene_id = ids, lfc = c(2, -2, 0.1, 1.5, 0, 0), stat = c(5, -5, 0.2, 4, 0, 0),
+               padj = c(0.001, 0.001, 0.9, 0.01, 0.9, NA), pvalue = c(1e-4, 1e-4, 0.8, 1e-3, 0.8, NA), class = NA_character_),
+    data.table(measure = "ribo", gene_id = ids, lfc = c(2, -2, 2, 0.1, 0, 0), stat = c(5, -5, 4, 0.1, 0, 0),
+               padj = c(0.001, 0.001, 0.001, 0.9, 0.9, NA), pvalue = c(1e-4, 1e-4, 1e-4, 0.8, 0.8, NA), class = NA_character_),
+    data.table(measure = "te", gene_id = ids, lfc = c(0, 0, 1.9, -1.4, 0, 0), stat = c(0, 0, 4, -4, 0, 0),
+               padj = c(0.9, 0.9, 0.001, 0.01, 0.9, NA), pvalue = c(0.8, 0.8, 1e-4, 1e-3, 0.8, NA),
+               class = c("Forwarded", "Forwarded", "Translation", "Buffered", "No change", "Not tested")))
+  g <- go_contrast_groups(res)
+  expect_setequal(g$groups[axis == "rna" & group == "up", gene_id], c("g001", "g004"))
+  expect_equal(g$groups[axis == "class" & group == "Translation up", gene_id], "g003")
+  expect_equal(g$groups[axis == "class" & group == "Buffered down", gene_id], "g004")
+  expect_setequal(g$groups[axis == "class" & grepl("Forwarded", group), group], c("Forwarded up", "Forwarded down"))
+  expect_false("g006" %in% g$universe$class)
+  expect_equal(length(g$universe$rna), 5L)
+})
+
+test_that("go_enrich_study runs end to end on a toy differential product", {
+  s <- toy_store()
+  set.seed(3)
+  mk <- function(m, shift) {
+    lfc <- rnorm(200, 0, 0.3); lfc[1:40] <- lfc[1:40] + shift
+    se <- rep(0.2, 200); st <- lfc / se; p <- 2 * pnorm(-abs(st))
+    data.table(contrast_id = "C:a_vs_b", measure = m, id = paste0("tx", 1:200), gene = paste0("S", 1:200),
+               mean = 10, lfc = lfc, se = se, shrunk = NA_real_, stat = st, pvalue = p, padj = p.adjust(p, "BH"),
+               class = NA_character_)
+  }
+  res <- rbind(mk("rna", 0), mk("ribo", 1.5), mk("te", 1.5))
+  res[measure == "te", class := "No change"]
+  res[measure == "te" & padj < 0.05 & lfc > 0, class := "Translation"]
+  idx <- data.table(contrast_id = "C:a_vs_b", measure = c("rna", "ribo", "te"), tested = TRUE)
+  t2g <- data.table(id = paste0("tx", 1:200), gene_id = s$genes, symbol = paste0("S", 1:200))
+  out <- go_enrich_study(res, idx, s, t2g, min_size = 5, max_size = 150)
+  expect_true(all(c("results", "groups") %in% names(out)))
+  r <- out$results
+  expect_true(r[axis == "ribo" & group == "up" & term_id == "T1", padj] < 1e-6)
+  expect_true(r[axis == "class" & group == "Translation up" & term_id == "T1", padj] < 1e-6)
+  expect_equal(r[axis == "ribo" & group == "ranked" & term_id == "T1", direction], "Up")
+  expect_false(any(r$axis == "rna" & r$group == "up" & r$term_id == "T1" & r$padj < 0.05))
+  expect_match(r[axis == "ribo" & group == "up" & term_id == "T1", genes], "^S")
+  expect_true(out$groups[axis == "ribo" & group == "up", n_sig_terms] >= 1L)
+})
+
+test_that("go_external_links prefill g:Profiler and STRING and skip unsupported organisms", {
+  l <- go_external_links(c("RPL3", "RPS6", "RPS6", NA), organism_gprofiler = "hsapiens", taxid = "9606")
+  expect_match(l[["gprofiler"]], "^https://biit.cs.ut.ee/gprofiler/gost\\?organism=hsapiens&query=RPL3%0ARPS6&")
+  expect_match(l[["string"]], "identifiers=RPL3%0DRPS6&species=9606$")
+  expect_true(is.na(go_external_links("x")[["gprofiler"]]))
+})
+
+test_that("go plots build for a toy result", {
+  s <- toy_store()
+  sets <- go_sets(s, s$genes, min_size = 5, max_size = 150)
+  r <- go_reduce(go_ora(sets, s$genes[1:30]), sets)
+  r[, `:=`(contrast_id = "C", axis = "ribo", group = "up", analysis = "ora", name = paste("term", term_id))]
+  expect_s3_class(go_plot_dot(r, "C", "ribo", "up"), "ggplot")
+  expect_s3_class(go_plot_groups(r, "C"), "ggplot")
+})
+
+test_that("go_source_gff reads PGAP GO terms and aliases; build uses them and bridges old locus tags", {
+  gff <- tempfile(fileext = ".gff")
+  writeLines(c("##gff-version 3",
+    "chr\tRefSeq\tgene\t1\t90\t.\t+\t.\tID=gene-ABC_RS00005;Name=dnaA;gbkey=Gene;gene=dnaA;locus_tag=ABC_RS00005;old_locus_tag=Abc_0001",
+    "chr\tProtein Homology\tCDS\t1\t90\t.\t+\t0\tID=cds-WP_1.1;Parent=gene-ABC_RS00005;Dbxref=GenBank:WP_1.1;Ontology_term=GO:0000004,GO:0000005;go_process=grandchild|0000004||IEA;locus_tag=ABC_RS00005;protein_id=WP_1.1",
+    "chr\tRefSeq\tgene\t100\t190\t.\t+\t.\tID=gene-ABC_RS00010;locus_tag=ABC_RS00010;old_locus_tag=Abc_0002",
+    "chr\tProtein Homology\tCDS\t100\t190\t.\t+\t0\tID=cds-WP_2.1;Parent=gene-ABC_RS00010;locus_tag=ABC_RS00010;protein_id=WP_2.1"), gff)
+  src <- go_source_gff(gff)
+  expect_setequal(src$go[gene == "ABC_RS00005", term_id], c("GO:0000004", "GO:0000005"))
+  expect_true(all(go_norm_key(c("Abc_0002", "WP_2.1")) %in% src$aliases[gene == "ABC_RS00010", key_value]))
+  o <- go_obo_read(toy_obo())
+  genes <- data.table(ensembl_gene_id = c("ABC_RS00005", "ABC_RS00010"), ensembl_tx_name = c("ABC_RS00005", "ABC_RS00010"),
+                      external_gene_name = c("dnaA", NA))
+  uni <- list(ids = data.table(id = "Q1", key_value = go_norm_key("Abc_0002")), symbols = data.table(id = character(), key_value = character()),
+              go = data.table(id = "Q1", term_id = "GO:0000003"))
+  s <- go_annotation_build(genes, o, uniprot = uni, gff = src)
+  expect_setequal(s$gene_go[gene_id == "ABC_RS00005", term_id], c("GO:0000004", "GO:0000002", "GO:0000003", "GO:0000001", "GO:0000005"))
+  expect_setequal(s$gene_go[gene_id == "ABC_RS00010", term_id], c("GO:0000003", "GO:0000001"))   # via old_locus_tag
+  expect_equal(s$mapping[gene_id == "ABC_RS00010", sources], "uniprot")
+  gtf <- tempfile(fileext = ".gtf")
+  writeLines('chr\tens\tgene\t1\t9\t.\t+\t.\tgene_id "G1"; gene_name "abc"; db_xref "GeneID:42";', gtf)
+  expect_true("GID:42" %in% go_source_gff(gtf)$aliases$key_value)
+})
+
+test_that("go_annotation_transfer fills only unannotated genes and flags them", {
+  s <- toy_store(); s$mapping <- data.table(gene_id = unique(s$gene_go$gene_id), n_direct = 1L, sources = "uniprot", match = "id")
+  s$coverage <- list()
+  target <- list(gene_go = data.table(gene_id = "x1", term_id = "T4"), terms = s$terms[term_id == "T4"],
+                 mapping = data.table(gene_id = "x1", n_direct = 1L, sources = "uniprot", match = "id"), coverage = list())
+  pairs <- data.table(gene = c("x1", "x2", "x3"), hub_gene = c("g001", "g002", "nohub"))
+  t <- go_annotation_transfer(target, s, pairs)
+  expect_equal(t$gene_go[gene_id == "x1", term_id], "T4")                    # direct annotation kept, nothing added
+  expect_setequal(t$gene_go[gene_id == "x2", term_id], c("T1", "T3", "T5"))
+  expect_true(all(t$gene_go[gene_id == "x2", transferred]))
+  expect_false(any(t$gene_go[gene_id == "x1", transferred]))
+  expect_false("x3" %in% t$gene_go$gene_id)
+  expect_equal(t$coverage$n_transferred, 1L)
+})
