@@ -29,17 +29,28 @@ download_raw_srr <- function(accession, outdir, compress = TRUE,
   # SRR627627)
   # NCBI prefetch is the last fast route: runs neither on AWS ODP nor mirrored by ENA (GSE282943, 2026-12-08: 35 runs,
   # no ENA sra/fastq files) otherwise fell through to single-threaded fastq-dump (~40 min per 1.2 GB run vs ~5 min).
-  fast_sra_format_exist_and_downloaded <- attempt_fast_sra_format &&
-    (download_sra_aws(accession, outdir) || download_sra_ascp(accession, outdir) ||
-       download_sra_prefetch(accession, outdir, sratoolkit_path))
-
-  fastq_done <- FALSE
-  if (fast_sra_format_exist_and_downloaded) {
+  # small_run_retry: the .sra route as a second chance for small runs (<= 100 MB) whose EBI fastq download failed
+  # (Valen batch 8, 2026-12-14/15: such runs went EBI -> fastq-dump only and the whole study failed). ascp is skipped
+  # there: it needs the same ENA that just failed.
+  sra_route_to_fastq <- function(small_run_retry = FALSE) {
+    downloaded <- download_sra_aws(accession, outdir) ||
+      (!small_run_retry && download_sra_ascp(accession, outdir)) ||
+      download_sra_prefetch(accession, outdir, sratoolkit_path)
+    if (!downloaded) return(FALSE)
     fast_try <- try(sra_to_fastq(accession, outdir, compress, sratoolkit_path, PAIRED_END, study_info_dt))
-    fastq_done <- !is(fast_try, "try-error")
+    !is(fast_try, "try-error")
   }
+
+  fastq_done <- attempt_fast_sra_format && sra_route_to_fastq()
   if (!fastq_done) {
-    download_sra_ebi(accession, outdir, compress)
+    if (attempt_fast_sra_format) {
+      download_sra_ebi(accession, outdir, compress)
+    } else {
+      download_sra_ebi(accession, outdir, compress, before_fastq_dump = function() {
+        message("EBI fastq route failed for small run ", accession, ", trying AWS / NCBI prefetch before fastq-dump")
+        sra_route_to_fastq(small_run_retry = TRUE)
+      })
+    }
   }
   return(cleanup_and_validate_fastq_download(accession, outdir, PAIRED_END,
                                              compress))
@@ -96,22 +107,28 @@ sra_or_direct_fastq_format <- function(study_info_dt, accession) {
 download_sra_aws <- function(run_accession, outdir, aws_bin = install_aws(),
                              aws_mirror = "s3://sra-pub-run-odp/sra") {
 
+  # Never errors (Valen batch 8, 2026-12-15): a failing awscli (sync exit code, missing binary, full disk) returns
+  # FALSE so download_raw_srr() tries the next route instead of the whole study fetch stopping.
   file_aws_url <- file.path(aws_mirror, run_accession)
-  check_file_on_aws <- system2(aws_bin, c(
+  check_file_on_aws <- tryCatch(system2(aws_bin, c(
     "--no-sign-request", "s3", "ls",
     file_aws_url
-  ), stdout = FALSE)
-  run_exists_on_aws <- check_file_on_aws == 0
+  ), stdout = FALSE), error = function(e) { message("aws check failed: ", conditionMessage(e)); 1L })
+  run_exists_on_aws <- identical(as.integer(check_file_on_aws), 0L)
 
   if (run_exists_on_aws) {
-    download_status <- system2(aws_bin, c(
+    download_status <- tryCatch(system2(aws_bin, c(
       "--no-sign-request", "s3", "sync", "--no-progress",
       file_aws_url,
       outdir
-    ))
-    succesful_download_aws <- download_status == 0
-    stopifnot("Run found on aws, but awscli exited with non-zero exit code" = succesful_download_aws)
-    run_exists_on_aws <- succesful_download_aws & file.exists(file.path(outdir, run_accession))
+    )), error = function(e) { message("aws sync failed: ", conditionMessage(e)); 1L })
+    succesful_download_aws <- identical(as.integer(download_status), 0L)
+    out_path <- file.path(outdir, run_accession)
+    if (!succesful_download_aws) {
+      message("Run ", run_accession, " found on aws, but awscli exited with non-zero exit code: trying the next route")
+      if (file.exists(out_path)) unlink(out_path)
+    }
+    run_exists_on_aws <- succesful_download_aws && file.exists(out_path)
   }
   return(run_exists_on_aws)
 }
@@ -129,15 +146,21 @@ download_sra_ascp <- function(run_accession, outdir,
   if (no_aspera_sra_url) return(FALSE)
 
   out_path <- fs::path_join(c(outdir, run_accession))
-  ret <- system2(ascp_bin, c(
+  # Never errors: a failing ascp (exit code, or install_ascp() itself) returns FALSE so the next route runs.
+  ret <- tryCatch(system2(ascp_bin, c(
     "-T", "-q",
     "-k", resume_level,
     "-l", max_transfer_rate,
     "-P", ssh_port,
     "-i", ascp_private_key,
     ebi_server_run_path, out_path
-  ))
-  stopifnot("ascp exited with non-zero exit code" = ret == 0)
+  )), error = function(e) { message("ascp failed: ", conditionMessage(e)); 1L })
+  if (!identical(as.integer(ret), 0L)) {
+    message("ascp exited with non-zero exit code for ", run_accession, ": trying the next route")
+    leftovers <- paste0(out_path, c("", ".aspx", ".partial"))
+    unlink(leftovers[file.exists(leftovers)])
+    return(FALSE)
+  }
   return(TRUE)
 }
 
@@ -166,18 +189,38 @@ download_sra_prefetch <- function(run_accession, outdir, sratoolkit_path) {
   ok
 }
 
-download_sra_ebi <- function(accession, outdir, compress) {
+#' EBI fastq download of one run, fastq-dump as the last resort
+#'
+#' @param before_fastq_dump NULL or a function() returning TRUE when it produced the run's fastq some other way; called
+#' after the EBI route failed and before fastq-dump. With it, the EBI route is only tried when ENA lists fastq urls
+#' (otherwise ORFik::download.SRA() would go straight to its own fastq-dump), and an empty result also counts as failed.
+#' @noRd
+download_sra_ebi <- function(accession, outdir, compress, before_fastq_dump = NULL) {
   message("Using ebi fallback")
   # R's default 60 s download timeout cut every large EBI file at ~1 GB (2026-10-29), so the slow fastq-dump ran instead
   old_timeout <- options(timeout = max(getOption("timeout"), 24 * 3600)); on.exit(options(old_timeout), add = TRUE)
-  # One accession has at most two mates; avoid inheriting a study-level
-  # MulticoreParam inside this already-isolated subprocess.
-  res <- try(ORFik::download.SRA(accession, outdir, rename = FALSE,
-                                 BPPARAM = BiocParallel::SerialParam()))
-  if (is(res, "try-error")) {
+  has_hook <- is.function(before_fastq_dump)
+  ebi_urls <- if (has_hook) {
+    tryCatch(ORFik::find_url_ebi(accession), error = function(e) character())
+  } else NA_character_
+  res <- if (length(ebi_urls) == 0) {
+    message("No EBI fastq urls for ", accession)
+    structure("no EBI fastq urls", class = "try-error")
+  } else {
+    # One accession has at most two mates; avoid inheriting a study-level
+    # MulticoreParam inside this already-isolated subprocess.
+    try(ORFik::download.SRA(accession, outdir, rename = FALSE,
+                            BPPARAM = BiocParallel::SerialParam()))
+  }
+  ebi_failed <- is(res, "try-error") ||
+    (has_hook && !(length(res) > 0 && all(file.exists(res)) && all(file.size(res) > 0)))
+  if (ebi_failed) {
     # partial EBI files next to fastq-dump's output made validate_fastq_download() reject the run
-    partial <- list.files(outdir, paste0("^", accession, "(_[12])?\\.fastq\\.gz$"), full.names = TRUE)
-    if (length(partial)) { message("Removing partial EBI downloads: ", paste(basename(partial), collapse = ", ")); file.remove(partial) }
+    remove_partial_fastq(accession, outdir, "\\.fastq\\.gz$", "partial EBI downloads")
+    if (has_hook) {
+      if (isTRUE(before_fastq_dump())) return(invisible(TRUE))
+      remove_partial_fastq(accession, outdir, "\\.fastq(\\.gz)?$", "partial fastq from the .sra route")
+    }
     message("Using fastq-dump fallback")
     res <- ORFik::download.SRA(accession, outdir, use.ebi.ftp = FALSE,
                                rename = FALSE, compress = compress,
@@ -187,6 +230,14 @@ download_sra_ebi <- function(accession, outdir, compress) {
       lapply(res, function(fastq) R.utils::gunzip(fastq, overwrite = TRUE))
     }
   }
+}
+
+#' Remove a run's fastq files left by a failed route (they made validate_fastq_download() reject the run)
+#' @noRd
+remove_partial_fastq <- function(accession, outdir, suffix_regex, what) {
+  partial <- list.files(outdir, paste0("^", accession, "(_[12])?", suffix_regex), full.names = TRUE)
+  if (length(partial)) { message("Removing ", what, ": ", paste(basename(partial), collapse = ", ")); file.remove(partial) }
+  invisible(partial)
 }
 
 sra_to_fastq <- function(accession, outdir, compress = TRUE,

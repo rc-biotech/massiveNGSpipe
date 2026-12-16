@@ -282,3 +282,119 @@ test_that("download_raw_srr: not on AWS, ENA lookup fails -> NCBI prefetch + sra
                                     sratoolkit_path = tempdir(), attempt_fast_sra_format = TRUE))
   expect_identical(route, c("prefetch", "sra_to_fastq"))
 })
+
+# ---- route robustness (Valen batch 8, 2026-12-16): small runs get the .sra route before fastq-dump, and a failing
+# aws / ascp returns FALSE (next route) instead of stopping the study fetch ----
+
+newdir <- function() { d <- tempfile(); dir.create(d); d }
+
+fake_bin <- function(name, script) {
+  bin <- tempfile(); dir.create(bin)
+  writeLines(c("#!/bin/sh", script), file.path(bin, name)); Sys.chmod(file.path(bin, name), "755")
+  file.path(bin, name)
+}
+
+small_run_mocks <- function(env, ebi = function(...) stop("simulated EBI failure"), urls = "ftp.sra.ebi.ac.uk/x.fastq.gz",
+                            aws = FALSE, prefetch = FALSE, sra_ok = TRUE) {
+  route <- character()
+  testthat::local_mocked_bindings(
+    find_url_ebi = function(...) urls,
+    download.SRA = function(info, outdir, ..., use.ebi.ftp = TRUE) {
+      if (isFALSE(use.ebi.ftp)) { route <<- c(route, "fastq-dump"); return(character()) }
+      route <<- c(route, "ebi"); ebi(info, outdir)
+    }, .package = "ORFik", .env = env)
+  testthat::local_mocked_bindings(
+    download_sra_aws = function(run_accession, outdir, ...) { route <<- c(route, "aws"); aws },
+    download_sra_ascp = function(run_accession, outdir, ...) { route <<- c(route, "ascp"); FALSE },
+    download_sra_prefetch = function(run_accession, outdir, sratoolkit_path) { route <<- c(route, "prefetch"); prefetch },
+    sra_to_fastq = function(accession, ...) { route <<- c(route, "sra_to_fastq"); if (!sra_ok) stop("fasterq-dump failed"); TRUE },
+    cleanup_and_validate_fastq_download = function(accession, ...) paste0(accession, ".fastq.gz"),
+    .env = env)
+  function() route
+}
+
+test_that("download_raw_srr small run: EBI fails -> AWS .sra route, no ascp, no fastq-dump", {
+  route <- small_run_mocks(environment(), aws = TRUE)
+  suppressMessages(download_raw_srr("SRR1", newdir(), PAIRED_END = FALSE, sratoolkit_path = tempdir(),
+                                    attempt_fast_sra_format = FALSE))
+  expect_identical(route(), c("ebi", "aws", "sra_to_fastq"))
+})
+
+test_that("download_raw_srr small run: no ENA urls -> EBI skipped, not on AWS -> NCBI prefetch", {
+  route <- small_run_mocks(environment(), urls = character(), prefetch = TRUE)
+  suppressMessages(download_raw_srr("SRR1", newdir(), PAIRED_END = FALSE, sratoolkit_path = tempdir(),
+                                    attempt_fast_sra_format = FALSE))
+  expect_identical(route(), c("aws", "prefetch", "sra_to_fastq"))
+})
+
+test_that("download_raw_srr small run: EBI, AWS and prefetch all fail -> fastq-dump last; partial files removed", {
+  d <- tempfile(); dir.create(d)
+  route <- small_run_mocks(environment(), ebi = function(info, outdir) {
+    writeLines("x", file.path(outdir, "SRR1.fastq.gz")); stop("550 file unavailable") })
+  suppressMessages(download_raw_srr("SRR1", d, PAIRED_END = FALSE, sratoolkit_path = tempdir(),
+                                    attempt_fast_sra_format = FALSE))
+  expect_identical(route(), c("ebi", "aws", "prefetch", "fastq-dump"))
+  expect_false(file.exists(file.path(d, "SRR1.fastq.gz")))
+})
+
+test_that("download_raw_srr small run: .sra downloaded but extraction fails -> partial fastq removed, fastq-dump", {
+  d <- tempfile(); dir.create(d)
+  route <- small_run_mocks(environment(), aws = TRUE, sra_ok = FALSE)
+  testthat::local_mocked_bindings(sra_to_fastq = function(accession, outdir, ...) {
+    writeLines("x", file.path(outdir, "SRR1.fastq")); stop("fasterq-dump failed") })
+  suppressMessages(download_raw_srr("SRR1", d, PAIRED_END = FALSE, sratoolkit_path = tempdir(),
+                                    attempt_fast_sra_format = FALSE))
+  expect_identical(route(), c("ebi", "aws", "fastq-dump"))
+  expect_false(file.exists(file.path(d, "SRR1.fastq")))
+})
+
+test_that("download_raw_srr small run: EBI succeeds -> no other route", {
+  route <- small_run_mocks(environment(), ebi = function(info, outdir) {
+    f <- file.path(outdir, paste0(info, ".fastq.gz")); writeLines("x", f); f })
+  suppressMessages(download_raw_srr("SRR1", newdir(), PAIRED_END = FALSE, sratoolkit_path = tempdir(),
+                                    attempt_fast_sra_format = FALSE))
+  expect_identical(route(), "ebi")
+})
+
+test_that("download_raw_srr large run: route order unchanged (AWS, ascp, prefetch, then EBI)", {
+  route <- small_run_mocks(environment(), ebi = function(info, outdir) {
+    f <- file.path(outdir, paste0(info, ".fastq.gz")); writeLines("x", f); f })
+  suppressMessages(download_raw_srr("SRR1", newdir(), PAIRED_END = FALSE, sratoolkit_path = tempdir(),
+                                    attempt_fast_sra_format = TRUE))
+  expect_identical(route(), c("aws", "ascp", "prefetch", "ebi"))
+})
+
+test_that("download_sra_aws: sync failure or missing binary returns FALSE, no leftover .sra", {
+  out <- tempfile(); dir.create(out)
+  aws <- fake_bin("aws", c('if [ "$3" = ls ]; then exit 0; fi', 'echo partial > "$6/SRR1"', "exit 2"))
+  expect_false(suppressMessages(download_sra_aws("SRR1", out, aws_bin = aws)))
+  expect_false(file.exists(file.path(out, "SRR1")))
+  expect_false(suppressWarnings(suppressMessages(download_sra_aws("SRR1", out, aws_bin = file.path(tempfile(), "aws")))))
+  ok <- fake_bin("aws", c('if [ "$3" = ls ]; then exit 0; fi', 'echo sra > "$6/SRR1"'))
+  expect_true(download_sra_aws("SRR1", out, aws_bin = ok))
+})
+
+test_that("download_sra_ascp: non-zero exit returns FALSE and removes the partial file", {
+  out <- tempfile(); dir.create(out)
+  ascp <- fake_bin("ascp", c('for a; do last="$a"; done', 'echo partial > "$last"', "exit 1"))
+  expect_false(suppressMessages(download_sra_ascp("SRR1", out, ascp_bin = ascp,
+                                                  ebi_server_run_path = "era-fasp@fasp.sra.ebi.ac.uk:/x/SRR1")))
+  expect_false(file.exists(file.path(out, "SRR1")))
+  expect_false(suppressWarnings(suppressMessages(download_sra_ascp("SRR1", out, ascp_bin = file.path(tempfile(), "ascp"),
+                                                  ebi_server_run_path = "era-fasp@fasp.sra.ebi.ac.uk:/x/SRR1"))))
+})
+
+test_that("download_raw_srr: aws sync failure no longer stops the fetch (next route runs)", {
+  aws <- fake_bin("aws", c('if [ "$3" = ls ]; then exit 0; fi', "exit 2"))
+  route <- character()
+  local_mocked_bindings(
+    install_aws = function(...) aws,
+    download_sra_ascp = function(run_accession, outdir, ...) { route <<- c(route, "ascp"); FALSE },
+    download_sra_prefetch = function(run_accession, outdir, sratoolkit_path) { route <<- c(route, "prefetch"); TRUE },
+    sra_to_fastq = function(accession, ...) { route <<- c(route, "sra_to_fastq"); TRUE },
+    cleanup_and_validate_fastq_download = function(accession, ...) paste0(accession, ".fastq.gz"))
+  res <- suppressMessages(download_raw_srr("SRR1", newdir(), PAIRED_END = FALSE, sratoolkit_path = tempdir(),
+                                           attempt_fast_sra_format = TRUE))
+  expect_identical(route, c("ascp", "prefetch", "sra_to_fastq"))
+  expect_identical(res, "SRR1.fastq.gz")
+})
