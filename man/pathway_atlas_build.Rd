@@ -14,7 +14,8 @@ pathway_atlas_build(
   power_min = 0.8,
   min_studies = 3L,
   min_modules_species = 3L,
-  seed = 20261214L
+  seed = 20261214L,
+  include_failed = TRUE
 )
 }
 \arguments{
@@ -28,14 +29,19 @@ pathway_atlas_build(
 
 \item{p_sig, power_min, min_studies, min_modules_species}{state thresholds; modules evaluated in fewer
 than min_modules_species species are dropped (as in the figure)}
+
+\item{include_failed}{logical, also list species that fail the library filter (state "not evaluated")}
 }
 \value{
 data.table(sp, clade, module, label, group, state, evaluated, coverage, n_genes, n_st, excess,
-p_emp, null_sd, power, libs, studies, absent_reason)
+p_emp, null_sd, power, libs, studies, absent_reason, filter_reason)
 }
 \description{
 Reads the per-collection pathway products and classifies every species x module cell as in Fig. 6A
 (06i): significant (evaluated, empirical P < p_sig), underpowered (evaluated, not significant, and
 fewer than min_studies studies or power < power_min to detect a human-sized effect), not detected,
 absent (pathway not encoded in the lineage, curated table) or not evaluated (too few expressed orthologs).
+Species whose collection fails the library filter (< min_libs libraries or < min_studies studies) get one
+row per module with state "not evaluated" and filter_reason set (Håkon 2026-12-16: all species, with a
+"not evaluated" row); include_failed = FALSE keeps only the species of the figure.
 }

@@ -430,19 +430,23 @@ collection_product_register("library_geneset_scores", overwrite = TRUE, version 
 #' (06i): significant (evaluated, empirical P < p_sig), underpowered (evaluated, not significant, and
 #' fewer than min_studies studies or power < power_min to detect a human-sized effect), not detected,
 #' absent (pathway not encoded in the lineage, curated table) or not evaluated (too few expressed orthologs).
+#' Species whose collection fails the library filter (< min_libs libraries or < min_studies studies) get one
+#' row per module with state "not evaluated" and filter_reason set (Håkon 2026-12-16: all species, with a
+#' "not evaluated" row); include_failed = FALSE keeps only the species of the figure.
 #' @param product_dirs character, app_products folders (one per collection)
 #' @param out_file NULL or output .fst path
 #' @param absence curated absences, data.table(scope = "clade:<clade>" | "sp:<species>", module, reason)
 #' @param clades data.table(species, clade)
 #' @param p_sig,power_min,min_studies,min_modules_species state thresholds; modules evaluated in fewer
 #'   than min_modules_species species are dropped (as in the figure)
+#' @param include_failed logical, also list species that fail the library filter (state "not evaluated")
 #' @return data.table(sp, clade, module, label, group, state, evaluated, coverage, n_genes, n_st, excess,
-#'   p_emp, null_sd, power, libs, studies, absent_reason)
+#'   p_emp, null_sd, power, libs, studies, absent_reason, filter_reason)
 #' @export
 pathway_atlas_build <- function(product_dirs, out_file = NULL,
                                 absence = data.table::fread(system.file("extdata", "pathway_absence.tsv", package = "massiveNGSpipe"), sep = "\t"),
                                 clades = pathway_species_clades(), p_sig = 0.01, power_min = 0.8, min_studies = 3L,
-                                min_modules_species = 3L, seed = 20261214L) {
+                                min_modules_species = 3L, seed = 20261214L, include_failed = TRUE) {
   rd <- function(d, f) { p <- file.path(d, f); if (file.exists(p)) fst::read_fst(p, as.data.table = TRUE) else NULL }
   mc <- data.table::rbindlist(lapply(product_dirs, rd, "pathway_coupling.fst"), fill = TRUE)
   ps <- data.table::rbindlist(lapply(product_dirs, rd, "pathway_per_study.fst"), fill = TRUE)
@@ -450,7 +454,9 @@ pathway_atlas_build <- function(product_dirs, out_file = NULL,
   if (!nrow(mc)) stop("No pathway_coupling.fst in the given folders")
   modules <- unique(pathway_modules_human()[, .(module, label, group)])
   keep_mod <- mc[evaluated == TRUE, .N, by = module][N >= min_modules_species, module]
-  sp <- unique(fl[pass == TRUE, sp])
+  fl <- unique(fl, by = "sp")
+  fl[, filter_reason := data.table::fifelse(pass %in% TRUE, NA_character_, "too few libraries / studies after the depth filter")]
+  sp <- unique(if (include_failed) fl$sp else fl[pass == TRUE, sp])
   grid <- data.table::CJ(sp = sp, module = modules$module[modules$module %in% keep_mod], sorted = FALSE)
   grid <- mc[, !c("label", "group")][grid, on = c("sp", "module")]
   grid[is.na(evaluated), evaluated := FALSE]
@@ -482,9 +488,10 @@ pathway_atlas_build <- function(product_dirs, out_file = NULL,
                   data.table::fifelse(evaluated & (data.table::fcoalesce(n_st, 0L) < min_studies | (!is.na(power) & power < power_min)), "underpowered",
                   data.table::fifelse(evaluated, "not detected", data.table::fifelse(absent, "absent", "not evaluated"))))]
   grid <- merge(grid, modules, by = "module", all.x = TRUE, sort = FALSE)
-  grid <- merge(grid, fl[, .(sp, libs, studies)], by = "sp", all.x = TRUE, sort = FALSE)
+  grid <- merge(grid, fl[, .(sp, libs, studies, filter_reason)], by = "sp", all.x = TRUE, sort = FALSE)
+  grid[!is.na(filter_reason), state := "not evaluated"]
   cols <- c("sp", "clade", "module", "label", "group", "state", "evaluated", "coverage", "n_genes", "n_st", "excess",
-            "p_emp", "null_sd", "power", "libs", "studies", "absent_reason")
+            "p_emp", "null_sd", "power", "libs", "studies", "absent_reason", "filter_reason")
   out <- grid[, ..cols]
   data.table::setorderv(out, c("sp", "module"))
   if (!is.null(out_file)) {

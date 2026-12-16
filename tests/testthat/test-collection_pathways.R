@@ -129,6 +129,16 @@ test_that("the collection product builds all outputs and the atlas classifies st
   expect_identical(at[module == "A", state], "significant")
   expect_true(at[module == "B", state] %in% c("not detected", "underpowered"))
   expect_identical(at$clade[1], "Mammals")
+  # a species failing the library filter: one "not evaluated" row per module (all species listed), or left out
+  d2 <- file.path(root, "failed", "app_products"); dir.create(d2, recursive = TRUE)
+  fst::write_fst(data.frame(sp = "Mus musculus", libs = 5L, studies = 1L, pass = FALSE), file.path(d2, "pathway_filter.fst"))
+  no_abs <- data.table::data.table(scope = character(), module = character(), reason = character())
+  at2 <- pathway_atlas_build(c(file.path(dir, "app_products"), d2), min_modules_species = 1L, absence = no_abs)
+  expect_identical(at2[sp == "Mus musculus", state], c("not evaluated", "not evaluated"))
+  expect_true(all(!is.na(at2[sp == "Mus musculus", filter_reason])) && all(is.na(at2[sp == "Homo sapiens", filter_reason])))
+  expect_identical(at2[sp == "Homo sapiens", state], at[, state])
+  at3 <- pathway_atlas_build(c(file.path(dir, "app_products"), d2), min_modules_species = 1L, absence = no_abs, include_failed = FALSE)
+  expect_false("Mus musculus" %in% at3$sp)
 })
 
 test_that("deprecated aliases: score_TOP = ctr_RP, score_ISR = ctr_ISR, NA when a module is missing", {
