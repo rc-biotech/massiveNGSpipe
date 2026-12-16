@@ -126,8 +126,10 @@ go_enrichment_build <- function(ctx, outputs, studies = NULL) {
   if (nrow(cat_tab)) {
     sig_rows <- data.table::rbindlist(lapply(unique(cat_tab$study), function(st) {
       f <- file.path(od, paste0(st, ".go.fst"))
-      if (!file.exists(f)) return(NULL)
-      x <- fst::read_fst(f, columns = c("contrast_id", "axis", "group", "analysis", "term_id", "padj"), as.data.table = TRUE)
+      cols <- c("contrast_id", "axis", "group", "analysis", "term_id", "padj")
+      # a study without any kept term writes a column-less table
+      if (!file.exists(f) || !all(cols %in% fst::metadata_fst(f)$columnNames)) return(NULL)
+      x <- fst::read_fst(f, columns = cols, as.data.table = TRUE)
       x[padj < 0.05, .(study = st, contrast_id, axis, group, analysis, term_id)]
     }))
     nq <- cat_tab[(tested), .(n_queries = .N), by = .(axis, group, analysis)]
