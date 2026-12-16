@@ -96,7 +96,12 @@ app_metrics_regions <- function(ctx) {
 app_library_metrics_build <- function(ctx, outputs) {
   parts <- list(app_metrics_qc(ctx$qc_file, ctx$runs), app_metrics_motif(ctx), app_metrics_regions(ctx))
   gs <- collection_product_path(ctx, app_product_file("library_geneset_scores.fst"))
-  if (file.exists(gs)) parts <- c(parts, list(fst::read_fst(gs, as.data.table = TRUE)))
+  if (file.exists(gs)) {
+    # only the public score columns (score_TOP, score_ISR); the pathway module scores stay in their own
+    # product (unpublished, read by the RiboCrypt Pathways page behind the experimental unlock)
+    cols <- grep("^score_", fst::metadata_fst(gs)$columnNames, value = TRUE)
+    if (length(cols)) parts <- c(parts, list(fst::read_fst(gs, columns = c("Run", cols), as.data.table = TRUE)))
+  }
   out <- data.table::data.table(Run = ctx$runs)
   for (p in parts[!vapply(parts, is.null, logical(1))]) {
     p <- p[!duplicated(Run)]
@@ -107,7 +112,7 @@ app_library_metrics_build <- function(ctx, outputs) {
 }
 
 collection_product_register("library_metrics", overwrite = TRUE, version = 1L,
-  description = "One row per Run: QC columns, Pro-Pro / stop pause scores, leader:CDS and trailer:CDS, gene-set scores",
+  description = "One row per Run: QC columns, Pro-Pro / stop pause scores, leader:CDS and trailer:CDS, score_TOP / score_ISR (deprecated aliases from library_geneset_scores v2)",
   depends = "library_geneset_scores",
   outputs = function(ctx) app_product_file(paste0("library_metrics_", ctx$name, ".fst")),
   inputs = function(ctx) c(app_motif_files(ctx, names(app_pause_windows())), app_total_files(ctx), ctx$qc_file,
@@ -119,85 +124,14 @@ collection_product_register("library_metrics", overwrite = TRUE, version = 1L,
   builder = app_library_metrics_build)
 
 # ---------------------------------------------------------------------------------------------------
-# Gene-set scores (5'TOP, ISR) from the collection CDS count table: the expensive part of the metrics
-
-#' Gene sets scored per library (upper-case gene symbols)
-#' @noRd
-app_gene_sets <- function() {
-  top_extra <- c("EEF1A1", "EEF1B2", "EEF1D", "EEF1G", "EEF2", "TPT1", "PABPC1", "NACA", "BTF3", "EIF3E",
-                 "EIF3F", "EIF3H", "EIF4B", "HNRNPA1", "NPM1", "UBA52", "FAU", "RACK1", "VIM")
-  isr <- c("ATF4", "ATF5", "PPP1R15A", "DDIT3", "SLC35A4", "ASNS", "CHAC1", "TRIB3")
-  list(TOP = function(g) grepl("^RP[SL][0-9]+[AXY]?$|^RPLP[0-2]$|^RPSA$", g) | g %in% top_extra,
-       ISR = function(g) g %in% isr)
-}
+# Gene-set scores: collection product "library_geneset_scores" version 2 = the pathway module scores
+# (R/collection_products_pathways.R). Version 1 (5'TOP and ISR sets, study-centred mean log2 CPM) was
+# replaced on 2026-12-16; its two columns stay as deprecated aliases (score_TOP, score_ISR) for one release.
 
 app_symbol_file <- function(ctx) {
   if (is.null(ctx$reference_dir)) return(NA_character_)
   file.path(ctx$reference_dir, "gene_symbol_tx_table.fst")
 }
-
-# Count matrix with Run columns from a stored count table (SummarizedExperiment or matrix)
-app_read_counts <- function(path, runs) {
-  x <- ORFik::read_RDSQS(path, nthread = 2)
-  if (methods::is(x, "SummarizedExperiment")) {
-    m <- SummarizedExperiment::assay(x)
-    cd <- SummarizedExperiment::colData(x)
-    if ("Run" %in% names(cd)) colnames(m) <- as.character(cd$Run)
-  } else m <- as.matrix(x)
-  if (!all(colnames(m) %in% runs) && ncol(m) == length(runs)) colnames(m) <- runs
-  m
-}
-
-#' Gene-set scores: mean log2 CPM of the set (library size = all CDS counts), centred within study
-#' @noRd
-app_geneset_scores <- function(counts, tx_symbol, study, sets = app_gene_sets()) {
-  g <- toupper(tx_symbol[rownames(counts)])
-  lib_size <- pmax(colSums(counts), 1)
-  in_set <- Reduce(`|`, lapply(sets, function(f) !is.na(g) & f(g)))
-  sub <- counts[which(in_set), , drop = FALSE]; g <- g[which(in_set)]
-  best <- order(g, -rowSums(sub)); keep <- best[!duplicated(g[best])]   # highest-count transcript per gene
-  sub <- sub[keep, , drop = FALSE]; g <- g[keep]
-  lc <- log2(sweep(sub, 2L, lib_size / 1e6, "/") + 1)
-  out <- data.table::data.table(Run = colnames(counts))
-  for (s in names(sets)) {
-    rows <- sets[[s]](g)
-    v <- if (any(rows)) colMeans(lc[rows, , drop = FALSE]) else rep(NA_real_, ncol(lc))
-    v <- v - stats::ave(v, study)
-    data.table::set(out, j = paste0("score_", s), value = unname(v))
-  }
-  out
-}
-
-# Study of each Run for within-study centring: BioProject from the QC table when present (as the app does),
-# else the study folder of the collection
-app_study_of_runs <- function(ctx, runs) {
-  study <- ctx$study[match(runs, ctx$runs)]
-  if (!is.null(ctx$qc_file) && file.exists(ctx$qc_file) &&
-      all(c("Run", "BioProject") %in% names(data.table::fread(ctx$qc_file, nrows = 0L)))) {
-    qc <- data.table::fread(ctx$qc_file, select = c("Run", "BioProject"))
-    bp <- as.character(qc$BioProject[match(runs, qc$Run)])
-    study <- ifelse(is.na(bp) | !nzchar(bp), "unknown", bp)
-  }
-  study[is.na(study)] <- "unknown"
-  study
-}
-
-collection_product_register("library_geneset_scores", overwrite = TRUE, version = 1L,
-  description = "5'TOP and ISR scores per Run (study-centred mean log2 CPM) from QC_STATS/countTable_cds.qs",
-  outputs = function(ctx) app_product_file("library_geneset_scores.fst"),
-  inputs = function(ctx) c(file.path(ctx$dir, "QC_STATS", "countTable_cds.qs"), app_symbol_file(ctx), ctx$qc_file),
-  params = function(ctx) list(sets = lapply(app_gene_sets(), deparse)),
-  content = function(ctx) app_qc_content(ctx, c("Run", "BioProject")),
-  enabled = function(ctx) file.exists(file.path(ctx$dir, "QC_STATS", "countTable_cds.qs")) &&
-    isTRUE(file.exists(app_symbol_file(ctx))),
-  builder = function(ctx, outputs) {
-    counts <- app_read_counts(file.path(ctx$dir, "QC_STATS", "countTable_cds.qs"), ctx$runs)
-    sym <- fst::read_fst(app_symbol_file(ctx), columns = c("ensembl_tx_name", "external_gene_name"),
-                         as.data.table = TRUE)
-    tx_symbol <- stats::setNames(sym$external_gene_name, sym$ensembl_tx_name)
-    study <- app_study_of_runs(ctx, colnames(counts))
-    app_write_fst(app_geneset_scores(counts, tx_symbol, study), outputs[[1L]])
-  })
 
 # ---------------------------------------------------------------------------------------------------
 # Meta-loci library summary: per Run x anchor depth, frame shares and anchor peak from the motif tables

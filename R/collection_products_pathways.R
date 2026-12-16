@@ -1,7 +1,13 @@
-# Pathway modules per collection (collection product "pathway_scores", group "app") and the cross-species
-# pathway atlas (pathway_atlas_build()). Port of the RiboCrypt paper Fig. 6 pipeline (scripts
-# 06g_fig6_pathways_data.R, code v7, ortholog rule "family", min identity 20; 06i state rules), so the
-# paper numbers and the RiboCrypt "Pathways" tab come from one implementation.
+# Pathway modules per collection (collection product "library_geneset_scores", version 2, group "app") and
+# the cross-species pathway atlas (pathway_atlas_build()). Port of the RiboCrypt paper Fig. 6 pipeline
+# (scripts 06g_fig6_pathways_data.R, code v8, ortholog rule "family", min identity 20; 06i state rules), so
+# the paper numbers and the RiboCrypt "Pathways" tab come from one implementation (parity per species:
+# identical coupling, members and library scores to 1e-12).
+#
+# Version 2 of library_geneset_scores (Håkon 2026-12-16, w224): version 1 scored two gene sets (5'TOP, ISR;
+# study-centred mean log2 CPM). Version 2 scores the 16 modules; one ISR definition (module ISR, 8 ATF4
+# targets). Deprecated aliases for one release, so Library metrics keeps its two columns:
+# score_TOP = ctr_RP and score_ISR = ctr_ISR (study-relative scores of the ribosomal-protein and ISR modules).
 #
 # Inputs (stored products only, nothing recounted): QC_STATS/countTable_cds.qs of the collection, the
 # per-sample QC table (BioProject, INHIBITOR), the organism's gene_symbol_tx_table.fst (or txdb), and for
@@ -10,10 +16,12 @@
 # pathway_modules_human.tsv, 705 genes) and are transferred to other species through orthologs.
 #
 # Per collection (app_products/):
-#   pathway_library_scores.fst  one row per Run of the collection: study, libtype, cds_reads, flags (elongation,
+#   library_geneset_scores.fst  one row per Run of the collection: study, libtype, cds_reads, flags (elongation,
 #                               low_depth, eligible, fig6_set), n_study, bg_d1..bg_d10, and per module abs_<m>,
 #                               rel_<m>, ctr_<m>, fig6_<m> (definitions at the score block of
-#                               pathway_collection_compute(); DESIGN.md of ribocrypt_pathways_20261215)
+#                               pathway_collection_compute(); DESIGN.md of ribocrypt_pathways_20261215);
+#                               rel is the score for selections; fig6 only reproduces the paper's Fig. 6;
+#                               deprecated aliases score_TOP, score_ISR (pathway_score_aliases())
 #   pathway_coupling.fst        one row per module: coverage, evaluated, rho_bar, null, excess, z, p_emp ...
 #   pathway_members.fst         member genes per module (species gene, symbol, human gene, identity, r_loo)
 #   pathway_gene_coupling.fst   per expressed gene: correlation r_<m> with each evaluated module score
@@ -33,7 +41,7 @@ pathway_modules_human <- function(file = system.file("extdata", "pathway_modules
   x[]
 }
 
-#' Parameters of the pathway scores (Fig. 6 code v7)
+#' Parameters of the pathway scores (Fig. 6 code v8)
 #'
 #' Override single values with options(massiveNGSpipe.pathway_params = list(...)).
 #' @return named list
@@ -44,7 +52,7 @@ pathway_params <- function() {
             n_null = 1000L, n_null_keep = 20L, n_dec = 10L, study_cap = 50L,
             drop_inhibitor = "harr|ltm|lactim|retapamulin|onc112|apidaecin|puro", seed = 20261208L,
             axis = "decile", orth_rule = "family", min_identity_family = 20, libtypes = "RFP",
-            min_libs_per_study_coupling = 6L, code_version = "v7")
+            min_libs_per_study_coupling = 6L, code_version = "v8")
   over <- getOption("massiveNGSpipe.pathway_params")
   if (length(over)) p[names(over)] <- over
   p
@@ -271,7 +279,7 @@ pathway_collection_compute <- function(counts, genes, runs, organism, orthologs 
 # collection product
 
 pathway_output_names <- function() {
-  c(library_scores = "pathway_library_scores.fst", coupling = "pathway_coupling.fst", members = "pathway_members.fst",
+  c(library_scores = "library_geneset_scores.fst", coupling = "pathway_coupling.fst", members = "pathway_members.fst",
     gene_coupling = "pathway_gene_coupling.fst", per_study = "pathway_per_study.fst", pairs = "pathway_pairs.fst",
     filter = "pathway_filter.fst")
 }
@@ -374,6 +382,7 @@ pathway_scores_build <- function(ctx, outputs) {
   }
   res <- pathway_collection_compute(counts, genes, runs, ctx$organism, orth, modules,
                                     prokaryote = pathway_is_prokaryote(ctx$organism), params = P)
+  res$library_scores <- pathway_score_aliases(res$library_scores)
   rm(counts); invisible(gc())
   nm <- pathway_output_names()
   empty <- data.table::data.table(sp = character())
@@ -381,8 +390,21 @@ pathway_scores_build <- function(ctx, outputs) {
   invisible(res$filter)
 }
 
-collection_product_register("pathway_scores", overwrite = TRUE, version = 1L,
-  description = "Pathway modules (16 human-defined, ortholog-transferred): per-Run level / study-centred score / percentile, module coupling (Fig. 6A), members, per-gene coupling",
+#' Deprecated version-1 columns of library_geneset_scores (kept for one release)
+#'
+#' score_TOP = ctr_RP, score_ISR = ctr_ISR (NA when the module is not evaluated in the species).
+#' @param scores library score table of pathway_collection_compute()
+#' @return scores with score_TOP and score_ISR
+#' @noRd
+pathway_score_aliases <- function(scores) {
+  scores <- data.table::copy(scores)
+  alias <- c(score_TOP = "ctr_RP", score_ISR = "ctr_ISR")
+  for (a in names(alias)) data.table::set(scores, j = a, value = if (alias[[a]] %in% names(scores)) scores[[alias[[a]]]] else NA_real_)
+  scores[]
+}
+
+collection_product_register("library_geneset_scores", overwrite = TRUE, version = 2L,
+  description = "Pathway modules (16 human-defined, ortholog-transferred): per-Run abs / rel / ctr / fig6 scores (+ deprecated score_TOP, score_ISR), module coupling (Fig. 6A), members, per-gene coupling",
   outputs = function(ctx) stats::setNames(app_product_file(pathway_output_names()), names(pathway_output_names())),
   inputs = function(ctx) {
     f <- c(file.path(ctx$dir, "QC_STATS", "countTable_cds.qs"), app_symbol_file(ctx), ctx$qc_file,

@@ -1,4 +1,4 @@
-# Pathway scores (collection product "pathway_scores") and the cross-species atlas on synthetic data.
+# Pathway scores (collection product "library_geneset_scores" v2) and the cross-species atlas on synthetic data.
 
 pathway_toy <- function(n_genes = 300L, n_study = 4L, per_study = 10L, seed = 1L) {
   set.seed(seed)
@@ -108,17 +108,35 @@ test_that("the collection product builds all outputs and the atlas classifies st
   local_mocked_bindings(pathway_modules_human = function(file = mod_file) data.table::fread(mod_file, sep = "\t"))
   ctx <- collection_product_context(dir = dir, runs = x$runs$Run, study = x$runs$study, organism = "Homo sapiens",
                                     qc_file = qc_file, reference_dir = ref, exp_dir = root)
-  res <- collection_products_update(ctx, products = "pathway_scores")
+  res <- collection_products_update(ctx, products = "library_geneset_scores")
   expect_identical(res$status, "built")
   out <- file.path(dir, "app_products", pathway_output_names())
   expect_true(all(file.exists(out)))
   s <- fst::read_fst(out[1], as.data.table = TRUE)
   expect_identical(s$Run, x$runs$Run)
-  expect_identical(collection_products_update(ctx, products = "pathway_scores")$status, "fresh")
+  expect_identical(basename(out[1]), "library_geneset_scores.fst")
+  expect_true(all(c("score_TOP", "score_ISR") %in% names(s)))   # deprecated aliases (modules RP / ISR absent here: NA)
+  expect_true(all(is.na(s$score_TOP)))
+  # the public metrics table takes only the score_ aliases, never the (unpublished) module scores
+  m <- collection_products_update(ctx, products = "library_metrics")
+  lm <- fst::read_fst(file.path(dir, "app_products", "library_metrics_all_samples-Homo_sapiens.fst"), as.data.table = TRUE)
+  expect_true(all(c("score_TOP", "score_ISR") %in% names(lm)))
+  expect_false(any(grepl("^(abs|rel|ctr|fig6|bg)_", names(lm))))
+  expect_identical(collection_products_update(ctx, products = "library_geneset_scores")$status, "fresh")
   # atlas from this collection: A significant, B not detected / underpowered (single species, few studies)
   at <- pathway_atlas_build(file.path(dir, "app_products"), min_modules_species = 1L,
                             absence = data.table::data.table(scope = character(), module = character(), reason = character()))
   expect_identical(at[module == "A", state], "significant")
   expect_true(at[module == "B", state] %in% c("not detected", "underpowered"))
   expect_identical(at$clade[1], "Mammals")
+})
+
+test_that("deprecated aliases: score_TOP = ctr_RP, score_ISR = ctr_ISR, NA when a module is missing", {
+  s <- data.table::data.table(Run = c("a", "b", "c"), ctr_RP = c(0.1, -0.2, NA), ctr_ISR = c(1, 2, 3), rel_RP = 9)
+  a <- pathway_score_aliases(s)
+  expect_identical(a$score_TOP, s$ctr_RP)
+  expect_identical(a$score_ISR, s$ctr_ISR)
+  expect_false("score_TOP" %in% names(s))          # input not modified by reference
+  b <- pathway_score_aliases(s[, .(Run, ctr_RP)])
+  expect_true(all(is.na(b$score_ISR)) && is.double(b$score_ISR))
 })

@@ -2,7 +2,7 @@
 % Please edit documentation in R/collection_products_pathways.R
 \name{pathway_params}
 \alias{pathway_params}
-\title{Parameters of the pathway scores (Fig. 6 code v7)}
+\title{Parameters of the pathway scores (Fig. 6 code v8)}
 \usage{
 pathway_params()
 }

@@ -63,8 +63,10 @@ test_that("app products build, then a second run is a no-op", {
   expect_equal(m$log2_leader_cds, log2((c(100, 200, 300, 400) + 1) / (c(1000, 2000, 3000, 4000) + 1)))
   expect_equal(m$frame0, c(60, 55, 70, 40))
   expect_true(all(m$pause_PP > 0))   # synthetic anchor peak
-  # study-centred scores sum to zero within each study
-  expect_equal(m[, sum(score_TOP), by = .(c(1, 1, 2, 2))]$V1, c(0, 0))
+  # library_geneset_scores v2 (pathway modules): 4 libraries are below the coupling filter, so the deprecated
+  # aliases exist but are NA, and no module column reaches the public metrics table
+  expect_true(all(is.na(m$score_TOP)) && all(is.na(m$score_ISR)))
+  expect_false(any(grepl("^(abs|rel|ctr|fig6)_", names(m))))
   ml <- fst::read_fst(file.path(x$dir, "app_products", "metaloci_library_summary.fst"), as.data.table = TRUE)
   expect_equal(nrow(ml), 12L)
   expect_equal(ml[, frame0 + frame1 + frame2], rep(1, 12))
