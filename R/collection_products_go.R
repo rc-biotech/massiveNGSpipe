@@ -33,10 +33,10 @@ go_store_dir <- function(ctx) {
 go_enrichment_params <- function() {
   list(alpha = 0.05, min_lfc = 0, min_group = 5L, min_size = 10L, max_size = 1000L, max_size_rank = 2000L, keep_padj = 0.25,
        ora = "expression-stratified (10 deciles; exact convolution for candidates)",
-       rank = "camera_pr, rho per term from the collection compendium (shrunk, floor 0.01)", min_rho_studies = 15L,
+       rank = "camera_pr, rho per term from the collection compendium (shrunk, floor 0.01; rot_forwarded: max of rna and ribo rho, rot_translational: te rho)", min_rho_studies = 15L,
        propagation = "is_a+part_of", correction = "BH per contrast x axis x group x analysis x ontology; q_contrast = BH per contrast",
        redundancy = "greedy, overlap coefficient >= 0.5 of the driver genes (hits / leading edge)",
-       universe = "annotated tested genes of the axis (2D: tested on rna, ribo and te)", version = 2L)
+       universe = "annotated tested genes of the axis (2D: tested on rna, ribo and te)", version = 3L)
 }
 
 #' Transcript -> gene table of a reference for the GO enrichment product

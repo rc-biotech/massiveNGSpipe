@@ -319,3 +319,12 @@ test_that("go_tx2gene uses gene_symbol_tx_table, else the newest txLengths cache
   unlink(file.path(d, c("gene_symbol_tx_table.fst", "ORFik_optimized/a_txLengths.fst")))
   expect_error(go_tx2gene(d), "No gene_symbol_tx_table")
 })
+
+test_that("go_axis_rho: rotated forwarded axis takes max(rna, ribo) rho, translational the te rho", {
+  rho <- data.table(axis = c("rna", "ribo", "te", "rna", "ribo", "te"), term_id = rep(c("A", "B"), each = 3),
+                    rho = c(0.3, 0.2, 0.05, 0.01, 0.1, 0.02))
+  expect_equal(go_axis_rho(rho, "rot_forwarded")[c("A", "B")], c(A = 0.3, B = 0.1))
+  expect_equal(go_axis_rho(rho, "rot_translational")[c("A", "B")], c(A = 0.05, B = 0.02))
+  expect_equal(go_axis_rho(rho, "rna")[c("A", "B")], c(A = 0.3, B = 0.01))
+  expect_equal(go_axis_rho(NULL, "te"), 0.01)
+})

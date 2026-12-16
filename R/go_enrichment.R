@@ -156,6 +156,26 @@ go_term_correlation <- function(z, sets, floor = 0.01, shrink = 10) {
   data.table::data.table(term_id = terms, rho = rh, rho_raw = raw, n_contrasts = nc, m = m)
 }
 
+#' Per-term inter-gene correlation for one ranked axis
+#'
+#' rna / ribo / te: the compendium rho of that axis. The rotated axes have no compendium of their own:
+#' \code{rot_translational} (Ribo - RNA) takes the TE rho, \code{rot_forwarded} (RNA + Ribo) the larger of the RNA and
+#' Ribo rho per term (the forwarded axis carries the transcriptional co-regulation; the TE rho is much smaller and
+#' made the forwarded ranked test anti-conservative).
+#' @param rho data.table(axis, term_id, rho) or NULL
+#' @param ax axis name
+#' @return named numeric (term id) or 0.01 when rho is NULL
+#' @export
+go_axis_rho <- function(rho, ax) {
+  if (is.null(rho)) return(0.01)
+  if (identical(ax, "rot_forwarded")) {
+    x <- rho[axis %chin% c("rna", "ribo"), .(rho = max(rho)), by = term_id]
+  } else {
+    x <- rho[axis == sub("^rot_.*$", "te", ax)]
+  }
+  stats::setNames(x$rho, x$term_id)
+}
+
 #' Competitive pre-ranked gene set test (CAMERA-PR statistic)
 #'
 #' Same statistic as \code{limma::cameraPR(statistic, index, inter.gene.cor)}: a two-sample t statistic of
@@ -383,7 +403,7 @@ go_enrich_study <- function(results, index, store, tx2gene, alpha = 0.05, min_lf
       if (rank && ax %chin% names(gr$ranks)) {
         sets_r <- go_sets(store, gr$universe[[ax]], min_size = min_size, max_size = max_size_rank)
         if (!nrow(sets_r)) next
-        rr <- if (is.null(rho)) 0.01 else { x <- rho[axis == sub("^rot_.*$", "te", ax)]; stats::setNames(x$rho, x$term_id) }
+        rr <- go_axis_rho(rho, ax)
         rk <- go_rank(sets_r, gr$ranks[[ax]], rho = rr, lead_p = keep_padj)
         n_ann_r <- data.table::uniqueN(attr(sets_r, "universe")$gene_id)
         add(ax, "ranked", "rank", n_ann_r, n_ann_r, TRUE,
