@@ -82,7 +82,9 @@ go_ancestors <- function(edges, rels = c("is_a", "part_of")) {
 go_propagate <- function(direct, anc, terms = NULL) {
   d <- unique(direct[, .(gene_id, term_id)])
   if (!is.null(terms)) {
-    alt <- terms[!is.na(alt_ids) & alt_ids != "", .(alt = unlist(strsplit(alt_ids, ";", fixed = TRUE))), by = term_id]
+    a0 <- if ("alt_ids" %in% names(terms)) terms[!is.na(alt_ids) & alt_ids != ""] else terms[0]
+    sp <- strsplit(if (nrow(a0)) a0$alt_ids else character(), ";", fixed = TRUE)
+    alt <- data.table::data.table(term_id = rep(a0$term_id, lengths(sp)), alt = as.character(unlist(sp)))
     d[alt, term_id := i.term_id, on = .(term_id = alt)]
     obs <- terms[(obsolete)]
     d[obs, term_id := data.table::fifelse(is.na(i.replaced_by) | i.replaced_by == "", NA_character_, i.replaced_by),
@@ -102,9 +104,22 @@ go_split_keys <- function(id, x, split = "[;[:space:]/,]+") {
   out[key_value != "" & key_value != "-"]
 }
 
-# Normalise identifier keys for matching: upper case, version suffix and underscores removed
-# (locus tags appear as BSU_40500 and BSU40500 in different sources).
-go_norm_key <- function(x) gsub("_", "", toupper(sub("\\.[0-9]+$", "", x)), fixed = TRUE)
+# Normalise identifier keys for matching: upper case, underscores removed (locus tags appear as BSU_40500 and
+# BSU40500 in different sources) and a version suffix removed ONLY for id families that carry versions (Ensembl,
+# RefSeq, GenBank / EMBL accessions). Systematic names with dots (Tb927.8.1234, SPAC1952.02, C34E10.1) are kept whole.
+go_norm_key <- function(x) {
+  x <- toupper(x)
+  ver <- grepl("^(ENS[A-Z]*[GTPE][0-9]{6,}|[NXWYA][MRP]_[0-9]+|[A-Z]{3}[0-9]{5,7}|[A-Z]{1,2}[0-9]{5,6}|[A-Z]{4}[0-9]{8,})\\.[0-9]+$", x)
+  x[ver] <- sub("\\.[0-9]+$", "", x[ver])
+  gsub("_", "", x, fixed = TRUE)
+}
+
+# Keys that name exactly one gene / source entry (ambiguous keys are never used for matching)
+go_unique_keys <- function(tab, idcol, max_ids = 1L) {
+  u <- unique(tab, by = c("key_value", idcol))
+  n <- u[, .N, by = key_value]
+  u[key_value %chin% n[N <= max_ids, key_value]]
+}
 
 #' Gene keys of a reference for annotation matching
 #'
@@ -121,6 +136,10 @@ go_gene_keys <- function(genes) {
   ids <- ids[!is.na(key_value) & key_value != ""]
   ids[, key_value := go_norm_key(key_value)]
   geneid <- unique(ids[grepl("^(LOC|GENEID)[0-9]+$", key_value), .(gene_id, key_value = paste0("GID:", sub("^(LOC|GENEID)", "", key_value)))])
+  # locus tag after a strain / assembly prefix (ZMO1_ZMO0374 -> ZMO0374): letters + digits only
+  raw <- g[!is.na(ensembl_gene_id) & grepl("_", ensembl_gene_id), .(gene_id = ensembl_gene_id, key_value = toupper(sub("^.*_", "", ensembl_gene_id)))]
+  raw <- raw[grepl("^[A-Z]{2,}[0-9]{3,}[A-Z]?$", key_value)]
+  ids <- rbind(ids, raw)
   ids <- unique(rbind(ids, geneid))
   sym <- unique(g[!is.na(external_gene_name) & external_gene_name != "",
                   .(gene_id = ensembl_gene_id, key_value = toupper(external_gene_name))])
@@ -146,7 +165,7 @@ go_gene_keys <- function(genes) {
 go_gene_keys_extend <- function(keys, gff) {
   if (is.null(gff) || !nrow(gff$aliases)) return(keys)
   # only keys that name one of our genes, and annotation genes that match one of ours
-  ki <- keys$ids[, if (data.table::uniqueN(gene_id) == 1L) .(gene_id = gene_id[1]), by = key_value]
+  ki <- go_unique_keys(keys$ids, "gene_id", 1L)
   own <- unique(ki[unique(gff$aliases[key_value == go_norm_key(gene)]), on = "key_value", nomatch = NULL][, .(gene_id, gene)])
   own <- own[!gene %chin% gene[duplicated(gene)]]
   al <- unique(gff$aliases[own, on = "gene", nomatch = NULL, allow.cartesian = TRUE][, .(gene_id, key_value)])
@@ -177,7 +196,7 @@ go_source_uniprot <- function(files) {
   ids <- rbind(data.table::data.table(id = u$id, key_value = u$id), go_split_keys(u$id, u$oln), go_split_keys(u$id, u$orf), xr)
   ids[, key_value := go_norm_key(key_value)]
   gid <- go_split_keys(u$id, u$geneid)[, key_value := paste0("GID:", key_value)]
-  sym <- rbind(go_split_keys(u$id, u$primary), go_split_keys(u$id, u$synonym))[, key_value := toupper(key_value)]
+  sym <- rbind(go_split_keys(u$id, u$primary)[, primary := TRUE], go_split_keys(u$id, u$synonym)[, primary := FALSE])[, key_value := toupper(key_value)]
   go <- go_split_keys(u$id, u$go)[grepl("^GO:", key_value), .(id, term_id = key_value)]
   list(ids = unique(rbind(ids, gid)), symbols = unique(sym), go = unique(go))
 }
@@ -194,7 +213,7 @@ go_source_uniprot <- function(files) {
 go_source_gff <- function(file) {
   # awk keeps only the attributes used below and sort -u collapses the repeated CDS lines of a transcript, so
   # large Ensembl GTFs reduce to one short line per gene / transcript / protein
-  keys <- "ID|Parent|gene_id|locus_tag|old_locus_tag|protein_id|Name|Dbxref|db_xref|Ontology_term|go_function|go_process|go_component"
+  keys <- "ID|Parent|gene_id|locus_tag|old_locus_tag|protein_id|Dbxref|db_xref|Ontology_term|go_function|go_process|go_component"
   awk <- paste0("awk -F'\\t' 'BEGIN{OFS=\"\\t\"} $3==\"gene\" || $3==\"mRNA\" || $3==\"transcript\" || $3==\"CDS\" {",
                 "n = split($9, a, /; */); out = \"\"; for (i = 1; i <= n; i++) { k = a[i]; sub(/[ =].*/, \"\", k); ",
                 "if (k ~ /^(", keys, ")$/) out = out (out == \"\" ? \"\" : \";\") a[i] } ",
@@ -226,7 +245,7 @@ go_source_gff <- function(file) {
   dbx <- vals(if (gtf) "db_xref" else "Dbxref")
   gid <- dbx[grepl("^GeneID:", key_value), .(id, key_value = paste0("GID:", sub("^GeneID:", "", key_value)))]
   al <- rbind(data.table::data.table(id = a$gene, key_value = a$gene), vals("locus_tag"), vals("old_locus_tag"),
-              vals("protein_id"), vals("Name"))
+              vals("protein_id"))
   al[, key_value := go_norm_key(key_value)]
   al <- unique(rbind(al, gid))
   goa <- rbind(vals("Ontology_term"), vals("go_function", ","), vals("go_process", ","), vals("go_component", ","))
@@ -252,7 +271,7 @@ go_source_ncbi <- function(gene_info, gene2go = NULL) {
   ids <- rbind(gi[, .(id, key_value = id)], go_split_keys(gi$id, gi$LocusTag), xr)
   ids[!grepl("^GID:", key_value), key_value := go_norm_key(key_value)]
   primary <- unique(gi[Symbol != "" & Symbol != "-", .(id, key_value = toupper(Symbol))])
-  sym <- rbind(gi[, .(id, key_value = Symbol)], go_split_keys(gi$id, gi$Synonyms, split = "\\|"))[, key_value := toupper(key_value)]
+  sym <- rbind(gi[, .(id, key_value = Symbol, primary = TRUE)], go_split_keys(gi$id, gi$Synonyms, split = "\\|")[, primary := FALSE])[, key_value := toupper(key_value)]
   go <- data.table::data.table(id = character(), term_id = character())
   if (!is.null(gene2go) && nrow(gene2go)) {
     g2 <- data.table::as.data.table(gene2go)
@@ -275,14 +294,23 @@ go_source_ncbi <- function(gene_info, gene2go = NULL) {
 #' @export
 go_map_source <- function(keys, source, bridge = NULL) {
   annotated <- unique(source$go$id)
-  sid <- source$ids[id %chin% annotated]
-  hit <- unique(keys$ids[sid, on = "key_value", nomatch = NULL, allow.cartesian = TRUE][, .(gene_id, id, match = "id")])
+  # identifier keys: unambiguous on our side (one gene) and nearly so on the source side (isoform / fragment
+  # entries of one gene may share a key; a key shared by many entries is a prefix or a family name, not an id)
+  kid <- go_unique_keys(keys$ids, "gene_id", 1L)
+  sid <- go_unique_keys(source$ids, "id", 3L)[id %chin% annotated]
+  hit <- unique(kid[sid, on = "key_value", nomatch = NULL][, .(gene_id, id, match = "id")])
   if (!is.null(bridge) && nrow(bridge)) {
-    b <- unique(bridge[sid[grepl("^GID:", key_value)], on = "key_value", nomatch = NULL, allow.cartesian = TRUE][, .(gene_id, id, match = "geneid")])
+    br <- go_unique_keys(bridge, "gene_id", 1L)
+    b <- unique(br[sid[grepl("^GID:", key_value)], on = "key_value", nomatch = NULL][, .(gene_id, id, match = "geneid")])
     hit <- rbind(hit, b[!gene_id %chin% hit$gene_id])
   }
-  ss <- source$symbols[id %chin% annotated]
-  ss <- ss[!key_value %chin% ss[, .(n = data.table::uniqueN(id)), by = key_value][n > 1L, key_value]]
+  # symbols: primary symbols first, synonyms only for symbols that are nobody's primary symbol; uniqueness is
+  # checked over ALL source entries (not only the annotated ones) so a synonym cannot capture another gene
+  sy <- source$symbols
+  if (!"primary" %in% names(sy)) sy <- data.table::copy(sy)[, primary := TRUE]
+  prim <- go_unique_keys(sy[(primary)], "id", 1L)
+  syn <- go_unique_keys(sy[!(primary) & !key_value %chin% sy[(primary), key_value]], "id", 1L)
+  ss <- rbind(prim, syn)[id %chin% annotated]
   sh <- unique(keys$symbols[!gene_id %chin% hit$gene_id][ss, on = "key_value", nomatch = NULL][, .(gene_id, id, match = "symbol")])
   hit <- rbind(hit, sh)
   out <- source$go[hit, on = "id", allow.cartesian = TRUE, nomatch = NULL][, .(gene_id, term_id, match)]
@@ -343,11 +371,20 @@ go_annotation_build <- function(genes, obo, uniprot = NULL, ncbi = NULL, gff = N
   mapping <- d[, .(n_direct = data.table::uniqueN(term_id), sources = paste(sort(unique(source)), collapse = "+"),
                    match = names(mrank)[min(mrank[match], 4L)]), by = gene_id]
   data.table::setorder(gg, gene_id, term_id); data.table::setorder(terms, term_id)
+  # plausibility guard (a key collision gives many genes the same huge term set)
+  tps <- gg[, .(sig = paste(term_id, collapse = ","), n = .N), by = gene_id]
+  # share of genes in the largest identical term set with >= 30 terms (small generic sets such as
+  # {membrane} are legitimately shared by many genes)
+  big <- if (nrow(tps)) { b <- tps[n >= 30L, .N, by = sig]$N; if (length(b)) max(b) / nrow(tps) else 0 } else 0
+  med <- if (nrow(tps)) stats::median(tps$n) else 0
+  if (nrow(tps) > 200L && (big > 0.10 || med > 300)) warning(sprintf(
+    "GO store implausible: %.1f%% of annotated genes share one term set of >= 30 terms, median %s terms per gene (id collision?)", 100 * big, med), call. = FALSE)
   list(gene_go = gg[], terms = terms[], mapping = mapping[],
        coverage = list(n_genes = length(gene_ids), n_annotated = data.table::uniqueN(gg$gene_id),
                        pct_annotated = round(100 * data.table::uniqueN(gg$gene_id) / max(1L, length(gene_ids)), 1),
                        by_source = d[, .(genes = data.table::uniqueN(gene_id)), by = source],
-                       by_match = mapping[, .N, by = match], obo_version = obo$version))
+                       by_match = mapping[, .N, by = match], obo_version = obo$version,
+                       largest_identical_share = round(big, 4), median_terms_per_gene = med))
 }
 
 #' Transfer GO annotations to unannotated genes through orthologs
@@ -397,6 +434,8 @@ go_annotation_write <- function(store, dir, provenance = character()) {
                sprintf("genes: %d, annotated: %d (%.1f%%)", cv$n_genes, cv$n_annotated, cv$pct_annotated),
                paste("by source:", paste(cv$by_source$source, cv$by_source$genes, sep = "=", collapse = ", ")),
                paste("by match:", paste(cv$by_match$match, cv$by_match$N, sep = "=", collapse = ", ")),
+               sprintf("guard: largest identical term set (>= 30 terms) %.2f%% of annotated genes, median %s terms per gene",
+                       100 * cv$largest_identical_share, cv$median_terms_per_gene),
                sprintf("written: %s", format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"))),
              file.path(dir, "SOURCE.txt"))
   invisible(dir)

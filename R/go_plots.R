@@ -24,9 +24,9 @@ go_plot_dot <- function(res, contrast, axis, group, analysis = "ora", n = 15L, p
   r <- res[contrast_id == want_c & axis == want_a & group == want_g & analysis == want_an & padj < padj_max]
   if (!nrow(r)) return(ggplot2::ggplot() + ggplot2::annotate("text", x = 0, y = 0, label = "No enriched terms (FDR < 0.05)") +
                          ggplot2::theme_void() + ggplot2::ggtitle(title))
-  members <- r[!is.na(cluster), .(n_members = .N), by = .(ontology, cluster)]
+  members <- r[!is.na(cluster), .(n_members = .N), by = cluster]   # clusters span ontologies
   r <- r[(representative)]
-  r[members, n_members := i.n_members, on = c("ontology", "cluster")]
+  r[members, n_members := i.n_members, on = "cluster"]
   data.table::setorder(r, padj, -set_size)
   ora <- want_an == "ora"
   # ranked: the top terms of both directions (a set shifted down is as informative as one shifted up)
@@ -57,9 +57,24 @@ go_plot_dot <- function(res, contrast, axis, group, analysis = "ora", n = 15L, p
 #' Order of the gene groups (columns) in the group comparison heatmap
 #' @keywords internal
 go_group_levels <- function() {
-  one <- as.vector(t(outer(c("rna", "ribo", "te"), c("up", "down"), paste)))
-  cls <- c("Forwarded", "Intensified", "Translation", "Buffered", "mRNA only", "Ribo only", "TE only")
-  c(one, paste("class", as.vector(t(outer(cls, c("up", "down"), paste)))), paste(c("rna", "ribo", "te"), "ranked"))
+  one <- as.vector(t(outer(c("RNA", "Ribo", "TE"), c("up", "down"), paste)))
+  cls <- c("Forwarded (RNA", "Intensified (RNA", "Translation (TE", "Buffered (TE", "mRNA only (RNA", "Ribo only (Ribo", "TE only (TE")
+  c(one, as.vector(t(outer(cls, c("up)", "down)"), paste))), paste(c("RNA", "Ribo", "TE"), "ranked"),
+    "RNA+Ribo rotated ranked", "Ribo-RNA rotated ranked")
+}
+
+# Display name of a group column: axis names in capitals; a class says which measure gives its direction
+# (Buffered up = TE up while RNA goes down)
+go_group_label <- function(axis, group) {
+  ax <- c(rna = "RNA", ribo = "Ribo", te = "TE", rot_forwarded = "RNA+Ribo rotated", rot_translational = "Ribo-RNA rotated")
+  cls <- c(Forwarded = "RNA", Intensified = "RNA", `mRNA only` = "RNA", Translation = "TE", `TE only` = "TE", Buffered = "TE", `Ribo only` = "Ribo")
+  out <- paste(ifelse(is.na(ax[axis]), axis, ax[axis]), group)
+  ic <- axis == "class"
+  if (any(ic)) {
+    k <- sub(" (up|down)$", "", group[ic]); d <- sub("^.* ", "", group[ic])
+    out[ic] <- paste0(k, " (", ifelse(is.na(cls[k]), "", paste0(cls[k], " ")), d, ")")
+  }
+  out
 }
 
 #' Term x group heatmap of one contrast (1D axes next to the 2D regulation classes)
@@ -77,12 +92,22 @@ go_group_levels <- function() {
 go_plot_groups <- function(res, contrast, n_per_group = 4L, ontologies = c("BP", "MF", "CC"), title = NULL) {
   want <- contrast
   r <- data.table::copy(res[contrast_id == want & ontology %chin% ontologies])
-  r[, column := paste(axis, group)]
+  r[, column := go_group_label(axis, group)]
   if (!"direction" %in% names(r)) r[, direction := NA_character_]
   r[, sign := data.table::fcase(analysis == "rank", data.table::fifelse(direction == "Up", 1, -1),
                                 grepl("down$", group), -1, default = 1)]
   r[, score := sign * pmin(-log10(padj), 20)]
   top <- r[(representative) & padj < 0.05][order(padj)][, utils::head(.SD, n_per_group), by = column]
+  # one row per driver-gene cluster across groups (terms carried by the same genes are shown once)
+  top <- top[order(padj)][!duplicated(term_id)]
+  if (nrow(top) > 1L) {
+    gl <- strsplit(top$genes, ",", fixed = TRUE); keep <- logical(nrow(top)); kept <- list()
+    for (i in seq_len(nrow(top))) {
+      red <- any(vapply(kept, function(h) length(intersect(gl[[i]], h)) / max(1, min(length(gl[[i]]), length(h))) >= 0.5, TRUE))
+      if (!red) { keep[i] <- TRUE; kept[[length(kept) + 1L]] <- gl[[i]] }
+    }
+    top <- top[keep]
+  }
   terms <- unique(top$term_id)
   if (!length(terms)) return(ggplot2::ggplot() + ggplot2::theme_void() + ggplot2::ggtitle(title))
   h <- r[term_id %chin% terms & padj < 0.25]

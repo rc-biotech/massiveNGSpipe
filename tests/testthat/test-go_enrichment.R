@@ -204,3 +204,102 @@ test_that("go_annotation_transfer fills only unannotated genes and flags them", 
   expect_false("x3" %in% t$gene_go$gene_id)
   expect_equal(t$coverage$n_transferred, 1L)
 })
+
+test_that("systematic ids with dots are not truncated and ambiguous keys never map (review A1)", {
+  expect_equal(go_norm_key(c("Tb927.8.1234", "SPAC1952.02", "ENST00000263025.9", "XP_011493262.1", "AAC73112.1", "C34E10.1")),
+               c("TB927.8.1234", "SPAC1952.02", "ENST00000263025", "XP011493262", "AAC73112", "C34E10.1"))
+  genes <- data.table(ensembl_gene_id = c("Tb927.8.1234", "Tb927.8.1235", "SPAC1952.02"),
+                      ensembl_tx_name = c("Tb927.8.1234:mRNA", "Tb927.8.1235:mRNA", "SPAC1952.02.1"), external_gene_name = NA_character_)
+  keys <- go_gene_keys(genes)
+  src <- list(ids = data.table(id = c("P1", "P2", "P3", "P4"), key_value = go_norm_key(c("Tb927.8.1234", "TB927.8", "SPAC1952.02", "SPAC1952"))),
+              symbols = data.table(id = character(), key_value = character()),
+              go = data.table(id = c("P1", "P2", "P3", "P4"), term_id = c("GO:1", "GO:2", "GO:3", "GO:4")))
+  m <- go_map_source(keys, src)
+  expect_equal(m[gene_id == "Tb927.8.1234", term_id], "GO:1")
+  expect_false("Tb927.8.1235" %in% m$gene_id)
+  expect_equal(m[gene_id == "SPAC1952.02", term_id], "GO:3")
+  # a key naming two of our genes is never used
+  g2 <- data.table(ensembl_gene_id = c("a", "b"), ensembl_tx_name = c("SHARED", "SHARED"), external_gene_name = NA_character_)
+  s2 <- list(ids = data.table(id = "Q", key_value = "SHARED"), symbols = data.table(id = character(), key_value = character()),
+             go = data.table(id = "Q", term_id = "GO:9"))
+  expect_equal(nrow(go_map_source(go_gene_keys(g2), s2)), 0L)
+})
+
+test_that("strain-prefixed locus tags map and synonyms cannot capture other genes (review A5)", {
+  genes <- data.table(ensembl_gene_id = c("ZMO1_ZMO0374", "g2"), ensembl_tx_name = c("t1", "t2"), external_gene_name = c(NA, "abcB"))
+  keys <- go_gene_keys(genes)
+  src <- list(ids = data.table(id = c("U1", "U2", "U3"), key_value = go_norm_key(c("ZMO0374", "X", "Y"))),
+              symbols = data.table(id = c("U2", "U3"), key_value = c("ABCB", "ABCB"), primary = c(TRUE, FALSE)),
+              go = data.table(id = c("U1", "U3"), term_id = c("GO:1", "GO:3")))
+  m <- go_map_source(keys, src)
+  expect_equal(m[gene_id == "ZMO1_ZMO0374", term_id], "GO:1")
+  expect_false("g2" %in% m$gene_id)   # ABCB is the primary symbol of unannotated U2: the synonym of U3 must not win
+})
+
+test_that("stratified ORA: one stratum = hypergeometric; removes an expression-confounded signal (review A2)", {
+  expect_equal(go_phyper_sum(5, 20, 100, 15), phyper(4, 20, 80, 15, lower.tail = FALSE), tolerance = 1e-10)
+  expect_equal(go_phyper_sum(6, c(10, 10), c(50, 50), c(8, 7)),
+               sum(sapply(0:20, function(a) dhyper(a, 10, 40, 8) * phyper(6 - a - 1, 10, 40, 7, lower.tail = FALSE))), tolerance = 1e-10)
+  set.seed(5)
+  genes <- sprintf("g%04d", 1:1000)
+  expr <- setNames(rexp(1000), genes)
+  hi <- names(sort(expr, decreasing = TRUE))
+  # term = 80 genes drawn from the top 30% expressed; group = genes called by a power curve that depends on expression only
+  term <- sample(hi[1:300], 80)
+  pcall <- setNames(pmin(0.9, 0.02 + 0.6 * rank(expr) / 1000)^3, genes)
+  hits <- genes[runif(1000) < pcall[genes]]
+  store <- list(gene_go = rbind(data.table(gene_id = term, term_id = "T"), data.table(gene_id = genes, term_id = "ALL")),
+                terms = data.table(term_id = c("T", "ALL"), name = c("t", "all"), ontology = "BP", n_genes = c(80L, 1000L)))
+  sets <- go_sets(store, genes, min_size = 5, max_size = 1000)
+  plain <- go_ora(sets, hits)
+  strat <- go_ora(sets, hits, strata = go_strata(expr))
+  expect_lt(plain[term_id == "T", pvalue], 1e-3)
+  expect_gt(strat[term_id == "T", pvalue], 0.01)
+  one <- go_ora(sets, hits, strata = setNames(rep(1L, 1000), genes))
+  expect_equal(one[term_id == "T", pvalue], plain[term_id == "T", pvalue], tolerance = 1e-8)
+})
+
+test_that("go_term_correlation recovers the inter-gene correlation and go_rank uses it (review A3)", {
+  set.seed(6)
+  nc <- 200; genes <- sprintf("g%03d", 1:300)
+  common <- rnorm(nc)
+  z <- matrix(rnorm(300 * nc), 300, dimnames = list(genes, NULL))
+  z[1:50, ] <- sqrt(0.3) * matrix(common, 50, nc, byrow = TRUE) + sqrt(0.7) * z[1:50, ]
+  sets <- rbind(data.table(term_id = "COR", gene_id = genes[1:50]), data.table(term_id = "IND", gene_id = genes[101:150]))
+  rc <- go_term_correlation(z, sets, shrink = 0)
+  expect_equal(rc[term_id == "COR", rho_raw], 0.3, tolerance = 0.1)
+  expect_lt(abs(rc[term_id == "IND", rho_raw]), 0.05)
+  s <- toy_store(); st <- setNames(rnorm(200), s$genes); st[1:40] <- st[1:40] + 1
+  sets2 <- go_sets(s, s$genes, min_size = 5, max_size = 150)
+  a <- go_rank(sets2, st, rho = 0.01); b <- go_rank(sets2, st, rho = c(T1 = 0.4))
+  expect_gt(b[term_id == "T1", pvalue], a[term_id == "T1", pvalue])
+  expect_equal(b[term_id == "T3", rho], 0.01)
+})
+
+test_that("go_reduce on driver genes merges terms carried by the same hits across ontologies (review A4)", {
+  res <- data.table(ontology = c("BP", "CC", "BP"), term_id = c("A", "B", "C"), pvalue = c(1e-9, 1e-8, 1e-7), padj = c(1e-8, 1e-7, 1e-6),
+                    genes = list(paste0("r", 1:30), paste0("r", 1:25), c(paste0("r", 1:3), paste0("x", 1:20))))
+  sets <- data.table(term_id = character(), gene_id = character())
+  r <- go_reduce(res, sets, members = "genes")
+  expect_equal(r[term_id == "B", cluster], r[term_id == "A", cluster])
+  expect_false(r[term_id == "C", cluster] == r[term_id == "A", cluster])
+  expect_equal(sum(r$representative), 2L)
+})
+
+test_that("the store guard warns on a collision-like store", {
+  f <- tempfile(fileext = ".obo")
+  writeLines(c("data-version: test", "", unlist(lapply(2:41, function(i) c("[Term]", sprintf("id: GO:%07d", i), sprintf("name: t%d", i),
+                                                                         "namespace: biological_process", "is_a: GO:0000001", ""))),
+               "[Term]", "id: GO:0000001", "name: root", "namespace: biological_process"), f)
+  o <- go_obo_read(f)
+  genes <- data.table(ensembl_gene_id = sprintf("G%03d", 1:300), ensembl_tx_name = sprintf("T%03d", 1:300), external_gene_name = NA_character_)
+  terms <- sprintf("GO:%07d", 2:41)
+  one <- list(ids = data.table(id = "P001", key_value = "G001"), symbols = data.table(id = character(), key_value = character()),
+              go = data.table(id = "P001", term_id = terms))
+  expect_silent(go_annotation_build(genes, o, uniprot = one))
+  # the same 40-term set on every gene (what a prefix collision produced) triggers the guard
+  src2 <- list(ids = data.table(id = sprintf("P%03d", 1:300), key_value = go_norm_key(genes$ensembl_gene_id)),
+               symbols = data.table(id = character(), key_value = character()),
+               go = data.table(id = rep(sprintf("P%03d", 1:300), each = 40), term_id = rep(terms, 300)))
+  expect_warning(go_annotation_build(genes, o, uniprot = src2), "implausible")
+})
