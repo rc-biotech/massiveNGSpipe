@@ -328,3 +328,29 @@ test_that("go_axis_rho: rotated forwarded axis takes max(rna, ribo) rho, transla
   expect_equal(go_axis_rho(rho, "rna")[c("A", "B")], c(A = 0.3, B = 0.01))
   expect_equal(go_axis_rho(NULL, "te"), 0.01)
 })
+
+test_that("gene-term pairs with only NAS / ND evidence in gene2go are dropped from every source", {
+  f <- tempfile(fileext = ".obo")
+  writeLines(c("data-version: test", "", "[Term]", "id: GO:0000001", "name: root", "namespace: biological_process", "",
+               "[Term]", "id: GO:0000002", "name: real", "namespace: biological_process", "is_a: GO:0000001", "",
+               "[Term]", "id: GO:0000003", "name: nas only", "namespace: biological_process", "is_a: GO:0000001", ""), f)
+  o <- go_obo_read(f)
+  genes <- data.table(ensembl_gene_id = c("ENSG00000000001", "ENSG00000000002"), ensembl_tx_name = c("ENST1", "ENST2"),
+                      external_gene_name = c("ABC", "DEF"))
+  gi <- data.table(tax_id = "9606", GeneID = c("1", "2"), Symbol = c("ABC", "DEF"), LocusTag = "-", Synonyms = "-",
+                   dbXrefs = c("Ensembl:ENSG00000000001", "Ensembl:ENSG00000000002"), type_of_gene = "protein-coding")
+  g2 <- data.table(tax_id = "9606", GeneID = c("1", "1", "2", "2"), GO_ID = c("GO:0000002", "GO:0000003", "GO:0000003", "GO:0000003"),
+                   Evidence = c("IDA", "NAS", "NAS", "IMP"), Qualifier = "involved_in")
+  nc <- go_source_ncbi(gi, g2)
+  expect_equal(nc$weak$term_id, "GO:0000003"); expect_equal(nc$weak$id, "GID:1")
+  up <- list(ids = data.table(id = c("P1", "P2"), key_value = c("ENSG00000000001", "ENSG00000000002")),
+             symbols = data.table(id = character(), key_value = character()),
+             go = data.table(id = c("P1", "P1", "P2"), term_id = c("GO:0000002", "GO:0000003", "GO:0000003")))
+  s <- go_annotation_build(genes, o, uniprot = up, ncbi = nc)
+  gg <- s$gene_go
+  # gene 1: NAS-only pair dropped from UniProt too; gene 2: NAS + IMP evidence keeps the pair
+  expect_false(any(gg$gene_id == "ENSG00000000001" & gg$term_id == "GO:0000003"))
+  expect_true(any(gg$gene_id == "ENSG00000000001" & gg$term_id == "GO:0000002"))
+  expect_true(any(gg$gene_id == "ENSG00000000002" & gg$term_id == "GO:0000003"))
+  expect_gte(s$coverage$weak_rows_dropped, 1L)
+})

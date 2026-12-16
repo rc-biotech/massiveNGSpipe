@@ -4,15 +4,20 @@
 \alias{go_source_ncbi}
 \title{Read NCBI gene_info + gene2go rows of one taxon into annotation keys and GO terms}
 \usage{
-go_source_ncbi(gene_info, gene2go = NULL)
+go_source_ncbi(gene_info, gene2go = NULL, weak_evidence = c("NAS", "ND"))
 }
 \arguments{
 \item{gene_info}{data.table of gene_info rows (columns as in the NCBI file) of the taxon(s)}
 
 \item{gene2go}{data.table of gene2go rows of the taxon(s) or NULL}
+
+\item{weak_evidence}{evidence codes that alone do not make an annotation: a gene-term pair whose only gene2go
+evidence is one of these is left out and returned as \code{weak} (default NAS and ND: e.g. three NAS papers
+annotate ~45 RPL/RPS genes each with myoblast fusion, striated muscle contraction and spermatogenesis; UniProt-GOA
+carries the same rows without evidence codes, \code{go_annotation_build} drops them there too)}
 }
 \value{
-list(ids, symbols, go) as \code{go_source_uniprot}, id = "GID:\if{html}{\out{<GeneID>}}"
+list(ids, symbols, go, primary, weak) as \code{go_source_uniprot}, id = "GID:\if{html}{\out{<GeneID>}}"
 }
 \description{
 Read NCBI gene_info + gene2go rows of one taxon into annotation keys and GO terms

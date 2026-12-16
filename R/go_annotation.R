@@ -258,9 +258,13 @@ go_source_gff <- function(file) {
 #'
 #' @param gene_info data.table of gene_info rows (columns as in the NCBI file) of the taxon(s)
 #' @param gene2go data.table of gene2go rows of the taxon(s) or NULL
-#' @return list(ids, symbols, go) as \code{go_source_uniprot}, id = "GID:<GeneID>"
+#' @param weak_evidence evidence codes that alone do not make an annotation: a gene-term pair whose only gene2go
+#'   evidence is one of these is left out and returned as \code{weak} (default NAS and ND: e.g. three NAS papers
+#'   annotate ~45 RPL/RPS genes each with myoblast fusion, striated muscle contraction and spermatogenesis; UniProt-GOA
+#'   carries the same rows without evidence codes, \code{go_annotation_build} drops them there too)
+#' @return list(ids, symbols, go, primary, weak) as \code{go_source_uniprot}, id = "GID:<GeneID>"
 #' @export
-go_source_ncbi <- function(gene_info, gene2go = NULL) {
+go_source_ncbi <- function(gene_info, gene2go = NULL, weak_evidence = c("NAS", "ND")) {
   gi <- data.table::as.data.table(gene_info)
   data.table::setnames(gi, sub("^#", "", names(gi)))
   gi <- gi[type_of_gene != "biological-region" & Symbol != "NEWENTRY"]
@@ -272,14 +276,17 @@ go_source_ncbi <- function(gene_info, gene2go = NULL) {
   ids[!grepl("^GID:", key_value), key_value := go_norm_key(key_value)]
   primary <- unique(gi[Symbol != "" & Symbol != "-", .(id, key_value = toupper(Symbol))])
   sym <- rbind(gi[, .(id, key_value = Symbol, primary = TRUE)], go_split_keys(gi$id, gi$Synonyms, split = "\\|")[, primary := FALSE])[, key_value := toupper(key_value)]
-  go <- data.table::data.table(id = character(), term_id = character())
+  go <- weak <- data.table::data.table(id = character(), term_id = character())
   if (!is.null(gene2go) && nrow(gene2go)) {
     g2 <- data.table::as.data.table(gene2go)
     data.table::setnames(g2, sub("^#", "", names(g2)))
     g2 <- g2[!grepl("^NOT", Qualifier)]
-    go <- unique(g2[, .(id = paste0("GID:", GeneID), term_id = GO_ID)])
+    if (!"Evidence" %in% names(g2)) g2[, Evidence := NA_character_]
+    pairs <- g2[, .(only_weak = all(Evidence %chin% weak_evidence)), by = .(id = paste0("GID:", GeneID), term_id = GO_ID)]
+    go <- pairs[only_weak == FALSE, .(id, term_id)]
+    weak <- pairs[only_weak == TRUE, .(id, term_id)]
   }
-  list(ids = unique(ids), symbols = unique(sym), go = go, primary = primary)
+  list(ids = unique(ids), symbols = unique(sym), go = go, primary = primary, weak = weak)
 }
 
 #' Map source annotations to the reference genes
@@ -358,6 +365,16 @@ go_annotation_build <- function(genes, obo, uniprot = NULL, ncbi = NULL, gff = N
   d <- data.table::rbindlist(direct)
   if (!nrow(d)) d <- data.table::data.table(gene_id = character(), term_id = character(), match = character(), source = character())
   d <- d[gene_id %chin% gene_ids]
+  n_weak_dropped <- 0L
+  if (!is.null(ncbi) && !is.null(ncbi$weak) && nrow(ncbi$weak) && nrow(d)) {
+    # gene-term pairs with only NAS / ND evidence in gene2go: drop them from every source (UniProt-GOA re-exports them)
+    w <- unique(go_map_source(keys, list(ids = ncbi$ids, symbols = ncbi$symbols, go = ncbi$weak))[, .(gene_id, term_id)])
+    if (nrow(w)) {
+      drop <- d[w, on = c("gene_id", "term_id"), which = TRUE, nomatch = NULL]
+      n_weak_dropped <- length(unique(drop))
+      if (n_weak_dropped) d <- d[-unique(drop)]
+    }
+  }
   if (is.null(anc)) anc <- go_ancestors(obo$edges)
   gg <- go_propagate(d, anc, obo$terms)
   roots <- c("GO:0008150", "GO:0003674", "GO:0005575")
@@ -384,7 +401,8 @@ go_annotation_build <- function(genes, obo, uniprot = NULL, ncbi = NULL, gff = N
                        pct_annotated = round(100 * data.table::uniqueN(gg$gene_id) / max(1L, length(gene_ids)), 1),
                        by_source = d[, .(genes = data.table::uniqueN(gene_id)), by = source],
                        by_match = mapping[, .N, by = match], obo_version = obo$version,
-                       largest_identical_share = round(big, 4), median_terms_per_gene = med))
+                       largest_identical_share = round(big, 4), median_terms_per_gene = med,
+                       weak_rows_dropped = n_weak_dropped))
 }
 
 #' Transfer GO annotations to unannotated genes through orthologs
