@@ -4,7 +4,9 @@
 \alias{final_refresh_studies}
 \title{Refresh the FINAL rows of some studies from the live sheet, all other rows unchanged}
 \usage{
-final_refresh_studies(config, studies, backup_dir, expected_runs = NULL)
+final_refresh_studies(config, studies, backup_dir, expected_runs = NULL,
+  allow_removal = FALSE
+)
 }
 \arguments{
 \item{config}{the mNGSp config}
@@ -14,6 +16,11 @@ final_refresh_studies(config, studies, backup_dir, expected_runs = NULL)
 \item{backup_dir}{folder for the FINAL backup}
 
 \item{expected_runs}{optional character, the exact set of runs the refreshed studies must have}
+
+\item{allow_removal}{logical, default FALSE. When \code{expected_runs} is NULL, the refreshed studies must keep
+every run they currently have in FINAL (new runs may be added); a study whose staged rows are empty while FINAL
+has rows always stops (usually a wrong config preset: its LIBRARYTYPE filter drops all rows). Set TRUE only when
+runs are meant to leave FINAL (e.g. set to KEEP = FALSE).}
 }
 \value{
 invisible(data.table of the refreshed rows)

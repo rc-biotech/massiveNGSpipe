@@ -242,9 +242,13 @@ stage_append <- function(rows, project = "NGS_pipeline", base_dir = "~/livemount
 #' @param studies character, study accessions (BioProject column) to refresh
 #' @param backup_dir folder for the FINAL backup
 #' @param expected_runs optional character, the exact set of runs the refreshed studies must have
+#' @param allow_removal logical, default FALSE. When \code{expected_runs} is NULL, the refreshed studies must keep
+#' every run they currently have in FINAL (new runs may be added); a study whose staged rows are empty while FINAL
+#' has rows always stops (usually a wrong config preset: its LIBRARYTYPE filter drops all rows). Set TRUE only when
+#' runs are meant to leave FINAL (e.g. set to KEEP = FALSE).
 #' @return invisible(data.table of the refreshed rows)
 #' @export
-final_refresh_studies <- function(config, studies, backup_dir, expected_runs = NULL) {
+final_refresh_studies <- function(config, studies, backup_dir, expected_runs = NULL, allow_removal = FALSE) {
   txt <- function(v) { v <- as.character(v); v[is.na(v)] <- ""; v }
   oldc <- fread(config$complete_metadata, colClasses = "character")
   dir.create(backup_dir, showWarnings = FALSE, recursive = TRUE)
@@ -254,6 +258,15 @@ final_refresh_studies <- function(config, studies, backup_dir, expected_runs = N
   if (!isTRUE(ok)) stop("validation failed for the refreshed studies (see messages above)")
   st <- fread(staging, colClasses = "character")[BioProject %in% studies]
   suppressWarnings({ strip_double_quotes(st); strip_double_quotes(oldc) })
+  old_st <- oldc[BioProject %in% studies]
+  empty <- setdiff(unique(old_st$BioProject), unique(st$BioProject))
+  if (length(empty) && !isTRUE(allow_removal))
+    stop("refresh staged 0 rows for ", length(empty), " studies that have FINAL rows (", paste(head(empty, 5), collapse = ", "),
+         "); config preset '", config$preset, "' keeps LIBRARYTYPE ", paste(libtype_long_to_short(config$preset), collapse = ","),
+         ", FINAL has ", paste(unique(old_st$LIBRARYTYPE), collapse = ","), ". Wrong preset? FINAL not changed.")
+  if (is.null(expected_runs) && !isTRUE(allow_removal) && length(lost <- setdiff(old_st$Run, st$Run)))
+    stop("refresh would remove ", length(lost), " FINAL runs (", paste(head(lost, 5), collapse = ", "),
+         "); pass expected_runs or allow_removal = TRUE if intended. FINAL not changed.")
   if (!is.null(expected_runs) && !setequal(st$Run, expected_runs))
     stop("refreshed runs differ from expected: missing ", length(setdiff(expected_runs, st$Run)),
          ", extra ", length(setdiff(st$Run, expected_runs)))
