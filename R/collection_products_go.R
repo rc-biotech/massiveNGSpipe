@@ -123,7 +123,7 @@ go_enrichment_build <- function(ctx, outputs, studies = NULL) {
   fst::write_fst(cat_tab, outputs[[1L]], compress = 80)
   # recurrence of every term over the collection's tested queries (same axis, group, analysis)
   rec_file <- file.path(dirname(outputs[[1L]]), "go_enrichment_recurrence.fst")
-  if (nrow(cat_tab)) {
+  if (nrow(cat_tab) && "tested" %in% names(cat_tab)) {   # no study with a GO-testable axis: no recurrence table
     sig_rows <- data.table::rbindlist(lapply(unique(cat_tab$study), function(st) {
       f <- file.path(od, paste0(st, ".go.fst"))
       cols <- c("contrast_id", "axis", "group", "analysis", "term_id", "padj")
