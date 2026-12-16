@@ -39,6 +39,28 @@ go_enrichment_params <- function() {
        universe = "annotated tested genes of the axis (2D: tested on rna, ribo and te)", version = 2L)
 }
 
+#' Transcript -> gene table of a reference for the GO enrichment product
+#'
+#' \code{gene_symbol_tx_table.fst} (canonical-first row order) when it has the gene id columns; otherwise (22 reference
+#' folders have none or an empty one) the newest ORFik txLengths cache (\code{ORFik_optimized/*txLengths.fst}), with the
+#' gene id as symbol.
+#' @param reference_dir reference folder of the organism
+#' @return data.table(id, gene_id, symbol), unique by id
+#' @export
+go_tx2gene <- function(reference_dir) {
+  f <- file.path(reference_dir, "gene_symbol_tx_table.fst")
+  need <- c("ensembl_gene_id", "external_gene_name", "ensembl_tx_name")
+  if (file.exists(f) && all(need %in% fst::metadata_fst(f)$columnNames)) {
+    g <- fst::read_fst(f, columns = need, as.data.table = TRUE)
+    if (nrow(g)) return(unique(g[, .(id = ensembl_tx_name, gene_id = ensembl_gene_id, symbol = external_gene_name)], by = "id"))
+  }
+  tl <- Sys.glob(file.path(reference_dir, "ORFik_optimized", "*txLengths.fst"))
+  if (!length(tl)) stop("No gene_symbol_tx_table.fst with gene ids and no txLengths cache in ", reference_dir)
+  tl <- tl[order(file.mtime(tl), decreasing = TRUE)][1L]
+  g <- fst::read_fst(tl, columns = c("tx_name", "gene_id"), as.data.table = TRUE)
+  unique(g[, .(id = as.character(tx_name), gene_id = as.character(gene_id), symbol = as.character(gene_id))], by = "id")
+}
+
 go_differential_dir <- function(ctx) file.path(ctx$dir, COLLECTION_APP_DIR, "differential")
 
 go_differential_studies <- function(ctx) {
@@ -57,9 +79,7 @@ go_store_files <- function(ctx) file.path(go_store_dir(ctx), c("gene_go.fst", "t
 go_enrichment_build <- function(ctx, outputs, studies = NULL) {
   params <- go_enrichment_params()
   store <- go_annotation_read(go_store_dir(ctx))
-  g <- fst::read_fst(file.path(ctx$reference_dir, "gene_symbol_tx_table.fst"),
-                     columns = c("ensembl_gene_id", "external_gene_name", "ensembl_tx_name"), as.data.table = TRUE)
-  t2g <- unique(g[, .(id = ensembl_tx_name, gene_id = ensembl_gene_id, symbol = external_gene_name)], by = "id")
+  t2g <- go_tx2gene(ctx$reference_dir)
   od <- collection_product_path(ctx, app_product_file("go_enrichment"))
   dir.create(od, recursive = TRUE, showWarnings = FALSE)
   all_studies <- go_differential_studies(ctx)

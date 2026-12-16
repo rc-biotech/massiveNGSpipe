@@ -303,3 +303,19 @@ test_that("the store guard warns on a collision-like store", {
                go = data.table(id = rep(sprintf("P%03d", 1:300), each = 40), term_id = rep(terms, 300)))
   expect_warning(go_annotation_build(genes, o, uniprot = src2), "implausible")
 })
+
+test_that("go_tx2gene uses gene_symbol_tx_table, else the newest txLengths cache", {
+  d <- tempfile("ref"); dir.create(file.path(d, "ORFik_optimized"), recursive = TRUE)
+  fst::write_fst(data.frame(tx_id = 1:3, tx_name = c("T1", "T2", "T3"), gene_id = c("G1", "G1", "G2")),
+                 file.path(d, "ORFik_optimized", "a_txLengths.fst"))
+  # empty symbol table (as in 22 reference folders) -> txLengths fallback, symbol = gene id
+  fst::write_fst(data.frame(), file.path(d, "gene_symbol_tx_table.fst"))
+  x <- go_tx2gene(d)
+  expect_equal(x$id, c("T1", "T2", "T3")); expect_equal(x$gene_id, c("G1", "G1", "G2")); expect_equal(x$symbol, x$gene_id)
+  fst::write_fst(data.frame(ensembl_gene_id = c("G1", "G2"), external_gene_name = c("ABC", "DEF"), ensembl_tx_name = c("T1", "T3")),
+                 file.path(d, "gene_symbol_tx_table.fst"))
+  y <- go_tx2gene(d)
+  expect_equal(y$id, c("T1", "T3")); expect_equal(y$symbol, c("ABC", "DEF"))
+  unlink(file.path(d, c("gene_symbol_tx_table.fst", "ORFik_optimized/a_txLengths.fst")))
+  expect_error(go_tx2gene(d), "No gene_symbol_tx_table")
+})
