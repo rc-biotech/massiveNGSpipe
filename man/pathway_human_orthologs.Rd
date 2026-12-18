@@ -15,7 +15,8 @@ high_confidence (processed_data/ortholog_tables/ortholog_table_*.fst)}
 \item{human_symbols}{data.table(hgene, symbol) of human genes (symbols in the table are mapped to ids)}
 }
 \value{
-data.table(hgene, gene, type, identity, score, hc)
+data.table(hgene, gene, type, identity, score, hc, tier); tier from the table's tier column, else
+ortholog_tier(type, high_confidence)
 }
 \description{
 Human ortholog pairs of one species from the ortholog table

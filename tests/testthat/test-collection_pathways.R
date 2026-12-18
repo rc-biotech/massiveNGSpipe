@@ -92,6 +92,35 @@ test_that("non-human species: orthologs by best human partner, family rule keeps
   expect_lt(res$coupling[module == "A", p_emp], 0.01)
 })
 
+test_that("ortholog evidence tiers and the family rule: new low-confidence tiers stay out by default (w250)", {
+  ty <- c("ortholog_one2one", "rbh", "ortholog_one2many", "ortholog_many2many", "ortholog_one2one", "rbh",
+          "rbh_domain", "paralog_inparalog", "besthit_oneway", "something_else")
+  hc <- c(1L, 1L, 1L, 1L, 0L, 0L, 0L, 0L, 0L, 0L)
+  expect_identical(ortholog_tier(ty, hc), c(1L, 1L, 2L, 2L, 3L, 3L, 4L, 5L, 6L, NA))
+  orth <- data.table::data.table(organism_1 = "Homo sapiens", gene_1 = sprintf("ENSG%011d", 1:6),
+                                 organism_2 = "Fakeus organismus", gene_2 = paste0("Y", 1:6),
+                                 type = c("ortholog_one2one", "rbh", "ortholog_many2many", "rbh_domain", "paralog_inparalog", "besthit_oneway"),
+                                 identity_1 = c(80, 15, 25, 80, 80, 80), identity_2 = c(80, 15, 25, 80, 80, 80),
+                                 score = 1, high_confidence = c(1L, 1L, 0L, 0L, 0L, 0L))
+  hs <- data.table::data.table(hgene = sprintf("ENSG%011d", 1:6), symbol = paste0("SYM", 1:6))
+  o <- pathway_human_orthologs(orth, "Fakeus organismus", hs)       # table without a tier column: derived
+  expect_identical(o[order(gene), tier], c(1L, 1L, 3L, 4L, 5L, 6L))
+  P <- pathway_params()
+  expect_identical(P$family_max_tier, 3L)
+  expect_identical(sort(pathway_ortholog_filter(o, P)$gene), c("Y1", "Y2", "Y3"))      # hc, or >= 20 % identity, tier <= 3
+  expect_identical(sort(pathway_ortholog_filter(o, modifyList(P, list(family_max_tier = 5L)))$gene), paste0("Y", 1:5))
+  expect_identical(sort(pathway_ortholog_filter(o, modifyList(P, list(family_max_tier = 6L)))$gene), paste0("Y", 1:6))
+  # on a table with only the pre-2026-12-18 edge types the default rule equals the old one (hc == 1 | identity >= 20)
+  old <- o[tier <= 3L]
+  expect_identical(pathway_ortholog_filter(old, P), old[hc == 1L | identity >= P$min_identity_family])
+  # a tier column in the table wins over the derived one
+  orth2 <- data.table::copy(orth)[, tier := c(1L, 1L, 3L, 3L, 3L, 9L)]
+  expect_identical(sort(pathway_ortholog_filter(pathway_human_orthologs(orth2, "Fakeus organismus", hs), P)$gene), paste0("Y", 1:5))
+  # params without family_max_tier (older option lists): default 3
+  P0 <- P; P0$family_max_tier <- NULL
+  expect_identical(sort(pathway_ortholog_filter(o, P0)$gene), c("Y1", "Y2", "Y3"))
+})
+
 test_that("the collection product builds all outputs and the atlas classifies states", {
   x <- pathway_toy()
   root <- withr::local_tempdir()

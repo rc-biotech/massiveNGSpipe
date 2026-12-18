@@ -44,6 +44,9 @@ pathway_modules_human <- function(file = system.file("extdata", "pathway_modules
 #' Parameters of the pathway scores (Fig. 6 code v8)
 #'
 #' Override single values with options(massiveNGSpipe.pathway_params = list(...)).
+#' family_max_tier: highest ortholog evidence tier (ortholog_tier()) the "family" rule admits; 3 (default) =
+#' curated orthologs and strict reciprocal best hits only, the edge types of the ortholog table before 2026-12-18,
+#' so the scores stay as before; 5 adds rbh_domain and paralog_inparalog edges, 6 also besthit_oneway (w250).
 #' @return named list
 #' @export
 pathway_params <- function() {
@@ -51,7 +54,7 @@ pathway_params <- function() {
             expr_cpm = 5, expr_frac = 0.25, min_cov = 1 / 3, min_genes = 5L, min_genes_prok_rp = 10L,
             n_null = 1000L, n_null_keep = 20L, n_dec = 10L, study_cap = 50L,
             drop_inhibitor = "harr|ltm|lactim|retapamulin|onc112|apidaecin|puro", seed = 20261208L,
-            axis = "decile", orth_rule = "family", min_identity_family = 20, libtypes = "RFP",
+            axis = "decile", orth_rule = "family", min_identity_family = 20, family_max_tier = 3L, libtypes = "RFP",
             min_libs_per_study_coupling = 6L, code_version = "v8")
   over <- getOption("massiveNGSpipe.pathway_params")
   if (length(over)) p[names(over)] <- over
@@ -86,19 +89,58 @@ pathway_proj_out <- function(z, Q) {
 #'   high_confidence (processed_data/ortholog_tables/ortholog_table_*.fst)
 #' @param organism scientific name of the species
 #' @param human_symbols data.table(hgene, symbol) of human genes (symbols in the table are mapped to ids)
-#' @return data.table(hgene, gene, type, identity, score, hc)
+#' @return data.table(hgene, gene, type, identity, score, hc, tier); tier from the table's tier column, else
+#'   ortholog_tier(type, high_confidence)
 #' @export
 pathway_human_orthologs <- function(orth, organism, human_symbols) {
   orth <- data.table::as.data.table(orth)
+  tiers <- if ("tier" %in% names(orth)) as.integer(orth$tier) else ortholog_tier(orth$type, orth$high_confidence)
   sp <- tolower(organism); sp0 <- sub(" zm4$", "", sp)
-  a <- orth[organism_1 == "Homo sapiens" & (tolower(organism_2) == sp | sub(" zm4$", "", tolower(organism_2)) == sp0),
-            .(hgene = gene_1, gene = gene_2, type, identity = pmin(identity_1, identity_2, na.rm = TRUE), score, hc = high_confidence)]
-  b <- orth[organism_2 == "Homo sapiens" & organism_1 != "Homo sapiens" &
-              (tolower(organism_1) == sp | sub(" zm4$", "", tolower(organism_1)) == sp0),
-            .(hgene = gene_2, gene = gene_1, type, identity = pmin(identity_1, identity_2, na.rm = TRUE), score, hc = high_confidence)]
+  ia <- which(orth$organism_1 == "Homo sapiens" & (tolower(orth$organism_2) == sp | sub(" zm4$", "", tolower(orth$organism_2)) == sp0))
+  ib <- which(orth$organism_2 == "Homo sapiens" & orth$organism_1 != "Homo sapiens" &
+                (tolower(orth$organism_1) == sp | sub(" zm4$", "", tolower(orth$organism_1)) == sp0))
+  a <- orth[ia, .(hgene = gene_1, gene = gene_2, type, identity = pmin(identity_1, identity_2, na.rm = TRUE), score, hc = high_confidence)]
+  b <- orth[ib, .(hgene = gene_2, gene = gene_1, type, identity = pmin(identity_1, identity_2, na.rm = TRUE), score, hc = high_confidence)]
+  a[, tier := tiers[ia]]; b[, tier := tiers[ib]]
   o <- data.table::rbindlist(list(a, b))
   o[!grepl("^ENSG", hgene), hgene := human_symbols$hgene[match(hgene, human_symbols$symbol)]]
   o[!is.na(hgene)]
+}
+
+#' Evidence tier of ortholog table edges (1 = best)
+#'
+#' The ordered confidence of an edge of the ortholog table (processed_data/ortholog_tables, column tier since
+#' 2026-12-18): 1 high-confidence one-to-one (Compara / Ensembl Genomes one2one or DIAMOND reciprocal best hit,
+#' high_confidence 1); 2 high-confidence one-to-many / many-to-many; 3 the same edge types with
+#' high_confidence 0; 4 rbh_domain (reciprocal best hit with partial coverage); 5 paralog_inparalog (co-ortholog of
+#' a lineage-specific duplication); 6 besthit_oneway (one-way best hit). NA for unknown types.
+#' @param type character, column type of the table
+#' @param high_confidence integer / logical, column high_confidence
+#' @return integer vector
+#' @export
+ortholog_tier <- function(type, high_confidence) {
+  one <- c("ortholog_one2one", "rbh"); many <- c("ortholog_one2many", "ortholog_many2many")
+  hc <- !is.na(high_confidence) & as.integer(high_confidence) == 1L
+  data.table::fcase(hc & type %in% one, 1L, hc & type %in% many, 2L, type %in% c(one, many), 3L,
+                    type == "rbh_domain", 4L, type == "paralog_inparalog", 5L, type == "besthit_oneway", 6L,
+                    default = NA_integer_)
+}
+
+#' Ortholog pairs the pathway rule admits
+#'
+#' "family" (default): evidence tier <= family_max_tier (default 3: curated orthologs and strict reciprocal best
+#' hits) and high-confidence or >= min_identity_family percent identity; "any": all pairs; else high-confidence
+#' (prokaryotes: or reciprocal best hit).
+#' @param o pathway_human_orthologs() output (a tier column is derived from type / hc when missing)
+#' @param P pathway_params()
+#' @param prokaryote logical
+#' @return the admitted rows of o
+#' @noRd
+pathway_ortholog_filter <- function(o, P, prokaryote = FALSE) {
+  if (!"tier" %in% names(o)) o <- data.table::copy(o)[, tier := ortholog_tier(type, hc)]
+  max_tier <- P$family_max_tier %||% 3L
+  if (P$orth_rule == "any") o else if (P$orth_rule == "family") o[!is.na(tier) & tier <= max_tier & (hc == 1L | identity >= P$min_identity_family)] else
+    if (prokaryote) o[hc == 1L | type == "rbh"] else o[hc == 1L]
 }
 
 #' Pathway module scores and coupling of one collection
@@ -170,13 +212,12 @@ pathway_collection_compute <- function(counts, genes, runs, organism, orthologs 
     by_gene <- sum(o$gene %in% ge$gene); by_sym <- sum(o$gene %in% ge$symbol)
     if (by_sym > by_gene) o[, gene := ge$gene[match(gene, ge$symbol)]]
     o <- o[gene %in% ge$gene]
-    o <- if (P$orth_rule == "any") o else if (P$orth_rule == "family") o[hc == 1L | identity >= P$min_identity_family] else
-      if (prokaryote) o[hc == 1L | type == "rbh"] else o[hc == 1L]
+    o <- pathway_ortholog_filter(o, P, prokaryote)
     data.table::setorder(o, -hc, -identity, -score, na.last = TRUE)
     o <- o[!duplicated(gene)]                                   # a species gene belongs to one human gene (best pair)
   }
   filt[, `:=`(ortholog_pairs = nrow(o), ortholog_rule = if (human) "self" else if (P$orth_rule == "family")
-    paste0("all pairs >= ", P$min_identity_family, "% identity, best human partner, most expressed paralog per human gene") else
+    paste0("evidence tier <= ", P$family_max_tier %||% 3L, ", high-confidence or >= ", P$min_identity_family, "% identity, best human partner, most expressed paralog per human gene") else
       if (P$orth_rule == "any") "all pairs" else if (prokaryote) "high-confidence or reciprocal best hit" else "high-confidence")]
   one2one <- o[, if (.N == 1L) .SD, by = hgene]
   collapse_family <- function(om) {

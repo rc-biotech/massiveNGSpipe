@@ -11,4 +11,7 @@ named list
 }
 \description{
 Override single values with options(massiveNGSpipe.pathway_params = list(...)).
+family_max_tier: highest ortholog evidence tier (ortholog_tier()) the "family" rule admits; 3 (default) =
+curated orthologs and strict reciprocal best hits only, the edge types of the ortholog table before 2026-12-18,
+so the scores stay as before; 5 adds rbh_domain and paralog_inparalog edges, 6 also besthit_oneway (w250).
 }
