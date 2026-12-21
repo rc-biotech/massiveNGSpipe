@@ -19,5 +19,7 @@ path of a local file with the record, or NULL when it could not be fetched
 \description{
 With \code{agent$cache$helper} (e.g. a site-wide cache script called as \code{<helper> get <kind> <id>} that prints
 the file path) the helper does the request, so rate limits and the cache are shared with other users of that
-helper. Without one, a built-in fetcher is used, spaced to 3 NCBI requests per second through a lock file.
+helper. Without one, a built-in fetcher is used, spaced to 3 NCBI requests per second (10 for E-utilities with an API
+key) through a lock file. E-utilities requests name the tool, contact e-mail and key as in ORFik (environment
+variables \code{ENTREZ_EMAIL} and \code{ENTREZ_KEY} or \code{NCBI_API_KEY}, all optional).
 }

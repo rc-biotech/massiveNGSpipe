@@ -36,7 +36,7 @@ Where massiveNGSpipe looks, first hit wins:
 | `limits.max_cost_usd_per_study`, `max_cost_usd_per_session` | cost caps (claude reports cost; codex and gemini do not, there only `timeout_sec` and `max_studies_per_session` limit a session) | 0.5, 10 |
 | `limits.max_studies_per_session`, `max_parallel` | session size | 50, 2 |
 | `cache.dir` | study cache; `pipeline_config(study_store =)` wins for online projects | `<project>/agent/study_cache` |
-| `cache.helper` | external fetch command called as `<helper> get <kind> <id>`, printing a file path; without it a built-in fetcher is used (3 NCBI requests per second) | none |
+| `cache.helper` | external fetch command called as `<helper> get <kind> <id>`, printing a file path; without it a built-in fetcher is used (3 NCBI requests per second; set the environment variables `ENTREZ_EMAIL` (contact for NCBI) and `ENTREZ_KEY` or `NCBI_API_KEY` (10 per second) if you have them) | none |
 | `cache.max_age_days`, `max_mb_per_study` | refetch age of GEO records, size cap | 90, 20 |
 | `skills` | `package:metadata-curation` or a folder with `SKILL.md` | packaged skill |
 | `extensions` | folders with your own rules, see 4 | none |
