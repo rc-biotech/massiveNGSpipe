@@ -99,7 +99,8 @@ custom_reference_fetch <- function(source, dest) {
     stopifnot(file.copy(source, tmp, overwrite = TRUE))
   }
   if (gz) {
-    R.utils::gunzip(tmp, paste0(dest, ".part2"), remove = TRUE)
+    # overwrite: a .part2 left by an interrupted earlier call made every retry stop with "File already exists"
+    R.utils::gunzip(tmp, paste0(dest, ".part2"), remove = TRUE, overwrite = TRUE)
     stopifnot(file.rename(paste0(dest, ".part2"), dest))
   } else stopifnot(file.rename(tmp, dest))
   dest

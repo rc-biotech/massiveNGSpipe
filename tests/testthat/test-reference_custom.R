@@ -35,3 +35,13 @@ test_that("add_custom_genome defaults to the assembly pinned for the organism", 
   expect_identical(eval(formals(add_custom_genome)$accession, list(organism = "Klebsiella michiganensis"),
                         asNamespace("massiveNGSpipe")), "GCF_002090195.1")
 })
+
+test_that("custom_reference_fetch recovers from a partial decompression left by an interrupted call", {
+  d <- withr::local_tempdir()
+  src <- file.path(d, "g.fa.gz"); con <- gzfile(src, "w"); writeLines(c(">c", "ACGT"), con); close(con)
+  dest <- file.path(d, "out", "g.fa"); dir.create(dirname(dest))
+  writeLines("partial", paste0(dest, ".part2"))
+  expect_identical(custom_reference_fetch(src, dest), dest)
+  expect_identical(readLines(dest), c(">c", "ACGT"))
+  expect_false(file.exists(paste0(dest, ".part2")))
+})
