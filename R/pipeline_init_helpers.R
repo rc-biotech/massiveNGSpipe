@@ -383,7 +383,10 @@ get_kingdom_for_species <- function(species, db = "ensembl",
     })
 
     kingdoms <- gsub("Ensembl", "", kingdoms_temp)
-    kingdoms[species %in% c("Aedes aegypti", "Saccharomyces cerevisiae")] <- c("Vertebrates", "Fungi")
+    # by name: a positional assignment gave S. cerevisiae "Vertebrates" when it came first or alone
+    fixed <- c("Aedes aegypti" = "Vertebrates", "Saccharomyces cerevisiae" = "Fungi")
+    hit <- species %in% names(fixed)
+    kingdoms[hit] <- unname(fixed[species[hit]])
     kingdoms[kingdoms %in% "Vertebrates"] <- "v/Animalia"
     return(kingdoms)
   }
