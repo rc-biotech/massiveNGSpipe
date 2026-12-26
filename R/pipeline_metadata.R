@@ -327,9 +327,10 @@ pipeline_metadata_annotate <- function(filtered_RFP) {
   KO_hits <- grep(KO_combs, filtered_RFP$sample_title)
   filtered_RFP[KO_hits,]$CONDITION <- "KO"
   filtered_RFP[KO_hits,]$GENE <- gsub(KO_combs, "", filtered_RFP[KO_hits,]$sample_title)
-  # Exclude KO hits column
-  filtered_RFP$CONDITION[-KO_hits] <- ORFik:::findFromPath(filtered_RFP$sample_title[-KO_hits],
-                                                 ORFik:::conditionNames(), "auto")
+  # Exclude KO hits column (setdiff, not x[-KO_hits]: with no KO hit, -integer(0) selects nothing)
+  not_KO <- setdiff(seq_len(nrow(filtered_RFP)), KO_hits)
+  filtered_RFP$CONDITION[not_KO] <- ORFik:::findFromPath(filtered_RFP$sample_title[not_KO],
+                                                        ORFik:::conditionNames(), "auto")
   filtered_RFP$FRACTION <- ORFik:::findFromPath(filtered_RFP$sample_title,
                                                 ORFik:::fractionNames(), "auto")
   filtered_RFP$INHIBITOR <- ORFik:::findFromPath(filtered_RFP$sample_title,
