@@ -209,8 +209,9 @@ test_that("group tracks (several libraries): one-pass derive equals the separate
 test_that("collection without a suffix calls the RiboCrypt ortholog index hook; suffixed builds do not", {
   w <- fake_organism()
   calls <- list()
+  # explicit .package: without it testthat aborts when ORFik is also loaded with pkgload ("Multiple packages loaded")
   local_mocked_bindings(refresh_ortholog_species_index = function(organisms, config, ...) {
-    calls[[length(calls) + 1]] <<- organisms; invisible("mocked") })
+    calls[[length(calls) + 1]] <<- organisms; invisible("mocked") }, .package = "massiveNGSpipe")
   suppressMessages(pipeline_collection_org(w$config, pipelines = list(), done_experiments = w$done, path_suffix = "_hook",
                                            BPPARAM = BiocParallel::SerialParam(), count_tables = FALSE))
   expect_length(calls, 0)
