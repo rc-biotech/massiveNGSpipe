@@ -162,3 +162,18 @@ test_that("output does not depend on thread timing (detection sample in input or
   ref <- col(1, 1)
   for (k in 1:2) expect_identical(col(4, k), ref)                     # same names (seq<i>_x<count>) and order
 })
+
+test_that("a fastq whose last record has no final newline is read like fastp reads it", {
+  skip_if(Sys.which("cc") == "", "no C compiler")
+  d <- file.path(tempdir(), "tc_no_final_newline"); dir.create(d, showWarnings = FALSE)
+  rec <- c("@r1", "ACGTACGTACGTACGTACGTACGT", "+", strrep("I", 24), "@r2", "TTGTACGTACGTACGTACGTACGA", "+", strrep("I", 24))
+  with_nl <- file.path(d, "S1.fastq"); writeLines(rec, with_nl)
+  no_nl <- file.path(d, "S2.fastq"); cat(paste(rec, collapse = "\n"), file = no_nl)
+  # before: "truncated FASTQ (incomplete last record)", while fastp keeps both reads
+  a <- Biostrings::readDNAStringSet(trimcollapse_run(with_nl, file.path(d, "a"), "disable", threads = 1))
+  b <- Biostrings::readDNAStringSet(trimcollapse_run(no_nl, file.path(d, "b"), "disable", threads = 1))
+  expect_equal(length(b), 2L)
+  expect_identical(as.character(b), as.character(a))
+  js <- jsonlite::fromJSON(file.path(d, "b", "trim", "report_S2.json"))
+  expect_equal(js$summary$before_filtering$total_reads, 2)
+})

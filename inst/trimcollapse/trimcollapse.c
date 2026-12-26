@@ -298,6 +298,8 @@ static void *reader(void *arg) {
     if (clen) { memcpy(buf, carry, clen); len = clen; free(carry); carry = NULL; clen = 0; }
     size_t got = src_read(&r, buf + len, BLOCK - len); len += got;
     if (!got) done = 1;
+    /* a last record without its final newline is complete (fastp reads it): end its quality line */
+    if (done && len && buf[len - 1] != '\n') buf[len++] = '\n';
     /* cut after the last complete record; count records (for -r) */
     size_t cut = 0; int lm = 0; long long rec = 0;
     for (char *q = buf, *e = buf + len; q < e; ) {
