@@ -426,3 +426,26 @@ test_that("sra_to_fastq compresses the extracted fastq at its real path (no doub
     expect_true(all(file.exists(paste0(expected, ".gz"))))
   }
 })
+
+test_that("cleanup_and_validate_fastq_download removes uncompressed copies next to the compressed download", {
+  # Bug: with compress = TRUE only *.fastq.gz reached validate_fastq_download(), so a stray uncompressed copy was left
+  # and run_files_organizer() then failed at trim ("File format could not be detected").
+  for (paired in c(FALSE, TRUE)) {
+    d <- withr::local_tempdir()
+    bases <- if (paired) c("SRR001_1", "SRR001_2") else "SRR001"
+    file.create(file.path(d, c(paste0(bases, ".fastq.gz"), paste0(bases, ".fastq"), "SRR0011.fastq")))
+    res <- suppressWarnings(cleanup_and_validate_fastq_download("SRR001", d, paired, compress = TRUE))
+    expect_setequal(res, paste0(bases, ".fastq.gz"))
+    expect_setequal(list.files(d), c(paste0(bases, ".fastq.gz"), "SRR0011.fastq"))
+    runs <- data.table::data.table(Run = "SRR001", LibraryLayout = if (paired) "PAIRED" else "SINGLE")
+    expect_length(unlist(suppressWarnings(run_files_organizer(runs, d))), length(bases))
+  }
+  # 'lite file' detection still sees only the compressed files
+  d <- withr::local_tempdir(); file.create(file.path(d, c("SRR001.fastq.gz", "SRR001_1.fastq.gz", "SRR001.fastq")))
+  expect_identical(suppressWarnings(suppressMessages(cleanup_and_validate_fastq_download("SRR001", d, FALSE, TRUE))), "SRR001.fastq.gz")
+  expect_identical(list.files(d), "SRR001.fastq.gz")
+  # a lone uncompressed file (no compressed counterpart) is not deleted
+  d <- withr::local_tempdir(); file.create(file.path(d, "SRR001.fastq"))
+  expect_error(cleanup_and_validate_fastq_download("SRR001", d, FALSE, compress = TRUE), "no file with valid suffix")
+  expect_true(file.exists(file.path(d, "SRR001.fastq")))
+})

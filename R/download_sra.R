@@ -382,6 +382,12 @@ cleanup_and_validate_fastq_download <- function(accession, outdir, PAIRED_END,
   if (length(filenames) == 0) stop("There are no files with pattern ", accession, "in directory: ",
                                    outdir)
   suffix_regex <- paste0("\\", suffix, compression_format_regex)
+  # An uncompressed copy next to its compressed file (e.g. left by a failed .sra route before the EBI fallback) must
+  # reach validate_fastq_download(), which deletes it: left on disk it made run_files_organizer() fail at trim.
+  stale_plain <- if (compress) {
+    plain <- grep(paste0("\\", suffix, "$"), filenames, value = TRUE)
+    plain[paste0(plain, compression_format) %in% filenames]
+  }
   filenames <- grep(suffix_regex, filenames, value = TRUE)
   if (length(filenames) == 0) stop("Accession found, but no file with valid suffix: ", suffix_regex,
                                    "Found accession files: ", paste(filenames_all, collapse = ", "))
@@ -395,6 +401,7 @@ cleanup_and_validate_fastq_download <- function(accession, outdir, PAIRED_END,
     filenames <- filenames[grep(lite_file_regex, filenames, invert = TRUE)]
     stopifnot(length(filenames) == 1)
   }
+  filenames <- c(filenames, stale_plain[paste0(stale_plain, compression_format) %in% filenames])
   return(validate_fastq_download(filenames, accession, PAIRED_END, compress,
                                  outdir))
 }
