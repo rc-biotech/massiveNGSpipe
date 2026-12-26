@@ -688,11 +688,11 @@ fill_with_random <- function(config, table_in = fread(config$temp_metadata), lib
   message("Sample that will be auto-named: ", non_unique)
 
   if (non_unique > 0)
-    suppressWarnings(table[LIBRARYTYPE %in% libtypes_keep & CHECKED == "auto" & not_unique & (is.na(FRACTION) || FRACTION == ""), FRACTION := paste0("auto_", seq(.N) + start_auto_at_frac)])
+    suppressWarnings(table[LIBRARYTYPE %in% libtypes_keep & CHECKED == "auto" & not_unique & (is.na(FRACTION) | FRACTION == ""), FRACTION := paste0("auto_", seq(.N) + start_auto_at_frac)])
   table <- metadata_is_valid(table)
   non_unique <- nrow(table[KEEP == TRUE & not_unique,]); non_unique
   if (non_unique > 0)
-    suppressWarnings(table[LIBRARYTYPE %in% libtypes_keep & CHECKED == "auto" & not_unique & (is.na(TIMEPOINT) || TIMEPOINT == ""), TIMEPOINT := paste0("auto_", seq(.N) + start_auto_at_time)])
+    suppressWarnings(table[LIBRARYTYPE %in% libtypes_keep & CHECKED == "auto" & not_unique & (is.na(TIMEPOINT) | TIMEPOINT == ""), TIMEPOINT := paste0("auto_", seq(.N) + start_auto_at_time)])
 
   table <- metadata_is_valid(table)
   non_unique <- nrow(table[KEEP == TRUE & not_unique,]); non_unique
