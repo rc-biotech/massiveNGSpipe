@@ -126,3 +126,26 @@ test_that("shift_table_names_to_files() matches whole Run ids, not substrings", 
                                               c("/n/R1.ofst", "/n/R2.ofst"), c("R1", "R2")),
                    c("/n/R1.ofst", "/n/R2.ofst", "/o/Z.ofst"))
 })
+
+# Real names: shifting_table.rds of the local study autophagy-saccharomyces_cerevisiae (read-only, 2026-12-26)
+local_runs <- function() c("0min_1", "0min_2", "12hr_1", "12hr_2", "15min_1", "15min_2", "24hr_1", "24hr_2", "2hr_1", "2hr_2", "30min_1", "30min_2", "3hr_1", "3hr_2", "4hr_1", "4hr_2", "5min_1", "5min_2", "60min_1", "60min_2", "8hr_1", "8hr_2", "Control_1", "Control_2", "R_2hr_1", "R_2hr_2", "R_30min_1", "R_30min_2", "R_4hr_1", "R_4hr_2", "R_6hr_1", "R_6hr_2", "R_7hr_1", "R_7hr_2", "TRF4_KO_1", "TRF4_KO_2")
+local_table_names <- function(root = "/x/aligned") file.path(root, "ofst", paste0("collapsed_", local_runs(), "_Aligned.sortedByCoord.out.ofst"))
+
+test_that("shift_table_run_hits(): local-study names (collapsed_<Run>_Aligned...) and SRR prefixes resolve to whole Runs", {
+  nm <- local_table_names()
+  expect_identical(unname(shift_table_run_hits(nm, local_runs())), seq_along(nm))
+  # 0min_1 is inside 30min_1/60min_1, 2hr_1 inside R_2hr_1: each still gets only its own entry
+  expect_identical(basename(nm[shift_table_run_hits(nm, c("0min_1", "2hr_1"))]),
+                   c("collapsed_0min_1_Aligned.sortedByCoord.out.ofst", "collapsed_2hr_1_Aligned.sortedByCoord.out.ofst"))
+  srr <- c("/o/SRR9999990.ofst", "/o/SRR999999.ofst", "/o/collapsed_trimmed_SRR1999999.ofst")
+  expect_identical(unname(shift_table_run_hits(srr, c("SRR999999", "SRR9999990", "SRR1999999", "SRR99"))), c(2L, 1L, 3L, NA))
+  # token fallback: Run id surrounded by _ . - / ; ambiguous token matches give NA
+  expect_identical(unname(shift_table_run_hits(c("/o/RFP_x_R2.ofst", "/o/a-R3-b.ofst", "/o/R3_x.ofst"), c("R2", "R3"))), c(1L, NA))
+})
+
+test_that("shift_table_names_to_files(): renames local-study names, warns for unmatched Runs", {
+  nm <- rev(local_table_names("/old/aligned")); files <- local_table_names("/new/aligned")
+  expect_identical(shift_table_names_to_files(nm, files, local_runs()), rev(files))
+  expect_warning(out <- shift_table_names_to_files(nm, c(files, "/new/ofst/ZZ_9.ofst"), c(local_runs(), "ZZ_9")), "ZZ_9")
+  expect_identical(out, rev(files))
+})

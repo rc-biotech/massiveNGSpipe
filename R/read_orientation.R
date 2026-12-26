@@ -131,7 +131,7 @@ set_read_orientation <- function(exp, runs, reverse, config, source, note = "") 
 
 #' Drop the P-shift offsets of runs from every shifting_table.rds below a library folder (backup first)
 #'
-#' Entries are matched by whole Run id of the ofst file stem (\code{output_run_id()}): a substring match dropped the
+#' Entries are matched per Run with \code{shift_table_run_hits()} (whole Run id, token boundaries): a substring match dropped the
 #' offsets of siblings whose Run id contains the Run id (SRR999999 also dropped SRR9999990), so their reviewed offsets
 #' were lost and they were re-detected.
 #' @param lib_folder the experiment's library folder (\code{libFolder(df)})
@@ -139,15 +139,22 @@ set_read_orientation <- function(exp, runs, reverse, config, source, note = "") 
 #' @return invisible character, the shift tables that were changed
 #' @noRd
 drop_run_shift_offsets <- function(lib_folder, runs) {
-  changed <- character()
+  changed <- character(); matched <- character()
+  runs <- as.character(runs)
   for (sh in list.files(lib_folder, "^shifting_table\\.rds$", recursive = TRUE, full.names = TRUE)) {
     tab <- readRDS(sh)
-    drop <- output_run_id(tools::file_path_sans_ext(basename(names(tab))), runs) %in% runs
+    hits <- shift_table_run_hits(names(tab), runs)
+    matched <- union(matched, runs[!is.na(hits)])
+    drop <- seq_along(tab) %in% hits
     if (any(drop)) {
       file.copy(sh, paste0(sh, ".bak_orientation_", format(Sys.time(), "%Y%m%d_%H%M%S")))
       saveRDS(tab[!drop], sh); changed <- c(changed, sh)
     }
   }
+  unmatched <- setdiff(runs, matched)
+  if (length(unmatched)) warning("drop_run_shift_offsets(): no unique shift-table entry for Run(s) ",
+                                 paste(unmatched, collapse = ", "), " under ", lib_folder,
+                                 "; their offsets (if any) were not dropped", call. = FALSE)
   invisible(changed)
 }
 

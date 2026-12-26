@@ -111,17 +111,40 @@ shifts_load_safe <- function(df, reuse_shifts_if_existing) {
 shift_table_names_to_files <- function(table_names, files, runs) {
   stopifnot(length(files) == length(runs))
   runs <- as.character(runs)
-  stems <- output_run_id(tools::file_path_sans_ext(basename(table_names)), runs)
-  hits <- vapply(runs, function(x) {
-    h <- which(stems == x)
-    if (!length(h)) h <- grep(x, basename(table_names), fixed = TRUE)
-    if (length(h) == 1L) h else NA_integer_
-  }, integer(1))
+  hits <- shift_table_run_hits(table_names, runs)
+  if (anyNA(hits)) warning("Shift table: no unique entry for Run(s) ", paste(runs[is.na(hits)], collapse = ", "),
+                           "; their entries keep the old names", call. = FALSE)
   if (anyDuplicated(hits[!is.na(hits)])) stop("Shift table entries match several Runs: ",
                                               paste(runs[duplicated(hits) & !is.na(hits)], collapse = ", "))
   out <- table_names
   out[hits[!is.na(hits)]] <- files[!is.na(hits)]
   out
+}
+
+#' Which shift-table entry belongs to each Run
+#'
+#' Shared by \code{shift_table_names_to_files()} and \code{drop_run_shift_offsets()}. Entry names are ofst paths whose
+#' file stem is \code{<Run>} (online studies), or carries pipeline prefixes / STAR suffixes, e.g. local studies:
+#' \code{collapsed_0min_1_Aligned.sortedByCoord.out.ofst} for Run \code{0min_1}. Per Run: (1) the entry whose stem,
+#' without the \code{_Aligned.sortedByCoord.out} suffix and the pipeline prefixes / mate suffixes of
+#' \code{output_run_id()}, is the Run id; else (2) the single entry whose file name contains the Run id as a whole token
+#' (start/end of the name or one of \code{_ . - /} on both sides). So SRR999999 never matches SRR9999990, 0min_1 never
+#' matches 30min_1, and 2hr_1 resolves to collapsed_2hr_1 (step 1) although collapsed_R_2hr_1 contains it as a token.
+#' @param table_names character, names of a shift table (ofst paths)
+#' @param runs character, Run ids
+#' @return integer, one table index per Run (named by Run), NA when no entry or several entries match
+#' @noRd
+shift_table_run_hits <- function(table_names, runs) {
+  runs <- as.character(runs)
+  base <- basename(as.character(table_names))
+  stems <- sub("_Aligned\\.sortedByCoord\\.out$", "", tools::file_path_sans_ext(base))
+  stems <- output_run_id(stems, runs)
+  esc <- function(x) gsub("([][{}()+*^$|\\\\?.])", "\\\\\\1", x)
+  vapply(runs, function(x) {
+    h <- which(stems == x)
+    if (!length(h)) h <- grep(paste0("(^|[-_./])", esc(x), "([-_./]|$)"), base)
+    if (length(h) == 1L) h else NA_integer_
+  }, integer(1))
 }
 
 fft_strength_files <- function(df) {
