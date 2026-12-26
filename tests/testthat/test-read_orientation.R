@@ -91,3 +91,15 @@ test_that("drop_run_shift_offsets(): local-study names drop exactly the marked R
   expect_warning(drop_run_shift_offsets(lib, c("0min_2", "NOPE_1")), "NOPE_1")
   expect_false("collapsed_0min_2_Aligned.sortedByCoord.out.ofst" %in% basename(names(readRDS(changed))))
 })
+
+test_that("drop_run_shift_offsets(): a Run with several keys (.ofst and .bam) loses all of them", {
+  lib <- tempfile("lib"); dir.create(file.path(lib, "pshifted"), recursive = TRUE)
+  off <- data.frame(fraction = 28L, offsets_start = -12L)
+  keys <- c(file.path(lib, "ofst", c("SRR1.ofst", "SRR2.ofst")), file.path(lib, "bam", "SRR1.bam"))
+  saveRDS(setNames(rep(list(off), 3), keys), file.path(lib, "pshifted", "shifting_table.rds"))
+  expect_identical(unname(shift_table_run_hits(keys, "SRR1")), NA_integer_)
+  expect_identical(unname(shift_table_run_entries(keys, "SRR1")[[1]]), c(1L, 3L))
+  changed <- drop_run_shift_offsets(lib, "SRR1")
+  expect_length(changed, 1)
+  expect_identical(basename(names(readRDS(changed))), "SRR2.ofst")
+})

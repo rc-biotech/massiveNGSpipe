@@ -135,16 +135,33 @@ shift_table_names_to_files <- function(table_names, files, runs) {
 #' @return integer, one table index per Run (named by Run), NA when no entry or several entries match
 #' @noRd
 shift_table_run_hits <- function(table_names, runs) {
+  vapply(shift_table_run_entries(table_names, runs), function(h) if (length(h) == 1L) h else NA_integer_,
+         integer(1))
+}
+
+#' All shift-table entries of each Run (same matching rules as \code{shift_table_run_hits()})
+#'
+#' Exact stem matches are all returned (a table can hold several keys of one Run, e.g. its .ofst and .bam paths);
+#' a token match is returned only when it is the single one.
+#' @inheritParams shift_table_run_hits
+#' @return list of integer vectors (named by Run), integer(0) when no entry matches
+#' @noRd
+shift_table_run_entries <- function(table_names, runs) {
   runs <- as.character(runs)
   base <- basename(as.character(table_names))
   stems <- sub("_Aligned\\.sortedByCoord\\.out$", "", tools::file_path_sans_ext(base))
   stems <- output_run_id(stems, runs)
   esc <- function(x) gsub("([][{}()+*^$|\\\\?.])", "\\\\\\1", x)
-  vapply(runs, function(x) {
+  out <- lapply(runs, function(x) {
     h <- which(stems == x)
-    if (!length(h)) h <- grep(paste0("(^|[-_./])", esc(x), "([-_./]|$)"), base)
-    if (length(h) == 1L) h else NA_integer_
-  }, integer(1))
+    if (!length(h)) {
+      h <- grep(paste0("(^|[-_./])", esc(x), "([-_./]|$)"), base)
+      if (length(h) != 1L) h <- integer(0)
+    }
+    h
+  })
+  names(out) <- runs
+  out
 }
 
 fft_strength_files <- function(df) {

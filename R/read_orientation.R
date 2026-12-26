@@ -143,9 +143,10 @@ drop_run_shift_offsets <- function(lib_folder, runs) {
   runs <- as.character(runs)
   for (sh in list.files(lib_folder, "^shifting_table\\.rds$", recursive = TRUE, full.names = TRUE)) {
     tab <- readRDS(sh)
-    hits <- shift_table_run_hits(names(tab), runs)
-    matched <- union(matched, runs[!is.na(hits)])
-    drop <- seq_along(tab) %in% hits
+    # all entries of a Run (a table can hold its .ofst and .bam keys), not only a unique one
+    hits <- shift_table_run_entries(names(tab), runs)
+    matched <- union(matched, runs[lengths(hits) > 0])
+    drop <- seq_along(tab) %in% unlist(hits)
     if (any(drop)) {
       file.copy(sh, paste0(sh, ".bak_orientation_", format(Sys.time(), "%Y%m%d_%H%M%S")))
       saveRDS(tab[!drop], sh); changed <- c(changed, sh)
