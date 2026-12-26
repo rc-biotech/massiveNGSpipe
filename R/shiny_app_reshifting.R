@@ -208,9 +208,9 @@ reshift_app_exp_names <- function(config, pipelines = pipeline_init_all(config, 
                                                                         verbose_load_annotation = FALSE, show_status_per_exp = FALSE),
                                   species_subset = NULL, study_subset = NULL) {
   if (!is.null(study_subset)) {
-    if (all(study_subset) %in% names(pipelines)) stop("When study subset is not NULL,
+    if (!all(study_subset %in% names(pipelines))) stop("When study subset is not NULL,
                                                       it must be a subset of the names of 'pipelines'")
-    pipelines <- pipelines[subset]
+    pipelines <- pipelines[study_subset]
   }
   vec <- progress_report(pipelines, config, return_progress_vector = TRUE,
                          named_progress_vector = TRUE, show_status_per_exp = FALSE)
