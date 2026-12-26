@@ -51,7 +51,8 @@
 #' \code{system.file("agent", "README.md", package = "massiveNGSpipe")}). Apply accepted fixes with
 #' \code{\link{sheet_apply_fixes}} before or during the validation loop.
 #' @param agent_mode "fill" (default: the labels are the automatic draft) or "review" (labels are already curated)
-#' @return logical, TRUE if you had unique rows per accession per organism
+#' @return logical, TRUE if you had unique rows per accession per organism (the last validation result;
+#' with validate_correctness = FALSE: the value of fix_loop)
 #' @import googlesheets4 data.table ORFik BiocParallel fs stringr DataEditR
 #' @importFrom googledrive drive_download
 #' @export
@@ -101,18 +102,18 @@ curate_metadata <- function(accessions, config, organisms = "all",
               "nothing applied. Review ", file.path(res$dir, "fixes.csv"), " (report.md), then sheet_apply_fixes()")
     }
   }
-  curation_loop_until_valid(fix_loop, validate_correctness, config,
-                            google_url, accessions, only_curated,
-                            libtypes, update_google_sheet)
-
-  return(fix_loop)
+  valid <- curation_loop_until_valid(fix_loop, validate_correctness, config,
+                                     google_url, accessions, only_curated,
+                                     libtypes, update_google_sheet)
+  # without validation the old return value (fix_loop) is kept
+  return(if (validate_correctness) valid else fix_loop)
 }
 
 curation_loop_until_valid <- function(fix_loop, validate_correctness, config,
                                       google_url, accessions, only_curated,
                                       libtypes, update_google_sheet) {
   # Step6: Now, Check if it is valid (if not repeat step with new csv)
-
+  finished <- FALSE
   while(validate_correctness) {
     if (fix_loop) readline(prompt = "You think metadata is ready?\n Press enter when ready: ")
     if (!is.null(google_url)) {
@@ -127,6 +128,7 @@ curation_loop_until_valid <- function(fix_loop, validate_correctness, config,
     } else message("Updated your local csv metadata file")
     if (finished | !fix_loop) break
   }
+  isTRUE(finished)
 }
 
 #' Download all metadata for all accessions

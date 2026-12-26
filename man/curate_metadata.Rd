@@ -96,7 +96,8 @@ Needs an agent config file (see \code{\link{agent_is_found_and_useable}}, which 
 \item{agent_mode}{"fill" (default: the labels are the automatic draft) or "review" (labels are already curated)}
 }
 \value{
-logical, TRUE if you had unique rows per accession per organism
+logical, TRUE if you had unique rows per accession per organism (the last validation result;
+with validate_correctness = FALSE: the value of fix_loop)
 }
 \description{
 Runs an interactive while loop until your metadata is curated and have this property:
