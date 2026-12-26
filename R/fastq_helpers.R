@@ -1977,7 +1977,7 @@ find_adapter_start_pos <- function(reads, adapter, max.mismatch = 2, fixed = TRU
 #' @noRd
 adapter_scan_reads <- function(file, n = 2e5, min_frac = 0.05, min_frac_poly = 0.3) {
   con <- if (grepl("\\.gz$", file)) gzfile(file, "r") else file(file, "r"); on.exit(close(con))
-  l <- readLines(con, n = 4 * n); s <- l[seq(2, length(l), by = 4)]
+  l <- readLines(con, n = 4 * n); s <- l[seq_along(l) %% 4L == 2L]
   if (!length(s)) return("disable")
   cand <- adapter_list()
   hit <- lapply(cand$value, function(a) regexpr(a, s, fixed = TRUE))
@@ -2045,7 +2045,7 @@ mixed_adapter_scan <- function(file, primary, n = 1e5, min_share = 0.1, max_over
   cand <- cand[!(cand$name %in% c("polyA", "polyT", "polyN")), ]
   if (length(primary) != 1L || is.na(primary) || !(primary %in% cand$value)) return(NULL)
   con <- if (grepl("\\.gz$", file)) gzfile(file, "r") else file(file, "r"); on.exit(close(con))
-  l <- readLines(con, n = 4 * n); s <- l[seq(2, length(l), by = 4)]
+  l <- readLines(con, n = 4 * n); s <- l[seq_along(l) %% 4L == 2L]
   if (length(s) < 1000L) return(NULL)
   pos <- lapply(cand$value, function(a) regexpr(a, s, fixed = TRUE))
   frac <- vapply(pos, function(h) mean(h > 0), numeric(1))
@@ -2107,7 +2107,7 @@ mixed_adapter_scan <- function(file, primary, n = 1e5, min_share = 0.1, max_over
 #' @noRd
 partial_adapter_scan <- function(file, n = 1e5, ks = 3:8, min_share = 0.05, min_enrich = 5, max_cycles = 50L) {
   con <- if (grepl("\\.gz$", file)) gzfile(file, "r") else file(file, "r"); on.exit(close(con))
-  l <- readLines(con, n = 4 * n); s <- l[seq(2, length(l), by = 4)]
+  l <- readLines(con, n = 4 * n); s <- l[seq_along(l) %% 4L == 2L]
   if (length(s) < 1000L) return(NULL)
   w <- nchar(s); cycles <- max(w)
   if (cycles > max_cycles || mean(w == cycles) < 0.5) return(NULL)

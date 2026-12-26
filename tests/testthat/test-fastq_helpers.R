@@ -450,3 +450,14 @@ test_that("umi_length_from_duplication finds a random 5' UMI and ignores ragged 
   expect_equal(as.integer(massiveNGSpipe:::umi_length_from_duplication(umi3, "3p")), 6L)
   expect_equal(as.integer(massiveNGSpipe:::umi_length_from_duplication(umi[1:100], "5p")), 0L)
 })
+
+test_that("adapter scans return their no-input value for empty or truncated fastq files", {
+  td <- tempfile("scan_"); dir.create(td)
+  f0 <- file.path(td, "empty.fastq"); file.create(f0)
+  f1 <- file.path(td, "one_line.fastq"); writeLines("@r1", f1)
+  # seq(2, length(l), by = 4) errored ("wrong sign in 'by' argument") before the empty-input guard
+  expect_identical(adapter_scan_reads(f0), "disable")
+  expect_identical(adapter_scan_reads(f1), "disable")
+  expect_null(mixed_adapter_scan(f0, "AGATCGGAAGAG"))
+  expect_null(partial_adapter_scan(f0))
+})
