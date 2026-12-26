@@ -227,3 +227,21 @@ test_that("unmocked, the collection hook finds no index in the fake world and th
                  "Ortholog species index: no index")
   expect_true(file.exists(file.path(w$exp, "all_samples-Homo_sapiens.csv")))
 })
+
+test_that("collection keeps the studies' Run ids when the file names hold no SRR/ERR/DRR id (local studies)", {
+  w <- fake_organism()
+  # local studies: Run ids that are not in the file names (the file-name search would find SRR... or nothing)
+  for (s in w$done) {
+    f <- file.path(w$exp, paste0(s, ".csv")); x <- readLines(f)
+    writeLines(sub(",\"?SRR([0-9]+)\"?$", ",LIB\\1", x), f)
+  }
+  studies <- lapply(w$done, ORFik::read.experiment, validate = FALSE, output.env = new.env())
+  expect_equal(unlist(lapply(studies, ORFik::runIDs), use.names = FALSE), paste0("LIB", c(1001, 1002, 2001, 2002)))
+  suppressMessages(pipeline_collection_org(w$config, pipelines = list(), done_experiments = w$done, path_suffix = "_runs",
+                                           BPPARAM = BiocParallel::SerialParam(), count_tables = FALSE))
+  df <- ORFik::read.experiment("all_samples-Homo_sapiens_runs", validate = FALSE, output.env = new.env())
+  expect_equal(ORFik::runIDs(df), paste0("LIB", c(1001, 1002, 2001, 2002)))
+  # studies without a Run column: the file-name search, as before
+  no_run <- df; no_run$Run <- NULL
+  expect_equal(collection_run_ids(no_run), paste0("SRR", c(1001, 1002, 2001, 2002)))
+})

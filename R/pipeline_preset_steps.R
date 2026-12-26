@@ -370,12 +370,15 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
     fraction <- paste(fraction, studies, sep = "_")
     fraction <- gsub("^_", "",fraction)
     fraction <- gsub("^NA_", "",fraction)
+    # Run ids of the studies (as the count tables' colData Run below); the file-name search (SRR/ERR/DRR) is only
+    # the fallback when a study has no Run column. Local studies have other ids (e.g. "7-RNA") and lost Run.
+    runs <- collection_run_ids(df)
     create.experiment(out_dir, exper = exp_name,
                       txdb = df@txdb, fa = df@fafile, organism = org,
                       libtype = df$libtype,
                       condition = df$condition, rep = df$rep,
                       stage = df$stage, fraction = fraction,
-                      files = df$filepath, result_folder = out_dir)
+                      files = df$filepath, result_folder = out_dir, runIDs = runs)
     message("--- Validating created collection")
     df <- read.experiment(exp_name, output.env = new.env())
     if (!isTRUE(count_tables)) {
@@ -429,6 +432,19 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
   # RiboCrypt Ortholog view index: rebuild organisms whose inputs changed (never fails this step)
   if (path_suffix == "") refresh_ortholog_species_index(done_organisms, config)
   invisible(NULL)
+}
+
+#' Run ids for a collection experiment
+#'
+#' The Run column of the rbind-ed study experiments when every row has one, else ORFik's default search for
+#' SRR/ERR/DRR ids in the file names (create.experiment's default, the previous behaviour).
+#' @param df rbind of the study experiments
+#' @return character, one per row ("" everywhere = no Run column)
+#' @noRd
+collection_run_ids <- function(df) {
+  runs <- as.character(ORFik::runIDs(df))
+  if (length(runs) == nrow(df) && !anyNA(runs) && all(nzchar(runs))) return(runs)
+  ORFik:::extract_run_id(df$filepath)
 }
 
 #' Library totals of a collection count table, keyed by Run
