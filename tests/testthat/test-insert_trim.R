@@ -292,3 +292,27 @@ test_that("a mixed layout (every read abstains) falls back to the classic trim i
   js <- jsonlite::fromJSON(file.path(trimmed, "report_SRRMX.json"))
   expect_gt(js$summary$after_filtering$total_reads, n / 4)
 })
+
+
+test_that("a directory lock without its pid file does not break the reference build or pool delivery", {
+  td <- tempfile("lockpid_"); dir.create(td)
+  lock <- file.path(td, "lock"); dir.create(lock)
+  expect_true(is.na(lock_owner_pid(lock)))                       # no pid file yet
+  file.create(file.path(lock, "pid")); expect_true(is.na(lock_owner_pid(lock)))   # empty
+  writeLines("12345", file.path(lock, "pid")); expect_identical(lock_owner_pid(lock), 12345L)
+
+  # insert_reference_build(): another process holds the lock but has not written its pid: wait, then time out (NULL),
+  # instead of failing with "cannot open the connection" (pipeline_trim() then ran with the gate silently off)
+  genome <- file.path(td, "g.fa"); writeLines(c(">c1", strrep("ACGT", 10)), genome)
+  out_dir <- file.path(td, "insref"); dir.create(file.path(out_dir, ".build_lock"), recursive = TRUE)
+  res <- NULL
+  expect_message(res <- insert_reference_build(c(genome = genome, gtf = NA), index = td, out_dir = out_dir,
+                                               star = "STAR", wait_minutes = 0.001), "timed out")
+  expect_null(res)
+
+  # demultiplex_pool_deliver(): a fresh lock without a pid is in use, with a clear message
+  pool_dir <- file.path(td, "raw", "poolX", "multiplexed"); dir.create(pool_dir, recursive = TRUE)
+  dir.create(file.path(td, "demultiplexed_pools", "poolX", ".lock"), recursive = TRUE)
+  expect_error(demultiplex_pool_deliver(pool_dir, data.table::data.table(), data.table::data.table(),
+                                        list(config = c(bam = td))), "just created")
+})

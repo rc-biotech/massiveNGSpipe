@@ -71,8 +71,11 @@ demultiplex_pool_deliver <- function(pool_dir, pools, run_map, config) {
   dir.create(staging, showWarnings = FALSE, recursive = TRUE)
   lock <- file.path(staging, ".lock")
   if (!dir.create(lock, showWarnings = FALSE)) {
-    owner <- suppressWarnings(as.integer(readLines(file.path(lock, "pid"), warn = FALSE)))
-    if (length(owner) && !is.na(owner) && dir.exists(file.path("/proc", owner))) stop("Pool ", pool, " is being demultiplexed by pid ", owner)
+    owner <- lock_owner_pid(lock)
+    if (!is.na(owner) && dir.exists(file.path("/proc", owner))) stop("Pool ", pool, " is being demultiplexed by pid ", owner)
+    # no pid file yet: the owner may be between creating the lock and writing its pid; a lock that old is abandoned
+    if (is.na(owner) && isTRUE(difftime(Sys.time(), file.info(lock)$mtime, units = "secs") < 120))
+      stop("Pool ", pool, " lock ", lock, " was just created by another process (no pid yet)")
     unlink(lock, recursive = TRUE); dir.create(lock)
   }
   writeLines(as.character(Sys.getpid()), file.path(lock, "pid"))

@@ -141,7 +141,7 @@ insert_reference_build <- function(annotation, index, out_dir = file.path(dirnam
   deadline <- Sys.time() + wait_minutes * 60
   while (!dir.create(lock, showWarnings = FALSE)) {
     if (ready_ok()) return(result())
-    pid <- suppressWarnings(as.integer(readLines(file.path(lock, "pid"), warn = FALSE)[1]))
+    pid <- lock_owner_pid(lock)   # NA while the owner has created the lock but not yet written its pid
     stale <- (length(pid) == 1L && !is.na(pid) && !pid_alive(pid)) ||
       difftime(Sys.time(), file.info(lock)$mtime, units = "hours") > 3
     if (isTRUE(stale)) { unlink(lock, recursive = TRUE); next }
@@ -200,6 +200,19 @@ insert_reference_build <- function(annotation, index, out_dir = file.path(dirnam
   jsonlite::write_json(list(genome = genome, gtf = gtf, source = group, sequences = length(all), bases = total,
                             built = format(Sys.time(), tz = "UTC", usetz = TRUE)), ready, auto_unbox = TRUE)
   result()
+}
+
+#' Pid recorded in a directory lock (\code{<lock>/pid}), NA when the file is missing, empty or unreadable
+#'
+#' The owner creates the lock directory first and writes the pid file after it, so another process can find the lock
+#' without a pid file; reading it must not fail then.
+#' @noRd
+lock_owner_pid <- function(lock) {
+  f <- file.path(lock, "pid")
+  if (!file.exists(f)) return(NA_integer_)
+  x <- tryCatch(readLines(f, n = 1L, warn = FALSE), error = function(e) character())
+  if (!length(x)) return(NA_integer_)
+  suppressWarnings(as.integer(x[1]))
 }
 
 pid_alive <- function(pid) {
