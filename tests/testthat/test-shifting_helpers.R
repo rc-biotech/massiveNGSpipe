@@ -103,3 +103,26 @@ test_that("periodicity_check_flag() records periodicity_status into qc_diagnosti
 # need ORFik::regionPerReadLength() to actually run against real
 # GAlignments/GRanges input. The fix itself is still correct by direct
 # inspection -- same one-line change, same proven mechanism.
+
+test_that("shifts_load_safe() renames a reordered table with old paths to the right libraries", {
+  # Tables merged from subset passes are not in experiment order (pshift_needed_subset()); 3-cycle permutation
+  tab <- list("/old/ofst/B.ofst" = data.frame(fraction = 28L, offsets_start = -12L),
+              "/old/ofst/C.ofst" = data.frame(fraction = 28L, offsets_start = -13L),
+              "/old/ofst/A.ofst" = data.frame(fraction = 28L, offsets_start = -11L))
+  files <- c("/new/ofst/A.ofst", "/new/ofst/B.ofst", "/new/ofst/C.ofst")
+  testthat::local_mocked_bindings(shifts_load = function(df) tab, filepath = function(df, type) files,
+                                  runIDs = function(df) c("A", "B", "C"))
+  res <- shifts_load_safe(data.frame(x = 1:3), TRUE)
+  expect_setequal(names(res), files)
+  expect_identical(vapply(res[files], function(x) x$offsets_start, integer(1)), setNames(c(-11L, -12L, -13L), files))
+})
+
+test_that("shift_table_names_to_files() matches whole Run ids, not substrings", {
+  tab <- c("/old/SRR9999990.ofst", "/old/SRR999999.ofst")
+  files <- c("/new/SRR999999.ofst", "/new/SRR9999990.ofst")
+  expect_identical(shift_table_names_to_files(tab, files, c("SRR999999", "SRR9999990")), rev(files))
+  # pipeline prefixes and odd names still resolve; an unmatched entry keeps its name
+  expect_identical(shift_table_names_to_files(c("/o/collapsed_trimmed_R1.ofst", "/o/RFP_x_R2.ofst", "/o/Z.ofst"),
+                                              c("/n/R1.ofst", "/n/R2.ofst"), c("R1", "R2")),
+                   c("/n/R1.ofst", "/n/R2.ofst", "/o/Z.ofst"))
+})

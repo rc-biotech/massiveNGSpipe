@@ -80,8 +80,7 @@ shifts_load_safe <- function(df, reuse_shifts_if_existing) {
         length_original <- length(shifts)
         rfp_files <- filepath(df, "ofst")
         if (!all(names(shifting_table) %in% rfp_files)) {
-          hits_order <- sapply(runIDs(df), function(x) grep(x, names(shifting_table)))
-          names(shifting_table) <- rfp_files[unlist(hits_order)]
+          names(shifting_table) <- shift_table_names_to_files(names(shifting_table), rfp_files, runIDs(df))
         }
         stopifnot(length(shifting_table) == length_original)
         if (length(shifting_table) != nrow(df)) {
@@ -93,6 +92,36 @@ shifts_load_safe <- function(df, reuse_shifts_if_existing) {
     }
   }
   return(shifting_table)
+}
+
+#' Rename shift-table entries (keyed by old ofst paths) to the experiment's current ofst paths
+#'
+#' Each Run is matched to the table entry whose file stem is that Run (pipeline prefixes and mate suffixes allowed,
+#' \code{output_run_id()}), else to the single entry whose name contains the Run id. The entry matched for Run k gets
+#' \code{files[k]}; unmatched entries keep their old name. The table order is free: tables merged from subset passes
+#' (\code{pshift_needed_subset()}) are not in experiment order. Before 2026-12-26 the names were assigned as
+#' \code{files[hits]}, i.e. table position i got the file of Run \code{hits[i]}, which gave every library the
+#' offsets of another library whenever the table order was not an involution of the experiment order, and grep()
+#' matched Run ids inside longer Run ids.
+#' @param table_names character, names of the saved shift table
+#' @param files character, current ofst paths of the experiment (one per Run)
+#' @param runs character, Run ids of the experiment (same order as files)
+#' @return character, new names (same length as table_names)
+#' @noRd
+shift_table_names_to_files <- function(table_names, files, runs) {
+  stopifnot(length(files) == length(runs))
+  runs <- as.character(runs)
+  stems <- output_run_id(tools::file_path_sans_ext(basename(table_names)), runs)
+  hits <- vapply(runs, function(x) {
+    h <- which(stems == x)
+    if (!length(h)) h <- grep(x, basename(table_names), fixed = TRUE)
+    if (length(h) == 1L) h else NA_integer_
+  }, integer(1))
+  if (anyDuplicated(hits[!is.na(hits)])) stop("Shift table entries match several Runs: ",
+                                              paste(runs[duplicated(hits) & !is.na(hits)], collapse = ", "))
+  out <- table_names
+  out[hits[!is.na(hits)]] <- files[!is.na(hits)]
+  out
 }
 
 fft_strength_files <- function(df) {
