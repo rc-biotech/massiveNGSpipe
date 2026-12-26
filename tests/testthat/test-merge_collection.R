@@ -45,7 +45,8 @@ pools <- function(w, mapper) {
 
 master_files <- function(dir) {
   f <- list.files(dir, recursive = TRUE, full.names = TRUE)
-  f <- f[!grepl("merge_input_files.csv$|removal_summary", f)]
+  # Log.progress.tsv (ORFik >= 1.29.36 mergeLibs progress log) holds wall-clock times and rates: never byte-identical
+  f <- f[!grepl("merge_input_files.csv$|removal_summary|Log\\.progress\\.tsv$", f)]
   stats::setNames(unname(tools::md5sum(f)), sub(paste0("^", dir, "/"), "", f))
 }
 
