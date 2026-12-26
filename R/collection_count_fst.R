@@ -1,0 +1,92 @@
+# fst count tables of collections (ORFik::countTable_fst_write): one gene of every library in
+# milliseconds instead of loading QC_STATS/countTable_<region>.qs (human: 0.7-0.8 GB, 2-3 s warm,
+# up to a minute cold). Written next to the qs tables as QC_STATS/countTable_fst/<region>/.
+# Opt-in (non-breaking): config$count_fst = TRUE or options(massiveNGSpipe.count_fst = TRUE) makes
+# pipeline_collection_org() write them after each qs table; collection_count_fst() converts the
+# tables of an existing collection.
+
+#' Are fst count tables wanted for this run?
+#' @param config pipeline config (list) or NULL
+#' @return logical(1)
+#' @keywords internal
+collection_count_fst_enabled <- function(config = NULL) {
+  isTRUE(if (!is.null(config) && !is.null(config[["count_fst"]])) config[["count_fst"]] else
+    getOption("massiveNGSpipe.count_fst", FALSE))
+}
+
+#' Does the loaded ORFik have the fst count table functions?
+#' @keywords internal
+collection_count_fst_available <- function() {
+  exists("countTable_fst_write", envir = asNamespace("ORFik"), inherits = FALSE)
+}
+
+#' Transcript -> gene table of an annotation for the fst count tables
+#' @param df ORFik experiment or NULL
+#' @param reference_dir references/<organism> or NULL (newest ORFik_optimized/*_txLengths.fst)
+#' @return data.table(tx_name, gene_id) or NULL
+#' @keywords internal
+collection_count_fst_genes <- function(df = NULL, reference_dir = NULL) {
+  tl <- NULL
+  if (!is.null(df)) tl <- tryCatch(ORFik::optimizedTranscriptLengths(df, TRUE, TRUE), error = function(e) NULL)
+  if (is.null(tl) && !is.null(reference_dir)) {
+    cand <- Sys.glob(file.path(reference_dir, "ORFik_optimized", "*_txLengths.fst"))
+    if (length(cand)) tl <- fst::read_fst(cand[which.max(file.mtime(cand))], columns = c("tx_name", "gene_id"))
+  }
+  if (is.null(tl)) return(NULL)
+  data.table::as.data.table(tl)[, c("tx_name", "gene_id"), with = FALSE]
+}
+
+#' Write the fst count table of one region (never fails the caller)
+#'
+#' @param count_table SummarizedExperiment (the collection table just saved) or path to its qs
+#' @param qc_dir the collection's QC_STATS folder
+#' @param region region name
+#' @param genes data.frame(tx_name, gene_id) or NULL
+#' @param source path of the qs table recorded in the manifest
+#' @return the manifest, or NULL with a warning when ORFik lacks the functions or the write failed
+#' @keywords internal
+collection_write_count_fst <- function(count_table, qc_dir, region, genes = NULL, source = NULL) {
+  if (!collection_count_fst_available()) {
+    warning("fst count tables need ORFik >= 1.29.44 (countTable_fst_write); skipped ", region, call. = FALSE)
+    return(NULL)
+  }
+  t0 <- proc.time()[["elapsed"]]
+  out <- tryCatch(ORFik::countTable_fst_write(count_table, file.path(qc_dir, "countTable_fst"), region,
+                                              gene_ids = genes, source = source),
+                  error = function(e) { warning("fst count table ", region, " not written: ", conditionMessage(e), call. = FALSE); NULL })
+  if (!is.null(out)) message("---- fst count table ", region, " (", round(proc.time()[["elapsed"]] - t0, 1), " s)")
+  out
+}
+
+#' Build fst count tables for an existing collection
+#'
+#' Converts \code{<collection>/QC_STATS/countTable_<region>.qs} to
+#' \code{<out_dir>/<region>/} with \code{ORFik::countTable_fst_write()} (exact; validated on
+#' write). Read with \code{ORFik::countTable_fst(out_dir, region, genes = ...)}.
+#' @param collection_dir collection directory (processed_data/all_samples-<Organism>) or a study
+#' folder holding QC_STATS (e.g. aligned/ or aligned/unique_mappers/)
+#' @param reference_dir references/<organism>, for gene ids (NULL: transcripts are their own genes)
+#' @param regions regions to convert (those with a qs table)
+#' @param out_dir output directory, default \code{<collection>/QC_STATS/countTable_fst}; use a
+#' staging directory to build beside a live collection
+#' @param ... further arguments to \code{ORFik::countTable_fst_write()}
+#' @return invisibly a list of manifests, one per region
+#' @export
+#' @examples
+#' # collection_count_fst("~/livemount/Bio_data/processed_data/all_samples-Saccharomyces_cerevisiae",
+#' #                      "~/livemount/Bio_data/references/saccharomyces_cerevisiae",
+#' #                      out_dir = tempfile())
+collection_count_fst <- function(collection_dir, reference_dir = NULL, regions = collection_count_regions(),
+                                 out_dir = file.path(collection_dir, "QC_STATS", "countTable_fst"), ...) {
+  if (!collection_count_fst_available()) stop("fst count tables need ORFik >= 1.29.44 (countTable_fst_write)")
+  qc <- file.path(collection_dir, "QC_STATS")
+  genes <- collection_count_fst_genes(NULL, reference_dir)
+  out <- list()
+  for (region in regions) {
+    f <- file.path(qc, paste0("countTable_", region, ".qs"))
+    if (!file.exists(f)) { message("No ", basename(f), " in ", qc); next }
+    message("- fst count table: ", region)
+    out[[region]] <- ORFik::countTable_fst_write(f, out_dir, region, gene_ids = genes, ...)
+  }
+  invisible(out)
+}
