@@ -461,3 +461,14 @@ test_that("adapter scans return their no-input value for empty or truncated fast
   expect_null(mixed_adapter_scan(f0, "AGATCGGAAGAG"))
   expect_null(partial_adapter_scan(f0))
 })
+
+
+test_that("subseqSafe blanks start positions before the sequence start", {
+  x <- Biostrings::DNAStringSet(c("ACGTACGTAC", "ACG"))
+  # a start of -1 was 'valid' and subseq() read it from the sequence end ("G")
+  expect_identical(as.character(subseqSafe(x, c(6, -1), c(10, 3))), c("CGTAC", ""))
+  expect_identical(as.character(subseqSafe(x, c(6, 0), c(10, 3))), c("CGTAC", ""))
+  expect_identical(as.character(subseqSafe(x, c(6, 1), c(10, 3))), c("CGTAC", "ACG"))
+  r <- trim_flanks_ORFik(Biostrings::DNAStringSet(c("ACGTACGTAC", "ACG", "TTTTTTGTAC")), 0, 5)
+  expect_identical(Biostrings::width(r), c(5L, 0L, 5L))
+})

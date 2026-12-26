@@ -1919,7 +1919,8 @@ subseqSafe <- function(x, start = NA, end = NA, include_invalid = TRUE) {
   width_x <- width(x)
   if (identical(start, NA)) start <- rep(1, length(x))
   if (identical(end, NA)) end <- width_x
-  valid <- width_x >= start & width_x >= end & end != 0 & end >= start
+  # start < 1 is out of range too: subseq() reads a negative start from the sequence end
+  valid <- start >= 1 & width_x >= start & width_x >= end & end != 0 & end >= start
   if (length(start) != 1) start <- start[valid]
   if (length(end) != 1) end <- end[valid]
 
