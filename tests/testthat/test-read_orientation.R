@@ -58,3 +58,17 @@ test_that("manual table: malformed bool and duplicated runs are rejected", {
   fwrite(data.table(Run = "R1", reverse = "yes"), file.path(d, "reads_reverse_manual.csv")); expect_error(reads_reverse_runs(d), "TRUE or FALSE")
   fwrite(data.table(Run = c("R1", "R1"), reverse = c("TRUE", "FALSE")), file.path(d, "reads_reverse_manual.csv")); expect_error(reads_reverse_runs(d), "duplicated")
 })
+
+test_that("drop_run_shift_offsets(): only the marked runs lose offsets, not runs whose id contains theirs", {
+  lib <- tempfile("lib"); dir.create(file.path(lib, "pshifted"), recursive = TRUE)
+  dir.create(file.path(lib, "unique_mappers", "pshifted"), recursive = TRUE)
+  off <- data.frame(fraction = 28L, offsets_start = -12L)
+  ids <- c("SRR999999", "SRR9999990", "SRR1999999")
+  for (d in c(file.path(lib, "pshifted"), file.path(lib, "unique_mappers", "pshifted")))
+    saveRDS(setNames(rep(list(off), 3), file.path(lib, "ofst", paste0(ids, ".ofst"))), file.path(d, "shifting_table.rds"))
+  changed <- drop_run_shift_offsets(lib, "SRR999999")
+  expect_length(changed, 2)
+  for (sh in changed) expect_identical(basename(names(readRDS(sh))), c("SRR9999990.ofst", "SRR1999999.ofst"))
+  expect_length(list.files(lib, "bak_orientation", recursive = TRUE), 2)
+  expect_length(drop_run_shift_offsets(lib, "SRR42"), 0)
+})

@@ -124,13 +124,31 @@ set_read_orientation <- function(exp, runs, reverse, config, source, note = "") 
   # stale state for the affected runs only (siblings untouched): orientation sidecars, and their P-shift offsets in the
   # shifting tables (all and unique mappers), so reuse_shifts_if_existing cannot reuse opposite-strand offsets
   unlink(orientation_state_path(trimmed_dir, runs))
-  for (sh in list.files(libFolder(df), "^shifting_table\\.rds$", recursive = TRUE, full.names = TRUE)) {
-    tab <- readRDS(sh)
-    drop <- vapply(names(tab), function(n) any(vapply(runs, function(r) grepl(r, basename(n), fixed = TRUE), logical(1))), logical(1))
-    if (any(drop)) { file.copy(sh, paste0(sh, ".bak_orientation_", format(Sys.time(), "%Y%m%d_%H%M%S"))); saveRDS(tab[!drop], sh) }
-  }
+  drop_run_shift_offsets(libFolder(df), runs)
   message(exp, ": ", length(runs), " runs set to reverse = ", reverse, "; flags reset from collapsed; their shift offsets dropped")
   invisible(NULL)
+}
+
+#' Drop the P-shift offsets of runs from every shifting_table.rds below a library folder (backup first)
+#'
+#' Entries are matched by whole Run id of the ofst file stem (\code{output_run_id()}): a substring match dropped the
+#' offsets of siblings whose Run id contains the Run id (SRR999999 also dropped SRR9999990), so their reviewed offsets
+#' were lost and they were re-detected.
+#' @param lib_folder the experiment's library folder (\code{libFolder(df)})
+#' @param runs character, Run ids
+#' @return invisible character, the shift tables that were changed
+#' @noRd
+drop_run_shift_offsets <- function(lib_folder, runs) {
+  changed <- character()
+  for (sh in list.files(lib_folder, "^shifting_table\\.rds$", recursive = TRUE, full.names = TRUE)) {
+    tab <- readRDS(sh)
+    drop <- output_run_id(tools::file_path_sans_ext(basename(names(tab))), runs) %in% runs
+    if (any(drop)) {
+      file.copy(sh, paste0(sh, ".bak_orientation_", format(Sys.time(), "%Y%m%d_%H%M%S")))
+      saveRDS(tab[!drop], sh); changed <- c(changed, sh)
+    }
+  }
+  invisible(changed)
 }
 
 #' Strand QC: fraction of CDS-overlapping reads on the sense strand, per sample
