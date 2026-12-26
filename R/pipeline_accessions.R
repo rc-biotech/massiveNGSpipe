@@ -25,7 +25,7 @@ accessions_to_use <- function(user_specified = character(), organisms = "Homo sa
     rpfdb_studies <- as.data.table(jsonlite::fromJSON(
       system.file("extdata", "rpfdb-studies.json", package = "massiveNGSpipe")))
     organisms_rpfdb <- rpfdb_org_name(organisms)
-    rpfdb_accessions <- trimws(rpfdb_studies[Species %in% organisms_rpfdb, ]$Study) # SacCer
+    rpfdb_accessions <- trimws(rpfdb_studies[trimws(Species) %in% organisms_rpfdb, ]$Study) # "P.falciparum " has a trailing space # SacCer
   }
 
   if (massive_search) {
@@ -51,13 +51,13 @@ rpfdb_org_name <- function(organisms) {
   non_standard_names <- c("Homo sapiens", "Mus musculus", "Rattus norvegicus",
                           "Drosophila melanogaster", "Arabidopsis thaliana",
                           "Danio rerio", "Cricetulus griseus")
-  needs_renaming <- organisms %in% non_standard_names
-  if (any(needs_renaming)) {
-    rename_to_use <- non_standard_names %in% organisms
-    organisms[needs_renaming] <- c("Human", "Mouse", "Rat", "Drosophila", "Arabidopsis",
-                                   "Zebrafish", "Hamster")[rename_to_use]
-  }
+  rpfdb_names <- c("Human", "Mouse", "Rat", "Drosophila", "Arabidopsis", "Zebrafish", "Hamster")
+  # match per element: the input order need not follow non_standard_names
+  hit <- match(organisms, non_standard_names)
+  needs_renaming <- !is.na(hit)
   name <- organisms[!needs_renaming]
-  organisms[!needs_renaming] <- gsub(".* ", paste0(substr(name,1,1), "."), name)
+  organisms[needs_renaming] <- rpfdb_names[hit[needs_renaming]]
+  # "Genus species" -> "G.species", each with its own initial
+  organisms[!needs_renaming] <- ifelse(grepl(" ", name), paste0(substr(name, 1, 1), ".", sub(".* ", "", name)), name)
   return(organisms)
 }
