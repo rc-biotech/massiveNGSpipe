@@ -327,11 +327,11 @@ sra_to_fastq <- function(accession, outdir, compress = TRUE,
 
   # Compress the output if needed
   if (compress) {
+    # sra_path already includes outdir: fs::path_join(c(outdir, <absolute path>)) doubled it (fs 2.x), so pigz never
+    # found the file and every .sra route with compress = TRUE fell through to EBI / fastq-dump
     filenames <- paste0(sra_path, out_suffix)
     for (filename in filenames) {
-      ret <- system2("pigz", c("-f", "--best",
-                               fs::path_join(c(outdir, filename))
-      ))
+      ret <- system2("pigz", c("-f", "--best", filename))
       stopifnot("pigz exited with non-zero exit code" = ret == 0)
     }
   }

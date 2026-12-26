@@ -398,3 +398,31 @@ test_that("download_raw_srr: aws sync failure no longer stops the fetch (next ro
   expect_identical(route, c("ascp", "prefetch", "sra_to_fastq"))
   expect_identical(res, "SRR1.fastq.gz")
 })
+
+test_that("sra_to_fastq compresses the extracted fastq at its real path (no doubled outdir)", {
+  # Bug: the pigz call joined outdir with an already absolute path (fs::path_join(c(outdir, "/outdir/SRR001.fastq"))
+  # gives "/outdir/outdir/SRR001.fastq"), so pigz failed and every compressed .sra extraction was discarded.
+  for (paired in c(FALSE, TRUE)) {
+    env <- new.env(parent = globalenv()); sys.source(testthat::test_path("../../R/download_sra.R"), env)
+    d <- normalizePath(withr::local_tempdir()); writeLines("source", file.path(d, "SRR001"))
+    bin <- withr::local_tempdir(); file.create(file.path(bin, "fasterq-dump"))
+    env$tmp_claim_root <- function() tempdir(); env$fasterq_tmp_need_gb <- function(...) 1
+    env$tmp_space_claim <- function(...) NULL; env$resource_threads <- function(...) 1L
+    env$count_unpaired_fastq_reads <- function(...) 0
+    pigz_args <- character()
+    env$system2 <- function(command, args, ...) {
+      if (command == "pigz") {
+        f <- args[length(args)]; pigz_args <<- c(pigz_args, f)
+        if (!file.exists(f)) return(1L)
+        file.rename(f, paste0(f, ".gz")); return(0L)
+      }
+      out <- if (paired) paste0(args[1], c("_1", "_2"), ".fastq") else paste0(args[1], ".fastq")
+      for (p in out) writeLines(c("@r", "AC", "+", "II"), p)
+      0L
+    }
+    expect_true(suppressMessages(env$sra_to_fastq("SRR001", d, TRUE, bin, paired)))
+    expected <- file.path(d, paste0("SRR001", if (paired) c("_1", "_2"), ".fastq"))
+    expect_identical(pigz_args, expected)
+    expect_true(all(file.exists(paste0(expected, ".gz"))))
+  }
+})
