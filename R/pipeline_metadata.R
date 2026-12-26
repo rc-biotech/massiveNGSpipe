@@ -417,7 +417,8 @@ pipeline_validate_metadata <- function(dt, config,
   # Check if metadata is now valid
   files <- metadata_is_valid(files)
   if (!is.null(accessions) & only_curated) {
-    files_to_check <- files[KEEP == TRUE & study_accession %in% accessions,]
+    # accessions may be BioProjects (final_refresh_studies, mngsp lists) or the study_accession (GSE/SRP/PRJ)
+    files_to_check <- files[KEEP == TRUE & (study_accession %in% accessions | BioProject %in% accessions),]
   } else files_to_check <- files[KEEP == TRUE,]
   any_not_unique <- sum(files_to_check$not_unique) != 0
   if (any_not_unique) {
