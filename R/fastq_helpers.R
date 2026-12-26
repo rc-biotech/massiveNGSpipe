@@ -387,6 +387,9 @@ barcode_detector_single <- function(study_sample, fastq_dir, process_dir, trimme
     dt_barcode <- fread(manual_specified_barcodes_file)
     stopifnot(ncol(dt_barcode) == 3 &&
                 all(colnames(dt_barcode) == c("Run", "barcode5p_size", "barcode3p_size")))
+    n_rows <- sum(dt_barcode$Run == sample)
+    if (n_rows > 1) stop("barcodes_manual.csv has ", n_rows, " rows for ", sample, " (", manual_specified_barcodes_file,
+                         "): keep one")
     if (sample %in% dt_barcode$Run) {
       barcode_sizes <- unlist(dt_barcode[Run == sample, 2:3], use.names = TRUE)
       barcode5p_size <- barcode_sizes["barcode5p_size"]

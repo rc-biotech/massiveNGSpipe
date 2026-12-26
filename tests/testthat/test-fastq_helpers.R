@@ -472,3 +472,14 @@ test_that("subseqSafe blanks start positions before the sequence start", {
   r <- trim_flanks_ORFik(Biostrings::DNAStringSet(c("ACGTACGTAC", "ACG", "TTTTTTGTAC")), 0, 5)
   expect_identical(Biostrings::width(r), c(5L, 0L, 5L))
 })
+
+
+test_that("duplicated barcodes_manual.csv rows for a run stop with a clear message", {
+  td <- tempfile("bcdup_"); dir.create(td)
+  data.table::fwrite(data.table::data.table(Run = c("SRR1", "SRR1"), barcode5p_size = c(3L, 4L), barcode3p_size = 0L),
+                     file.path(td, "barcodes_manual.csv"))
+  # before: both rows unlisted to names barcode5p_size1/2, so the sizes became NA and the trim failed later with
+  # "missing value where TRUE/FALSE needed"
+  expect_error(barcode_detector_single(data.table::data.table(Run = "SRR1", LibraryLayout = "SINGLE"), td, td, td,
+                                       redownload_raw_if_needed = FALSE), "2 rows for SRR1")
+})
