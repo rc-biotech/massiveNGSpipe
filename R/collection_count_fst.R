@@ -53,7 +53,15 @@ collection_write_count_fst <- function(count_table, qc_dir, region, genes = NULL
   t0 <- proc.time()[["elapsed"]]
   out <- tryCatch(ORFik::countTable_fst_write(count_table, file.path(qc_dir, "countTable_fst"), region,
                                               gene_ids = genes, source = source),
-                  error = function(e) { warning("fst count table ", region, " not written: ", conditionMessage(e), call. = FALSE); NULL })
+                  error = function(e) {
+                    # the qs table is already the new one, so an fst table left from an earlier run
+                    # is stale: ORFik::countTable_fst() errors on it until it is rebuilt
+                    warning("fst count table ", region, " not written: ", conditionMessage(e),
+                            if (dir.exists(file.path(qc_dir, "countTable_fst", region)))
+                              paste0(" (the fst table of ", region, " in ", qc_dir,
+                                     " is now stale and will error on read until it is rebuilt with",
+                                     " collection_count_fst())") else "", call. = FALSE)
+                    NULL })
   if (!is.null(out)) message("---- fst count table ", region, " (", round(proc.time()[["elapsed"]] - t0, 1), " s)")
   out
 }

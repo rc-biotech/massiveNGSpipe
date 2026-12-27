@@ -29,3 +29,31 @@ test_that("fst count tables of a collection: opt-in flag, builder, exact read-ba
   expect_warning(bad <- collection_write_count_fst(m[c(1, 1), ], qc, "trailers"), "not written")
   expect_null(bad)
 })
+
+test_that("a collection fst table is current, Run-keyed, and stale after the qs is rebuilt", {
+  skip_if_not(collection_count_fst_available(), "ORFik without countTable_fst_write")
+  coll <- tempfile("all_samples-Toy"); qc <- file.path(coll, "QC_STATS"); dir.create(qc, recursive = TRUE)
+  tx <- paste0("tx", 1:6)
+  m <- matrix(as.integer(1:30), 6, 5, dimnames = list(tx, c("RFP_r1", "RFP_r1", "RFP_a", "RFP_b", "RFP_c")))
+  se <- SummarizedExperiment::SummarizedExperiment(list(counts = m),
+          colData = S4Vectors::DataFrame(Run = paste0("SRR", 1:5), study = c("A", "A", "B", "B", "B")))
+  qs2::qs_save(se, file.path(qc, "countTable_cds.qs"))
+  collection_count_fst(coll, NULL, regions = "cds")
+  fstdir <- file.path(qc, "countTable_fst")
+  # the collection's library key is the Run (collection labels repeat)
+  expect_identical(ORFik::countTable_fst_index(fstdir, "cds", "libraries")$fst_name, paste0("SRR", 1:5))
+  expect_identical(ORFik::countTable_fst(fstdir, "cds", libraries = "SRR2"), m[, 2, drop = FALSE])
+  expect_error(ORFik::countTable_fst(fstdir, "cds", libraries = "RFP_r1"), "Ambiguous")
+  # a later collection run rewrites the qs; if the fst write fails the old table must not be read
+  Sys.sleep(0.05)
+  m2 <- m; m2[1, 1] <- 999L
+  se2 <- se; SummarizedExperiment::assay(se2) <- m2
+  qs2::qs_save(se2, file.path(qc, "countTable_cds.qs"))
+  expect_error(ORFik::countTable_fst(fstdir, "cds"), "stale")
+  expect_warning(w <- collection_write_count_fst(m2[c(1, 1), ], qc, "cds"), "not written")
+  expect_null(w)
+  expect_error(ORFik::countTable_fst(fstdir, "cds"), "stale")
+  # a rebuild from the new qs makes it current again
+  collection_count_fst(coll, NULL, regions = "cds")
+  expect_identical(ORFik::countTable_fst(fstdir, "cds"), m2)
+})
