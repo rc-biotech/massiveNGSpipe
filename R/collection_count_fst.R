@@ -4,6 +4,12 @@
 # Opt-in (non-breaking): config$count_fst = TRUE or options(massiveNGSpipe.count_fst = TRUE) makes
 # pipeline_collection_org() write them after each qs table; collection_count_fst() converts the
 # tables of an existing collection.
+#
+# Since ORFik 1.29.46 each region directory is a symlink to a generation under
+# QC_STATS/countTable_fst/.ctfst_gen/<region>/, so a rewrite is published with one rename and a
+# reader never sees a missing table. Copy a collection with "rsync -a" or "cp -a" (the relative
+# link and the hidden generation store come along); a copy made with a tool that follows symlinks
+# is a plain directory, which ORFik still reads and the next write turns back into a generation.
 
 #' Are fst count tables wanted for this run?
 #' @param config pipeline config (list) or NULL
