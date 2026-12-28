@@ -34,6 +34,16 @@
 # (a human collection takes ~3 min for its four regions). A read of a human gene costs a few
 # milliseconds more than it did (the hashes), which is what makes "the counts are right or the
 # read errors" true for every case the five reviews probed.
+#
+# Since ORFik 1.29.50 a read also COPIES every file it parses to a private temporary file first
+# (the bytes it hashes must be the bytes it parses: a review replaced an index file atomically
+# between the two and got another library's counts). Two consequences for the pipeline: a read
+# needs room in TMPDIR for the largest file it opens - one gene chunk (18 MB at the default
+# chunk_size, 4.5 MB at 512) or the whole ~1 GB column file of a library-layout read - so TMPDIR
+# should point at a data drive and not at the root disk; and one gene of a 6827-library human
+# collection costs 38 ms at chunk_size 2048 and 17 ms at 512 (it was 14 and 11 ms without the
+# copy), so write big collections with chunk_size = 512. The format is unchanged (version 2):
+# tables written by 1.29.49 are read by 1.29.50 and the other way round.
 
 #' Are fst count tables wanted for this run?
 #' @param config pipeline config (list) or NULL
