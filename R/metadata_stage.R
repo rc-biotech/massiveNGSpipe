@@ -343,7 +343,7 @@ metadata_biosample_attributes <- function(ids, cache_dir = file.path(tempdir(), 
     b <- todo[k:min(k + batch - 1, length(todo))]
     # efetch id= takes numeric UIDs: "SAMEA7425700" would be read as UID 7425700 (another sample). Resolve the
     # accessions with esearch [accn] first, then fetch the UIDs; records are matched back by their accession.
-    get <- function(url) { for (a in 1:5) { x <- tryCatch(xml2::read_xml(url), error = function(e) NULL); if (!is.null(x)) return(x); Sys.sleep(3 * a) }; NULL }
+    get <- function(url) tryCatch(ncbi_eutils_xml(url), error = function(e) NULL)   # spaced and retried in there
     term <- utils::URLencode(paste(paste0(b, "[accn]"), collapse = " OR "), reserved = TRUE)
     es <- get(paste0("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=biosample&retmax=", 2 * batch, "&term=", term))
     uids <- if (is.null(es)) character() else xml2::xml_text(xml2::xml_find_all(es, "//IdList/Id"))
@@ -358,7 +358,6 @@ metadata_biosample_attributes <- function(ids, cache_dir = file.path(tempdir(), 
       saveRDS(data.table(BioSample = xml2::xml_attr(bs, "accession"), attribute = tolower(nm),
                          value = trimws(xml2::xml_text(at))), cpath(xml2::xml_attr(bs, "accession")))
     }
-    Sys.sleep(0.4)
   }
   have <- ids[file.exists(cpath(ids))]
   if (!length(have)) return(data.table(BioSample = character(), attribute = character(), value = character()))

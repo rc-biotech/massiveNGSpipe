@@ -5,7 +5,9 @@
 #'
 #' With \code{agent$cache$helper} (e.g. a site-wide cache script called as \code{<helper> get <kind> <id>} that prints
 #' the file path) the helper does the request, so rate limits and the cache are shared with other users of that
-#' helper. Without one, a built-in fetcher is used, spaced to 3 NCBI requests per second through a lock file.
+#' helper. Without one, a built-in fetcher is used, spaced to 3 NCBI requests per second (10 for E-utilities with an API
+#' key) through a lock file. E-utilities requests name the tool, contact e-mail and key as in ORFik (environment
+#' variables \code{ENTREZ_EMAIL} and \code{ENTREZ_KEY} or \code{NCBI_API_KEY}, all optional).
 #' @param kind record kind: geo_series_full, gds_search, europepmc_core, pubmed, biosample
 #' @param id record id
 #' @param agent agent config
@@ -39,9 +41,15 @@ agent_cache_fetch_builtin <- function(kind, id, agent) {
     stop("No built-in fetcher for kind ", kind))
   root <- file.path(agent$cache$dir, ".fetch"); dir.create(root, recursive = TRUE, showWarnings = FALSE)
   dest <- file.path(root, paste0(kind, "_", id))
-  study_store_locked(root, "rate", {                 # all processes share one request slot: at most 3 per second
-    Sys.sleep(0.34)
-    ok <- tryCatch(utils::download.file(url, dest, quiet = TRUE) == 0, error = function(e) FALSE, warning = function(w) FALSE)
+  eutils <- startsWith(url, E)
+  # All processes share one request slot (at most 3 per second, 10 for E-utilities with a key). Retries keep the slot,
+  # so nobody else asks while NCBI says "too many requests"; wait_sec covers 4 attempts that all time out.
+  study_store_locked(root, "rate", wait_sec = 600, code = {
+    Sys.sleep(if (eutils && ncbi_has_key()) 0.11 else 0.34)
+    ok <- tryCatch({
+      if (eutils) { xml2::write_xml(ncbi_eutils_xml(url, max_tries = 4), dest); TRUE }
+      else utils::download.file(url, dest, quiet = TRUE) == 0
+    }, error = function(e) FALSE, warning = function(w) FALSE)
   })
   if (ok && file.size(dest) > 0) dest else NULL
 }
