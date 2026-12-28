@@ -1,5 +1,28 @@
 # massiveNGSpipe NEWS
 
+## 2026-12-28 (0.0.4.3): review fixes, NCBI identification, opt-in fst count tables
+
+- Review fixes (`fix/mngsp-review-20261226`, 23 commits; report
+  open_workspace/claude-megafst/mngsp_review_20261226/REPORT.md): download (`sra_to_fastq()` pigz path, so compressed
+  AWS/ascp/prefetch routes no longer fall back to EBI; stale uncompressed copy next to a .fastq.gz; partial
+  `custom_reference_fetch()` retry; `get_kingdom_for_species()` by name), trim (a lock without its pid file no longer
+  skips the genome-match gate; adapter scans on empty/truncated fastq; `subseqSafe()` start < 1; duplicated
+  `barcodes_manual.csv` rows; a fastq whose last record has no final newline), alignment/P-shift
+  (`shifts_load_safe()` renamed shift tables so offsets could be permuted between libraries; `set_read_orientation()`
+  dropped offsets of Runs whose id merely contains the marked id, and now drops every key of a marked Run;
+  `reshift_app_exp_names(study_subset = )`), merge/collection (`pipeline_collection_org()` takes the collection's Run
+  ids from the studies, so local collections get a Run column; two test bugs in test-merge_collection.R), curation
+  (`pipeline_validate_metadata(only_curated)` also by BioProject, `rpfdb_org_name()`, `fill_with_random()` column
+  filters, `curate_metadata()` return value, CONDITION fill without a knockout title).
+- NCBI E-utilities requests made by this package name the tool, the contact e-mail (`ENTREZ_EMAIL`) and the API key
+  (`ENTREZ_KEY` / `NCBI_API_KEY`) and share ORFik's spacing and retries (`ncbi_eutils_xml()`).
+- New option `massiveNGSpipe.rna_adapter_min_percent` (default 50, old behaviour) for the RNA inline adapter
+  threshold.
+- Opt-in fst count tables of collections: `collection_count_fst()`, `config$count_fst` /
+  `options(massiveNGSpipe.count_fst = TRUE)`; needs an ORFik with `countTable_fst_write()` (>= 1.29.49), the
+  companion of ORFik `feat/fst-count-tables-20261226`. Without it nothing is written.
+
+
 ## 2026-12-02 (0.0.4.2): trim default w66: guarded insert finder (detector v3.2 path) + poly(A)-anchor fix
 
 - New default `pipeline_config(insert_guard = "detector")`: Ribo-seq single-end runs are still trimmed per read by
