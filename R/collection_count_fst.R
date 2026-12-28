@@ -24,6 +24,16 @@
 # the region again (a human region takes about a minute, and the new generation is published with
 # one rename, so readers keep the whole old table until the new one is there). Nothing here ever
 # appended, so nothing changes for the pipeline.
+#
+# Since ORFik 1.29.49 the manifest is format version 2 and a read is content-addressed: every file
+# that is opened is checked against the digests the writer recorded (always its size and the
+# xxhash64 of its first and last blocks, the index files whole), the manifest must name exactly
+# the files that are there, and ORFik's index cache is keyed on the hash of those bytes rather
+# than on sizes and mtimes. A table written by ORFik <= 1.29.48 is REFUSED on read with "rebuild
+# it": run collection_count_fst(collection_dir) once per collection that already has fst tables
+# (a human collection takes ~3 min for its four regions). A read of a human gene costs a few
+# milliseconds more than it did (the hashes), which is what makes "the counts are right or the
+# read errors" true for every case the five reviews probed.
 
 #' Are fst count tables wanted for this run?
 #' @param config pipeline config (list) or NULL
