@@ -50,10 +50,16 @@
 # pipeline writes a gigabyte of scratch there (the same rule as group_tracks(), which stages
 # beside its output). Nothing has to be configured for a read or for the read-back validation of
 # a write; options(ORFik.ctfst_snapshot_dir = ) or ORFIK_CTFST_SNAPSHOT_DIR move the copies
-# somewhere else, and a directory that is missing, not private (its parent must not be group- or
-# world-writable without the sticky bit) or full is an error naming it, never a fall back to
-# /tmp. A copy left behind by a killed reader is removed by the next read of the same user of
-# that table, five minutes after the pid that made it is gone.
+# somewhere else, and a directory that is missing, not private or full is an error naming it and
+# how much room the drive has, never a fall back to /tmp. Since ORFik 1.29.52 "private" covers
+# EVERY directory above it as well, up to /: one that is group- or world-writable without the
+# sticky bit, or that belongs to another user, is refused, because whoever may rename there could
+# substitute the copy between the hash and the parse (the 02775 <user>:<user> data directories of
+# this server pass: their group grants write to nobody but the owner). A read holds an flock(2) on
+# a lock file inside every copy while it parses it, so a copy left behind by a KILLED reader is
+# removed by the next read of that table by the same user straight away, and a copy another reader
+# is using is never removed - not even when both readers run in containers where they have the
+# same pid.
 
 #' Are fst count tables wanted for this run?
 #' @param config pipeline config (list) or NULL
