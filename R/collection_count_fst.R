@@ -18,6 +18,12 @@
 # left half done by a killed writer; a reader of a region in that state reads the pending data
 # where it lies and says so, and ORFik::countTable_fst_recover(file.path(QCfolder(df),
 # "countTable_fst"), region) finishes it (so does the next write of that region).
+#
+# Since ORFik 1.29.48 ORFik::countTable_fst_append() is disabled: a table is only ever written
+# whole. When a collection gains libraries, its qs count table is rebuilt and this function writes
+# the region again (a human region takes about a minute, and the new generation is published with
+# one rename, so readers keep the whole old table until the new one is there). Nothing here ever
+# appended, so nothing changes for the pipeline.
 
 #' Are fst count tables wanted for this run?
 #' @param config pipeline config (list) or NULL
