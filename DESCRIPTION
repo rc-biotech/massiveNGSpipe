@@ -78,7 +78,7 @@ Suggests:
 Remotes:
     Roleren/fstcore@master,
     Roleren/fst@master,
-    Roleren/data.table@78175c70df080a1f7d5162949f1293f95bfc0d69,
+    Roleren/data.table@master,
     Roleren/ORFik,
     m-swirski/RiboCrypt,
     Bioconductor/BiocFileCache,
