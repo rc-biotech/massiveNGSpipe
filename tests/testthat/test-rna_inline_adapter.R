@@ -89,3 +89,19 @@ test_that("a manual adapter row wins over detection and cache for that Run only"
   expect_identical(called, 2L)
   expect_true(is.na(rna_manual_adapter("SRR1", file.path(d, "none"))))
 })
+
+test_that("rna_adapter_min_percent() defaults to 50 and honours the option", {
+  withr::local_options(massiveNGSpipe.rna_adapter_min_percent = NULL)
+  expect_equal(rna_adapter_min_percent(), 50)
+  withr::local_options(massiveNGSpipe.rna_adapter_min_percent = 30)
+  expect_equal(rna_adapter_min_percent(), 30)
+  withr::local_options(massiveNGSpipe.rna_adapter_min_percent = 0)
+  expect_error(rna_adapter_min_percent())
+})
+
+test_that("lower min_percent trims a 30% adapter library, default does not", {
+  report <- data.table::data.table(`#Position` = 1:3, Illumina = c(5, 20, 30))
+  cand <- data.table::data.table(name = "Illumina", value = "AGATCGGAAGAG")
+  expect_true(is.na(short_insert_adapter_call(report, cand, 50)))
+  expect_equal(unname(short_insert_adapter_call(report, cand, 30)), "AGATCGGAAGAG")
+})
