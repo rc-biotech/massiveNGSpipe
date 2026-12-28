@@ -38,12 +38,22 @@
 # Since ORFik 1.29.50 a read also COPIES every file it parses to a private temporary file first
 # (the bytes it hashes must be the bytes it parses: a review replaced an index file atomically
 # between the two and got another library's counts). Two consequences for the pipeline: a read
-# needs room in TMPDIR for the largest file it opens - one gene chunk (18 MB at the default
-# chunk_size, 4.5 MB at 512) or the whole ~1 GB column file of a library-layout read - so TMPDIR
-# should point at a data drive and not at the root disk; and one gene of a 6827-library human
-# collection costs 38 ms at chunk_size 2048 and 17 ms at 512 (it was 14 and 11 ms without the
-# copy), so write big collections with chunk_size = 512. The format is unchanged (version 2):
-# tables written by 1.29.49 are read by 1.29.50 and the other way round.
+# needs room for the largest file it opens - one gene chunk (18 MB at the default chunk_size,
+# 4.5 MB at 512) or the whole ~1 GB column file of a library-layout read - and one gene of a
+# 6827-library human collection costs 38 ms at chunk_size 2048 and 17 ms at 512 (it was 14 and
+# 11 ms without the copy), so write big collections with chunk_size = 512. The format is
+# unchanged (version 2): tables written by 1.29.49 are read by 1.29.50 and the other way round.
+#
+# Since ORFik 1.29.51 those copies are made BESIDE THE TABLE, on the drive that already holds it
+# (<QC_STATS>/.ORFik_ctfst_snapshots_<user> for a table in <QC_STATS>/countTable_fst), and never
+# in tempdir(): / and /tmp are shared by the OS and every container here, so nothing of this
+# pipeline writes a gigabyte of scratch there (the same rule as group_tracks(), which stages
+# beside its output). Nothing has to be configured for a read or for the read-back validation of
+# a write; options(ORFik.ctfst_snapshot_dir = ) or ORFIK_CTFST_SNAPSHOT_DIR move the copies
+# somewhere else, and a directory that is missing, not private (its parent must not be group- or
+# world-writable without the sticky bit) or full is an error naming it, never a fall back to
+# /tmp. A copy left behind by a killed reader is removed by the next read of the same user of
+# that table, five minutes after the pid that made it is gone.
 
 #' Are fst count tables wanted for this run?
 #' @param config pipeline config (list) or NULL
