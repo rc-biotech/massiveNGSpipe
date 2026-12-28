@@ -313,6 +313,8 @@ pipeline_collection_master <- function(config, pipelines = pipeline_init_all(con
 #' @param count_tables logical, default TRUE. Also column-bind the study count tables into the collection's
 #'  QC_STATS. FALSE writes only the collection experiment, e.g. to start the per-library caches of a side-by-side
 #'  build (megafst, frames, motifs) before the studies' count tables are final; rerun with TRUE later.
+#'  With \code{config$count_fst = TRUE} (or \code{options(massiveNGSpipe.count_fst = TRUE)}) every table is also
+#'  written as fst count tables (\code{QC_STATS/countTable_fst/<region>/}, see \code{collection_count_fst()}).
 #' @return invisible(NULL)
 #' @export
 #' @examples
@@ -392,6 +394,9 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
     study_ids <- gsub("-.*", "", exps_species)
     study_labels <- lapply(df_list, bamVarName)
     study_runs <- lapply(df_list, ORFik::runIDs)
+    # opt-in fst copies of the count tables (fast per-gene reads), gene ids once per organism
+    count_fst <- collection_count_fst_enabled(config)
+    count_fst_genes <- if (count_fst) collection_count_fst_genes(df)
     for (region in collection_count_regions()) {
       message("---- ", region)
       count_lists <- bplapply(df_list,
@@ -419,6 +424,7 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
       tmp <- paste0(saveName, ".tmp")
       qs2::qs_save(count_list, file = tmp, nthreads = resource_threads("io", 5))
       if (!file.rename(tmp, saveName)) stop("Cannot publish ", saveName)
+      if (count_fst) collection_write_count_fst(count_list, count_folder, region, count_fst_genes, source = saveName)
       # library totals keyed by Run (RiboCrypt CPM looks sizes up by Run; label names are not unique, LIBSIZES.md)
       save_rds_atomic(collection_total_counts(count_list),
                       file.path(count_folder, paste0("totalCounts_", region, ".rds")))

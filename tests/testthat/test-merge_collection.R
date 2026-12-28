@@ -130,6 +130,27 @@ test_that("collection: all samples kept, count matrix is the column-bound study 
   expect_identical(attr(gl, "version"), "1")
 })
 
+test_that("collection with config$count_fst = TRUE also writes exact fst count tables (opt-in)", {
+  skip_if_not(collection_count_fst_available(), "ORFik without countTable_fst_write")
+  w <- fake_organism()
+  w$config$count_fst <- TRUE
+  suppressMessages(pipeline_collection_org(w$config, pipelines = list(), done_experiments = w$done, path_suffix = "_test",
+                                           BPPARAM = BiocParallel::SerialParam()))
+  df <- ORFik::read.experiment("all_samples-Homo_sapiens_test", validate = FALSE, output.env = new.env())
+  for (region in c("mrna", "cds", "leaders", "trailers")) {
+    ct <- qs2::qs_read(file.path(ORFik::QCfolder(df), paste0("countTable_", region, ".qs")))
+    expect_identical(ORFik::countTable_fst(df, region), SummarizedExperiment::assay(ct))
+    libs <- ORFik::countTable_fst_index(df, region, "libraries")
+    expect_identical(libs$Run, ct$Run)
+  }
+  # default (no count_fst): no fst directory
+  w2 <- fake_organism()
+  suppressMessages(pipeline_collection_org(w2$config, pipelines = list(), done_experiments = w2$done, path_suffix = "_test",
+                                           BPPARAM = BiocParallel::SerialParam()))
+  df2 <- ORFik::read.experiment("all_samples-Homo_sapiens_test", validate = FALSE, output.env = new.env())
+  expect_false(dir.exists(file.path(ORFik::QCfolder(df2), "countTable_fst")))
+})
+
 test_that("collection refuses study count tables whose labels do not match the experiment", {
   w <- fake_organism()
   s <- ORFik::read.experiment(w$done[[1]], validate = FALSE, output.env = new.env())

@@ -34,7 +34,9 @@ like a date to seperate version.}
 
 \item{count_tables}{logical, default TRUE. Also column-bind the study count tables into the collection's
 QC_STATS. FALSE writes only the collection experiment, e.g. to start the per-library caches of a side-by-side
-build (megafst, frames, motifs) before the studies' count tables are final; rerun with TRUE later.}
+build (megafst, frames, motifs) before the studies' count tables are final; rerun with TRUE later.
+With \code{config$count_fst = TRUE} (or \code{options(massiveNGSpipe.count_fst = TRUE)}) every table is also
+written as fst count tables (\code{QC_STATS/countTable_fst/<region>/}, see \code{collection_count_fst()}).}
 }
 \value{
 invisible(NULL)
