@@ -10,6 +10,14 @@
 # reader never sees a missing table. Copy a collection with "rsync -a" or "cp -a" (the relative
 # link and the hidden generation store come along); a copy made with a tool that follows symlinks
 # is a plain directory, which ORFik still reads and the next write turns back into a generation.
+#
+# Since ORFik 1.29.47 the directory also holds an empty lock file per region
+# (QC_STATS/countTable_fst/.<region>.wlock): one writer at a time holds an flock(2) on it, and the
+# kernel releases it when that process dies. It is never removed, and copying it along is harmless.
+# The one swap that turns a plain directory back into a generation is the only step that can be
+# left half done by a killed writer; a reader of a region in that state reads the pending data
+# where it lies and says so, and ORFik::countTable_fst_recover(file.path(QCfolder(df),
+# "countTable_fst"), region) finishes it (so does the next write of that region).
 
 #' Are fst count tables wanted for this run?
 #' @param config pipeline config (list) or NULL
