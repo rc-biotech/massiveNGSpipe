@@ -4,7 +4,13 @@
 \alias{libtype_flags}
 \title{Define the library specific steps}
 \usage{
-libtype_flags(preset, mode = "online", contam = FALSE, demultiplex = FALSE)
+libtype_flags(
+  preset,
+  mode = "online",
+  contam = FALSE,
+  demultiplex = FALSE,
+  disome_pshift = FALSE
+)
 }
 \arguments{
 \item{preset}{character, default "Ribo-seq".
@@ -21,6 +27,9 @@ STAR index during genome preparation step.}
 
 \item{demultiplex}{logical, FALSE. Add the first stage "demultiplexed" for pooled lanes
 (see \code{?demultiplex}, R/pipeline_demultiplex.R).}
+
+\item{disome_pshift}{logical, FALSE. Preset "disome" only: append the step "disome_pshifted" (leading P sites,
+R/disome_pshift.R). It is the last step, so no flag or gate of another step changes, also for finished studies.}
 }
 \value{
 a character vector with names being the grouping in functions

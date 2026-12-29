@@ -12,8 +12,10 @@
 #' STAR index during genome preparation step.
 #' @param demultiplex logical, FALSE. Add the first stage "demultiplexed" for pooled lanes
 #' (see \code{?demultiplex}, R/pipeline_demultiplex.R).
+#' @param disome_pshift logical, FALSE. Preset "disome" only: append the step "disome_pshifted" (leading P sites,
+#' R/disome_pshift.R). It is the last step, so no flag or gate of another step changes, also for finished studies.
 #' @return a character vector with names being the grouping in functions
-libtype_flags <- function(preset, mode = "online", contam = FALSE, demultiplex = FALSE) {
+libtype_flags <- function(preset, mode = "online", contam = FALSE, demultiplex = FALSE, disome_pshift = FALSE) {
   valid_presets <- c("Ribo-seq", "RNA-seq", "disome", "SSU", "PAS-seq", "empty")
 
   download_flags <- if (mode == "online") {
@@ -45,6 +47,10 @@ libtype_flags <- function(preset, mode = "online", contam = FALSE, demultiplex =
 
   full_pipe <- c(download_flags, trim_flags, align_flags, exp_flags,
                  lib_type_flags, merge_flags, format_processing, count_tables)
+  if (isTRUE(disome_pshift)) {
+    if (preset != "disome") stop("disome_pshift = TRUE is only valid for preset 'disome'")
+    full_pipe <- c(full_pipe, disome_pshift = "disome_pshifted")
+  }
   names(full_pipe) <- paste0("pipe_", names(full_pipe))
   return(full_pipe)
 }
@@ -103,7 +109,8 @@ pipeline_flags <- function(project_dir, mode = c("online", "local")[1],
                            contam = FALSE,
                            create_dirs = TRUE,
                            demultiplex = FALSE,
-                           flag_names = libtype_flags(preset, mode, contam, demultiplex)
+                           flag_names = libtype_flags(preset, mode, contam, demultiplex, disome_pshift),
+                           disome_pshift = FALSE
                            ) {
   if (preset == "empty") return(character())
   stopifnot(is(flag_names, "character"))

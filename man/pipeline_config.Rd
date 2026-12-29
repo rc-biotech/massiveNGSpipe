@@ -13,7 +13,8 @@ pipeline_config(
   blacklist = file.path(project_dir, "BLACKLIST.csv"),
   google_url = default_sheets(project_dir),
   preset = "Ribo-seq",
-  flags = pipeline_flags(project_dir, mode, preset, contam, demultiplex = demultiplex),
+  flags = pipeline_flags(project_dir, mode, preset, contam, demultiplex = demultiplex,
+    disome_pshift = disome_pshift),
   flag_steps = flag_grouping(flags),
   pipeline_steps = lapply(names(flag_steps), function(x) get(x, mode = "function")),
   mode = c("online", "local")[1],
@@ -79,7 +80,9 @@ pipeline_config(
   study_store = getOption("massiveNGSpipe.study_store", NULL),
   rrna_qc = FALSE,
   pas_protocol = NULL,
-  pas_site_reads = c("polyA", "all")[1]
+  pas_site_reads = c("polyA", "all")[1],
+  disome_pshift = FALSE,
+  disome_pshift_params = list()
 )
 }
 \arguments{
@@ -431,6 +434,11 @@ front) of a study wins.}
 
 \item{pas_site_reads}{"polyA" (default) or "all": which reads give the 3'-end (poly(A) site) tracks of the
 PAS-seq preset. "polyA" uses only reads whose poly(A) tail was seen; "all" also uses reads that end before it.}
+
+\item{disome_pshift}{logical, default FALSE. TRUE adds the last step "disome_pshifted" to preset "disome": P-site
+tracks of the leading ribosome in \code{aligned/disome_leading/}, beside the unchanged whole-read files.}
+
+\item{disome_pshift_params}{list, values that replace the defaults of \code{\link{disome_pshift_params}}.}
 
 \item{BPPARAM_MAIN}{BiocParallel::MulticoreParam(length(pipeline_steps))
 The main parallel backend for pipeline, specifying logging behavoir etc.}
