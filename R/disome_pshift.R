@@ -413,8 +413,14 @@ pipeline_disome_pshift <- function(df_list, config, params = disome_pshift_param
   invisible(NULL)
 }
 
-# covRleList, covRle and bigWig of one shifted library, the same calls as the covrle and bigwig steps of Ribo-seq
+# covRleList, covRle and bigWig of one shifted library, the same calls as the covrle and bigwig steps of Ribo-seq.
+# bigWig writer: rtracklayer, unless the user set one. ORFik's own writer (1.29.53) adds ~50 MB per file on the human
+# genome for these sparse tracks (51 MB vs 1.5 MB with identical signal).
 convert_disome_formats <- function(view, ofst, seq_info = seqinfo(view)) {
+  if (is.null(getOption("ORFik.bigwig_writer"))) {
+    old <- options(ORFik.bigwig_writer = "rtracklayer")
+    on.exit(options(old), add = TRUE)
+  }
   ORFik::convert_to_covRleList(view, in_files = ofst, seq_info = seq_info, verbose = FALSE)
   ORFik::convert_to_bigWig(view, in_files = filepath(view, "cov"), seq_info = seq_info, verbose = FALSE)
 }
