@@ -409,6 +409,14 @@ disome_unique_ofst <- function(one, out_dir) {
   ORFik::convert_bam_to_ofst_modes(one, modes = "unique", out_dirs = c(unique = out_dir))
 }
 
+# A disome step is due when the whole-read steps are finished (last flag: pcounts) and the disome steps before it are done.
+# Not step_is_next_not_done(): older studies lack flags of steps that were added later (e.g. "collapsed").
+disome_step_due <- function(config, step, experiment) {
+  order <- c("pcounts", "disome_pshifted", "disome_merged_lib", "disome_pcounts")
+  before <- order[seq_len(match(step, order) - 1L)]
+  all(vapply(before, function(s) step_is_done(config, s, experiment), NA)) && !step_is_done(config, step, experiment)
+}
+
 #' P-shift the disome libraries of each experiment (leading P site)
 #'
 #' Reads the all-mapper ofst files, calibrates offsets per library and read length, and writes ofst, covRleList, covRle
@@ -425,9 +433,12 @@ disome_unique_ofst <- function(one, out_dir) {
 pipeline_disome_pshift <- function(df_list, config, params = disome_pshift_params(as.list(config$disome_pshift_params))) {
   for (df in df_list) {
     experiment <- name(df)
-    if (!step_is_next_not_done(config, "disome_pshifted", experiment)) next
-    if (!all(df$libtype == "disome")) stop(experiment, ": disome P-shifting needs libtype 'disome', found ",
-                                            paste(unique(df$libtype), collapse = ", "))
+    if (!disome_step_due(config, "disome_pshifted", experiment)) next
+    is_disome <- df$libtype == "disome"
+    if (!any(is_disome)) stop(experiment, ": disome P-shifting needs libtype 'disome', found ", paste(unique(df$libtype), collapse = ", "))
+    if (!all(is_disome)) message(experiment, ": only the ", sum(is_disome), " disome libraries are shifted, not ",
+                                 paste(sort(unique(df$libtype[!is_disome])), collapse = ", "))
+    df <- df[is_disome, ]
     uniqueMappers(df) <- FALSE
     runs <- runIDs(df)
     paths <- setNames(ofst_filepath(df), runs)
@@ -564,7 +575,7 @@ disome_merge_inputs <- function(experiments, status = "anchored", unique_mappers
 pipe_disome_pshift <- function(pipelines, config) {
   exp <- get_experiment_names(pipelines)
   acc_of <- exp_accessions(pipelines)
-  todo <- unlist(lapply(exp, function(e) step_is_next_not_done(config, "disome_pshifted", e)))
+  todo <- unlist(lapply(exp, function(e) disome_step_due(config, "disome_pshifted", e)))
   for (experiment in exp[todo]) {
     if (exp_or_study_failed(config, experiment, acc_of[experiment])) next
     if (stop_requested(config)) break

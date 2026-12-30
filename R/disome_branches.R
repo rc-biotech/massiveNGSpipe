@@ -41,7 +41,7 @@ mapper_views <- function(df, config) {
 # Study pool of each branch, same call as the merged_lib step
 pipeline_disome_merge_study <- function(df_list, config) {
   for (df in df_list) {
-    if (!step_is_next_not_done(config, "disome_merged_lib", name(df))) next
+    if (!disome_step_due(config, "disome_merged_lib", name(df))) next
     for (variant in disome_branches()) {
       view <- disome_branch(df, variant)
       if (is.null(view)) {   # a pool of an earlier run must not outlive its libraries
@@ -60,7 +60,7 @@ pipeline_disome_merge_study <- function(df_list, config) {
 # Count tables of the leading P sites
 pipeline_disome_counts <- function(df_list, config) {
   for (df in df_list) {
-    if (!step_is_next_not_done(config, "disome_pcounts", name(df))) next
+    if (!disome_step_due(config, "disome_pcounts", name(df))) next
     BPPARAM <- bpparam_from_config(config, "pcounts")
     view <- disome_branch(df, "leading")
     for (v in mapper_views(view, config)) {
@@ -77,7 +77,7 @@ pipeline_disome_counts <- function(df_list, config) {
 pipe_disome_branches <- function(pipelines, config) {
   exp <- get_experiment_names(pipelines)
   acc_of <- exp_accessions(pipelines)
-  todo <- unlist(lapply(exp, function(e) step_is_next_not_done(config, "disome_merged_lib", e) || step_is_next_not_done(config, "disome_pcounts", e)))
+  todo <- unlist(lapply(exp, function(e) disome_step_due(config, "disome_merged_lib", e) || disome_step_due(config, "disome_pcounts", e)))
   for (experiment in exp[todo]) {
     if (exp_or_study_failed(config, experiment, acc_of[experiment])) next
     if (stop_requested(config)) break
@@ -156,6 +156,7 @@ pipeline_merge_disome_org <- function(config, pipelines = pipeline_init_all(conf
 disome_status_table <- function(experiments, ...) {
   rbindlist(lapply(experiments, function(e) {
     df <- if (is.character(e)) ORFik::read.experiment(e, validate = FALSE, output.env = new.env(), ...) else e
+    if (any(df$libtype == "disome")) df <- df[df$libtype == "disome", ]
     dir <- dirname(disome_variant(df[1, ])$filepath)
     if (!file.exists(file.path(dir, "disome_status.csv"))) return(data.table(experiment = name(df), status = "not shifted", libraries = nrow(df)))
     s <- fread(file.path(dir, "disome_status.csv")); l <- fread(file.path(dir, "disome_libraries.csv"))

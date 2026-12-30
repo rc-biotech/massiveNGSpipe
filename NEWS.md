@@ -1,6 +1,6 @@
 # massiveNGSpipe NEWS
 
-## 2026-12-30 (0.0.4.4): disome P sites, leading and trailing branch
+## 2026-12-30 (0.0.4.5): disome P sites, leading and trailing branch
 
 - Preset "disome" has three new last steps (default on; `pipeline_config(disome_pshift = FALSE)` gives the old steps):
   `disome_pshifted`, `disome_merged_lib`, `disome_pcounts`. All other presets are unchanged, and the whole-read files,

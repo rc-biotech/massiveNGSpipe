@@ -409,3 +409,16 @@ test_that("missing unique-mapper ofst files are made from the BAM: only NH = 1 r
   m <- file.mtime(f); expect_silent(disome_ensure_unique_ofst(df)); expect_identical(file.mtime(f), m)
   unlink(c(f, df$filepath)); expect_error(disome_ensure_unique_ofst(df), "no BAM to make it from: A")
 })
+
+test_that("a mixed experiment shifts only its disome libraries; an older study without a later-added flag is still due", {
+  set.seed(14); df <- sim_study(list(A = sim_library(ann, truth), B = sim_library(ann, truth), C = sim_library(ann, truth)))
+  df@listData$libtype <- c("disome", "RFP", "trisome"); cfg <- sim_config(params = list(nuclease = c(A = "RNase I", B = "RNase I")))
+  for (s in setdiff(names(cfg$flag), grep("^disome_", names(cfg$flag), value = TRUE))) set_flag(cfg, s, name(df))
+  remove_flag(cfg, "collapsed", name(df)); expect_false(step_is_next_not_done(cfg, "disome_pshifted", name(df)))
+  expect_true(disome_step_due(cfg, "disome_pshifted", name(df))); expect_false(disome_step_due(cfg, "disome_merged_lib", name(df)))
+  run_step(df, cfg)
+  al <- dirname(df$filepath[1]); expect_identical(list.files(file.path(al, "disome_leading", "pshifted"), "ofst$"), "A_pshifted.ofst")
+  expect_identical(as.character(ORFik::runIDs(disome_branch(df))), "A"); expect_equal(disome_status_table(list(df))$libraries, 1)
+  expect_false(disome_step_due(cfg, "disome_pshifted", name(df))); expect_true(disome_step_due(cfg, "disome_merged_lib", name(df)))
+  remove_flag(cfg, "pcounts", name(df)); expect_false(disome_step_due(cfg, "disome_merged_lib", name(df)))
+})
