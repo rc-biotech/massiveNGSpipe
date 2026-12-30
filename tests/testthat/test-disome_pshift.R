@@ -229,18 +229,21 @@ test_that("a rerun redoes only libraries whose offsets changed; the trailing sit
   expect_equal(e[order(strand, start)], g[order(strand, start)])               # exactly the read 5' ends
 })
 
-test_that("trailing P site: 5' end + 13 nt only for RNase I libraries with a clean stop peak, the 5' end for all others", {
+test_that("trailing P site: from the 5' end only for RNase I libraries with a clean stop peak, the 5' end for all others", {
   set.seed(10); clean <- sim_library(ann, truth); flat <- sim_library(ann, truth, n_stop = 0)
   df <- sim_study(list(A = clean, B = clean, C = clean, D = flat))
   cfg <- sim_config(params = list(variants = "trailing", nuclease = c(A = "RNaseI", B = "MNase", D = "RNase I"))); run_step(df, cfg)
   lib <- fread(file.path(dirname(df$filepath[1]), "disome_leading", "disome_libraries.csv"))[order(Run)]
   expect_identical(lib$trailing_psite, c(TRUE, FALSE, FALSE, FALSE))
-  expect_identical(lib$trailing_source, c("5' end + 13 nt", "read 5' end only: not RNase I", "read 5' end only: nuclease not given",
+  expect_identical(lib$trailing_source, c("5' end + 11-13 nt by CDS frame", "read 5' end only: not RNase I", "read 5' end only: nuclease not given",
                                           "read 5' end only: no clean stop peak"))
   made <- function(v) sub("_pshifted.ofst", "", list.files(file.path(libFolder(disome_variant(df, v)), "pshifted"), "ofst$"))
   expect_identical(made("leading"), c("A", "B", "C", "D")); expect_identical(made("trailing"), "A"); expect_identical(made("trailing_5end"), c("B", "C", "D"))
   off <- fread(file.path(libFolder(disome_variant(df)), "disome_offsets.csv"))
-  expect_true(all(off[Run == "A" & source != "none"]$trailing_offset == 13L)); expect_true(all(is.na(off[Run != "A"]$trailing_offset)))
+  # by the frame of the simulated reads: 58 and 60 nt start in class 0 (12 nt), 62 nt in class 2 (13 nt)
+  expect_identical(off[Run == "A" & length %in% truth$length]$trailing_offset, c(12L, 12L, 13L)); expect_true(all(is.na(off[Run != "A"]$trailing_offset)))
+  expect_true(all(off[length %in% truth$length]$trailing_offset_source == "library")); expect_true(all(off[length %in% truth$length]$trailing_nt1 > 0.6))
+  expect_true(all(lib$trailing_frame0_share > 0.6)); expect_false(any(lib$trailing_smeared))   # stored for every library
   # 13 nt downstream of the read 5' end on both strands, any length (reads away from the intron)
   off13 <- data.table(length = c(56L, 60L, 69L), leading_offset = 17L, trailing_offset = 13L)
   for (tx in 1:2) for (L in off13$length) expect_identical(disome_shift_reads(sim_reads(ann, tx, 901L, L)[, `:=`(cigar = as.character(cigar), size = L)], off13, "trailing")$start, genome_site(tx, 914L))
@@ -355,6 +358,7 @@ test_that("organism merge: one track per branch, anchored studies only, nothing 
   testthat::local_mocked_bindings(read.experiment = function(e, ...) studies[[e]], .package = "ORFik")
   r <- merge(suffix = "_x")
   expect_identical(r$branch, c("leading", "trailing")); expect_equal(r$libraries, c(1, 1)); expect_true(all(grepl("all_merged-Homo_sapiens_disome_x/disome_(leading|trailing)$", r$folder)))
+  expect_false(any(fread(file.path(r$folder[2], "merge_input_files.csv"))$trailing_smeared))
   for (d in r$folder) { expect_true(file.exists(file.path(d, "all.ofst"))); expect_length(list.files(file.path(d, "bigwig")), 2); expect_identical(fread(file.path(d, "merge_input_files.csv"))$Run, "A") }
   expect_error(merge(suffix = "_x"), "use a new suffix")
   expect_equal(merge(suffix = "_all", status = c("anchored", "no_stop_peak"))[branch == "leading"]$libraries, 2)
@@ -421,4 +425,28 @@ test_that("a mixed experiment shifts only its disome libraries; an older study w
   expect_identical(as.character(ORFik::runIDs(disome_branch(df))), "A"); expect_equal(disome_status_table(list(df))$libraries, 1)
   expect_false(disome_step_due(cfg, "disome_pshifted", name(df))); expect_true(disome_step_due(cfg, "disome_merged_lib", name(df)))
   remove_flag(cfg, "pcounts", name(df)); expect_false(disome_step_due(cfg, "disome_merged_lib", name(df)))
+})
+
+test_that("trailing offsets: the CDS frame picks 11, 12 or 13 nt, with the study and then 13 nt as fallback, and marks smeared libraries", {
+  codons <- rep(400L, 20); body <- function(len, share, n = 3000) {   # share of 5' ends in class 0, 1, 2 (0-based position modulo 3)
+    data.table(tx = sample(20L, n, TRUE), nt5 = 3L * sample(30:300, n, TRUE) + 1L + sample(0:2, n, TRUE, prob = share), len = as.integer(len), n = 1) }
+  set.seed(15)
+  a <- rbind(body(58, c(.9, .05, .05)), body(59, c(.05, .05, .9)), body(60, c(.05, .9, .05)), body(61, c(.9, .05, .05), n = 100), body(63, c(1, 1, 1) / 3, n = 30))
+  b <- rbind(body(58, c(.4, .3, .3), n = 20000), body(61, c(.05, .05, .9)))
+  # one stall site with half of the reads of a length does not set the offset
+  stall <- data.table(tx = 7L, nt5 = 3L * 200L + 2L, len = 58L, n = 9000)
+  many <- rep(400L, 200); a200 <- copy(a)[, tx := sample(200L, .N, TRUE)]
+  s <- disome_trailing_offsets(list(A = rbind(a200, stall)), many)$offsets[length == 58]
+  expect_identical(s$trailing_offset, 12L); expect_gt(s$trailing_nt1, .8); expect_equal(s$trailing_reads, 12000)
+  expect_identical(disome_trailing_offsets(list(A = rbind(a200, stall)), many, disome_pshift_params(frame_gene_cap = 1))$offsets[length == 58]$trailing_offset, 11L)
+  edge <- data.table(tx = 1L, nt5 = 2L, len = 58L, n = 1e6)   # near the start codon: not CDS body
+  r <- disome_trailing_offsets(list(A = rbind(a, edge), B = b, E = data.table()), codons); o <- r$offsets
+  expect_identical(o[Run == "A" & length %in% 58:63]$trailing_offset, c(12L, 13L, 11L, 13L, 13L, 13L))
+  expect_identical(o[Run == "A" & length %in% 58:63]$trailing_offset_source, c("library", "library", "library", "study", "default", "default"))
+  expect_equal(o[Run == "A" & length == 60]$trailing_nt1, .9, tolerance = .03); expect_equal(o[Run == "A" & length == 58]$trailing_reads, 3000)
+  expect_true(all(o[trailing_offset_source == "library"]$trailing_nt1 > o[trailing_offset_source == "library", pmax(trailing_nt2, trailing_nt3)]))
+  expect_identical(r$libraries$trailing_smeared, c(FALSE, TRUE, NA)); expect_equal(r$libraries$trailing_frame0_share[2], (.4 * 20 + .9 * 3) / 23, tolerance = .02)
+  expect_identical(disome_trailing_offsets(list(A = a), codons, disome_pshift_params(smear_frame0_share = .99))$libraries$trailing_smeared, TRUE)
+  # the main group keeps the codon of 5' end + 13 nt
+  for (cl in 0:2) { nt <- 100L + (0:2)[(99L + 0:2) %% 3L == cl]; n <- nt + c(12L, 11L, 13L)[cl + 1L]; expect_identical((n - 1L) %% 3L, 0L); expect_identical((n - 1L) %/% 3L, (nt + 12L) %/% 3L) }
 })

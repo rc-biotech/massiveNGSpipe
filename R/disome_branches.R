@@ -1,7 +1,7 @@
 # After "disome_pshifted" (R/disome_pshift.R) a disome study continues as two branches with separate files at every step:
 #   leading   aligned/disome_leading/   P site of the leading (stalled) ribosome, all libraries with disome-length reads
-#   trailing  aligned/disome_trailing/  5' end + 13 nt, only RNase I libraries with a clean stop peak. Mostly the 2nd nt
-#             of the codon (reads ending 1 nt off stay in the codon): use per codon, not as reading frame
+#   trailing  aligned/disome_trailing/  5' end + 11, 12 or 13 nt per length by the CDS frame, only RNase I libraries with a
+#             clean stop peak. Libraries with a weak frame are marked (trailing_smeared), not dropped
 # Each branch is an ORFik experiment view (disome_variant()), so the Ribo-seq functions run on it unchanged:
 #   step "disome_merged_lib"  <branch>/pshifted_merged/disome.ofst (+ unique_mappers/)   study pool per branch
 #   step "disome_pcounts"     disome_leading/QC_STATS/countTable_<region>.qs             LEADING ONLY: one count per disome
@@ -140,7 +140,7 @@ pipeline_merge_disome_org <- function(config, pipelines = pipeline_init_all(conf
       if (reads != expected) stop("Merged track lost reads: ", merged, " (", reads, " of ", expected, ")")
       convert_disome_formats(view, merged)
       if (!identical(before, merge_input_file_inventory(inp$path, mapper))) stop("Merge inputs changed while merging ", merged)
-      write_csv_atomic(cbind(inp[, .(experiment, Run, status)], before), file.path(out, "merge_input_files.csv"))
+      write_csv_atomic(cbind(inp[, .(experiment, Run, status, trailing_smeared)], before), file.path(out, "merge_input_files.csv"))
       done[[length(done) + 1L]] <- data.table(organism = org, branch = branch, mapper = mapper, studies = uniqueN(inp$experiment),
                                               libraries = nrow(inp), reads = reads, folder = normalizePath(out))
     }
@@ -151,8 +151,8 @@ pipeline_merge_disome_org <- function(config, pipelines = pipeline_init_all(conf
 #' Status of P-shifted disome studies
 #' @param experiments character, experiment names, or a list of ORFik experiments
 #' @param ... passed to \code{ORFik::read.experiment}
-#' @return data.table, one row per study: stop-peak status and height, libraries shifted, refused and with a trailing
-#'  P site, aligned and shifted reads, frame-0 share. Studies not yet shifted have status "not shifted".
+#' @return data.table, one row per study: stop-peak status and height, libraries shifted, refused, with a trailing
+#'  P site and with smeared trailing frames, median share of trailing P sites on the first nt of a codon, aligned and shifted reads, frame-0 share. Studies not yet shifted have status "not shifted".
 #' @export
 disome_status_table <- function(experiments, ...) {
   rbindlist(lapply(experiments, function(e) {
@@ -162,7 +162,8 @@ disome_status_table <- function(experiments, ...) {
     if (!file.exists(file.path(dir, "disome_status.csv"))) return(data.table(experiment = name(df), status = "not shifted", libraries = nrow(df)))
     s <- fread(file.path(dir, "disome_status.csv")); l <- fread(file.path(dir, "disome_libraries.csv"))
     data.table(experiment = name(df), status = s$status, libraries = nrow(df), peak_codon = s$peak_codon, peak_ratio = as.numeric(s$peak_ratio),
-               refused = sum(l$refused), with_trailing_psite = sum(l$trailing_psite), reads_aligned = sum(as.numeric(l$reads_aligned)),
+               refused = sum(l$refused), with_trailing_psite = sum(l$trailing_psite),
+               smeared = sum(as.logical(l$trailing_smeared), na.rm = TRUE), trailing_frame0_share = stats::median(as.numeric(l$trailing_frame0_share), na.rm = TRUE), reads_aligned = sum(as.numeric(l$reads_aligned)),
                reads_shifted = sum(as.numeric(l$reads_shifted), na.rm = TRUE), frame0_share = as.numeric(s$frame0_share))
   }), fill = TRUE)
 }

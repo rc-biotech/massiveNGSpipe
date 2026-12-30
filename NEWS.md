@@ -1,18 +1,30 @@
 # massiveNGSpipe NEWS
 
+## 2026-12-30 (0.0.4.6): trailing disome P sites on the first nucleotide of the codon
+
+- The trailing offset is no longer 13 nt for all reads. Per library and read length it is 11, 12 or 13 nt, the one that puts
+  most coding-sequence reads on the first nucleotide of a codon (`disome_trailing_offsets()`, frame class from ORFik's
+  `shift_frame_class()`). One gene counts for at most 1% of the reads of a length, so a single stall site cannot set the
+  offset. Lengths without a clear class take the class of the study, then 13 nt.
+  `disome_offsets.csv` holds the source and the shares of the three codon positions for every library and length.
+- The frame does not validate the codon. It cannot tell 11 from 14 nt, and at offset 11 the next codon is often as well
+  supported. Under the model used so far, slightly fewer single reads land on the right codon than with 13 nt (median
+  0.88 against 0.91; yeast 0.63 against 0.85), because 13 nt lies in the middle of the codon and absorbs trimming by 1 nt.
+- `trailing_smeared` marks libraries with less than 56% of trailing P sites on the first nucleotide
+  (`disome_libraries.csv`, `disome_status_table()`, `merge_input_files.csv`). It is a mark only: nothing is dropped.
+- The leading track, whole-read files and count tables are unchanged.
+
 ## 2026-12-30 (0.0.4.5): disome P sites, leading and trailing branch
 
 - Preset "disome" has three new last steps (default on; `pipeline_config(disome_pshift = FALSE)` gives the old steps):
   `disome_pshifted`, `disome_merged_lib`, `disome_pcounts`. All other presets are unchanged, and the whole-read files,
   tracks and count tables of disome studies stay as they are.
 - Each study continues as two branches with separate files: `aligned/disome_leading/` (P site from the read 3' end,
-  offset per run and read length set at the stop codon) and `aligned/disome_trailing/` (read 5' end + 13 nt; only
+  offset per run and read length set at the stop codon) and `aligned/disome_trailing/` (from the read 5' end, see 0.0.4.6; only
   libraries with a recorded RNase I digestion and a clean stop peak). Libraries that do not qualify get the bare 5' end in
   `aligned/disome_trailing_5end/`. The nuclease comes from `<project>/disome_nuclease.csv` (Run, nuclease).
 - Not supported by the data so far: the exact codon of the trailing P site. The 13-nt rule was not shown to be better than
   a fixed distance behind the leading ribosome in an independent test. Use trailing tracks as profiles.
-- Trailing positions lie mostly on the second nucleotide of the codon (61% in GSE308359, 24% on the first), which keeps
-  reads that end 1 nt earlier or later in the same codon. Read the trailing track per codon, never as reading frame.
 - In experiments that also hold trisome or Ribo-seq libraries only the disome libraries are shifted.
 - Count tables (`disome_leading/QC_STATS`) count the leading P site only: one count per disome, for the region that
   holds the leading P site, also when the trailing ribosome lies upstream in another region.

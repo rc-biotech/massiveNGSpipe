@@ -24,7 +24,8 @@ disome_merge_inputs(
 \item{...}{passed to \code{ORFik::read.experiment}}
 }
 \value{
-data.table(experiment, Run, status, peak_codon, peak_ratio, included, path); path is NA when excluded
+data.table(experiment, Run, status, peak_codon, peak_ratio, trailing_smeared, included, path); path is NA when
+excluded. \code{trailing_smeared} is only a mark: smeared libraries stay included.
 }
 \description{
 Merge the returned paths with \code{ORFik::mergeLibs(mode = "all", keep_all_scores = FALSE)} into

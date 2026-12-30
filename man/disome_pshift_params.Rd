@@ -12,7 +12,11 @@ disome_pshift_params(...)
 \value{
 a list: \code{lengths} read lengths written to the shifted track; \code{calibration_lengths} read lengths
 calibrated; \code{leading_range} nt from the 3' end searched for the stop peak; \code{trailing_offset} nt from the 5'
-end to the trailing P site, the same for all lengths; \code{nuclease} enzyme of the disome digestion,
+end to the trailing P site where neither the library nor the study shows a CDS frame (see
+\code{\link{disome_trailing_offsets}}); \code{smear_frame0_share} a library whose trailing P sites have a smaller share
+on the first nt of the codon is marked as smeared (default 0.56, the dip between the two groups of the 283 eukaryotic
+disome libraries of 2026-12); \code{frame_gene_cap} largest weight of one gene in the frame of the trailing side, as share
+of the reads of that length: one strong stall site must not set the offset. With fewer than 100 genes an equal share per gene; \code{nuclease} enzyme of the disome digestion,
 named by Run, or a csv file with the columns Run and nuclease; default NULL reads \code{<project>/disome_nuclease.csv}
 if it exists. A library that is not listed counts as unknown and gets no trailing P site; \code{min_reads} CDS-interior reads needed per library and length;
 \code{min_peak_ratio}, \code{min_peak_reads} stop peak of one length (over the mean 60-150 nt upstream; raw reads);

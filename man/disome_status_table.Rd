@@ -12,8 +12,8 @@ disome_status_table(experiments, ...)
 \item{...}{passed to \code{ORFik::read.experiment}}
 }
 \value{
-data.table, one row per study: stop-peak status and height, libraries shifted, refused and with a trailing
-P site, aligned and shifted reads, frame-0 share. Studies not yet shifted have status "not shifted".
+data.table, one row per study: stop-peak status and height, libraries shifted, refused, with a trailing
+P site and with smeared trailing frames, median share of trailing P sites on the first nt of a codon, aligned and shifted reads, frame-0 share. Studies not yet shifted have status "not shifted".
 }
 \description{
 Status of P-shifted disome studies

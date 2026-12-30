@@ -28,8 +28,9 @@ single study, for a merged track and for a collection of libraries of many studi
 \describe{
 \item{leading}{leading P site, one position per read (default)}
 \item{trailing_5end}{read 5' end with the read length in \code{size}: marks the trailing ribosome without naming a codon}
-\item{trailing}{trailing P site, 5' end + \code{trailing_offset} (13 nt) for all lengths; only RNase I libraries with a clean
-stop-codon peak. Other libraries get trailing_5end instead. The codon rests on a model, not on a known position}
+\item{trailing}{trailing P site, 5' end + 11 to 13 nt, set per library and length by the CDS reading frame
+(\code{\link{disome_trailing_offsets}}); only RNase I libraries with a clean stop-codon peak. Other libraries get
+trailing_5end instead. The whole codon rests on a model, not on a known position}
 \item{whole}{the aligned whole reads}
 }
 The BAM paths of a shifted variant do not exist: read whole reads through variant "whole".
