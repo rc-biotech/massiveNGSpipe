@@ -36,8 +36,9 @@ new size/mtime into the manifest (status "fresh", reason "restamped")}
 \item{...}{passed to \code{collection_product_context()} when \code{collection} is not a context}
 }
 \value{
-data.table(id, status, reason, seconds, outputs), invisibly; status is one of
-fresh, stale, built, adopted, disabled, locked, failed, and in a dry run "stale (upstream)" for
+data.table(id, status, reason, seconds, outputs), invisibly (seconds: build time, in a dry run the estimate of
+products that have one); status is one of
+fresh, stale, built, adopted, disabled, skipped, locked, failed, and in a dry run "stale (upstream)" for
 products depending on a stale one
 }
 \description{

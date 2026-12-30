@@ -38,4 +38,6 @@ data.table of statuses with a collection column, invisibly
 \description{
 Same calling convention as \code{fst_megaformat_make()} / \code{meta_meta_motif_motif()}; run it
 after those steps and \code{metadata_qc_table()} (their outputs are inputs of the app products).
+Without \code{organisms}, the organism collections of at most 10 libraries are visited too, for the products registered
+with \code{small_collections = TRUE} (e.g. \code{depletion_oligos}).
 }

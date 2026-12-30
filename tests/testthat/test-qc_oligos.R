@@ -35,6 +35,19 @@ test_that("oligo_top_sequences reads the head of a collapsed fasta and sorts by 
   expect_true(is.na(massiveNGSpipe:::oligo_collapsed_file(d, "SRR2")))
 })
 
+test_that("oligo_top_sequences joins sequences that are wrapped over several lines", {
+  fa <- tempfile(fileext = ".fasta.gz"); on.exit(unlink(fa), add = TRUE)
+  long <- strrep("ACGTA", 20)
+  con <- gzfile(fa, "w")
+  writeLines(c(">seq1_x9", "ACGT", ">seq2_x8", substring(long, 1, 80), substring(long, 81), ">seq3_x7", "GGGA", ">seq4_x6",
+               substring(long, 3, 82), substring(long, 83), ">seq5_x5", "TTTT"), con); close(con)
+  for (n in 1:6) {
+    x <- oligo_top_sequences(fa, top_n = n)
+    expect_equal(x$count, head(c(9, 8, 7, 6, 5), n))
+    expect_equal(x$seq, head(c("ACGT", long, "GGGA", substring(long, 3), "TTTT"), n))
+  }
+})
+
 test_that("oligo_rrna_peaks clusters overlapping fragments and gives the antisense oligo of the seed", {
   rec <- paste0(strrep("A", 10), "GATTACAGATTACAGATTACAGATTACAGATTAC", strrep("C", 40), "TTTGGGCCCAAATTTGGGCCCAAATTTGG", strrep("T", 10))
   ref <- list(seqs = c(R28 = rec), classes = data.table::data.table(record = "R28", class = "28S", source = "NR_X.1:101-300"))

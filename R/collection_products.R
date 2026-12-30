@@ -50,21 +50,34 @@ collection_products_env$registry <- list()
 #'   \code{collection_products_update()}
 #' @param description character, one line for listings
 #' @param overwrite logical, replace an existing registration with the same id
+#' @param skip function(ctx) -> character(1), reason why the product cannot be made for this collection ("" when it can),
+#'   checked before the inputs. A builder that finds out later stops with a condition of class
+#'   \code{"collection_product_skip"}. Both give status "skipped"; existing outputs are kept.
+#' @param estimate function(ctx, old, sig) -> numeric(1) or NULL, expected seconds of a build (shown by a dry run);
+#'   \code{old} is the manifest of the last build (or NULL), \code{sig} the current signature
+#' @param status_file character or NULL, small JSON (relative to the collection directory) with status and reason, written
+#'   when the product is skipped or fails and removed when it is built
+#' @param strict_inputs logical, TRUE: a build whose inputs changed meanwhile is not published. FALSE: it is published with
+#'   the signature from before the build, so the next run rebuilds it.
+#' @param small_collections logical, TRUE: \code{collection_products_make()} also builds it for collections of at most 10 libraries
 #' @return the id, invisibly
 #' @export
 collection_product_register <- function(id, builder, outputs, inputs = function(ctx) character(),
                                         version = 1L, params = function(ctx) list(),
                                         enabled = function(ctx) TRUE, cache_dir = NULL,
                                         depends = character(), group = "app", description = "",
-                                        overwrite = FALSE, content = function(ctx) list()) {
+                                        overwrite = FALSE, content = function(ctx) list(), skip = function(ctx) "",
+                                        estimate = NULL, status_file = NULL, strict_inputs = TRUE,
+                                        small_collections = FALSE) {
   stopifnot(is.character(id), length(id) == 1L, grepl("^[A-Za-z0-9_.-]+$", id),
             is.function(builder), is.function(outputs), is.function(inputs), is.function(params),
-            is.function(enabled), is.function(content), length(version) == 1L, is.character(depends), is.character(group))
+            is.function(enabled), is.function(content), is.function(skip), length(version) == 1L, is.character(depends), is.character(group))
   if (!overwrite && !is.null(collection_products_env$registry[[id]]))
     stop("Collection product already registered: ", id, " (use overwrite = TRUE)")
   collection_products_env$registry[[id]] <- list(id = id, builder = builder, outputs = outputs, inputs = inputs,
     version = as.character(version), params = params, enabled = enabled, cache_dir = cache_dir,
-    depends = depends, group = group, description = description, content = content)
+    depends = depends, group = group, description = description, content = content, skip = skip, estimate = estimate,
+    status_file = status_file, strict_inputs = strict_inputs, small_collections = small_collections)
   invisible(id)
 }
 
@@ -248,6 +261,27 @@ collection_product_stale_reason <- function(old, sig, outputs) {
   ""
 }
 
+# Status file of a product (status_file =): why there is no (new) output. key: signature digest of a skip found by the
+# builder, so the same inputs are not tried again. A built product has no status file.
+collection_product_write_status <- function(path, id, status, reason, key = "") {
+  old <- collection_product_read_status(path)
+  if (identical(c(old$status, old$reason, old$key), c(status, reason, key))) return(invisible(FALSE))
+  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  tmp <- paste0(path, ".tmp-", Sys.getpid())
+  jsonlite::write_json(list(product = id, status = status, reason = reason, key = key,
+                            date_utc = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")), tmp, auto_unbox = TRUE, pretty = TRUE)
+  collection_product_publish(tmp, path)
+}
+
+collection_product_read_status <- function(path) {
+  if (is.null(path) || !file.exists(path)) return(NULL)
+  tryCatch(jsonlite::read_json(path), error = function(e) NULL)
+}
+
+collection_product_signature_key <- function(sig) {
+  digest::digest(list(sig$version, sig$params, sig$runs_digest, lapply(sig$inputs, unclass)), algo = "xxhash64")
+}
+
 # Move a finished temporary file or directory over the output.
 collection_product_publish <- function(tmp, final) {
   if (!file.exists(tmp)) stop("Builder did not write ", final)
@@ -300,8 +334,9 @@ collection_products_ordered <- function(ids) {
 #' @param restamp logical, when inputs were rewritten with unchanged content fingerprints, write their
 #'   new size/mtime into the manifest (status "fresh", reason "restamped")
 #' @param ... passed to \code{collection_product_context()} when \code{collection} is not a context
-#' @return data.table(id, status, reason, seconds, outputs), invisibly; status is one of
-#'   fresh, stale, built, adopted, disabled, locked, failed, and in a dry run "stale (upstream)" for
+#' @return data.table(id, status, reason, seconds, outputs), invisibly (seconds: build time, in a dry run the estimate of
+#'   products that have one); status is one of
+#'   fresh, stale, built, adopted, disabled, skipped, locked, failed, and in a dry run "stale (upstream)" for
 #'   products depending on a stale one
 #' @export
 collection_products_update <- function(collection, products = NULL, group = "app", force = FALSE,
@@ -324,11 +359,20 @@ collection_products_update <- function(collection, products = NULL, group = "app
     on <- tryCatch(isTRUE(p$enabled(ctx)), error = function(e) FALSE)
     if (!on) return(row("disabled"))
     outputs <- collection_product_path(ctx, p$outputs(ctx))
+    status_file <- if (!is.null(p$status_file)) collection_product_path(ctx, p$status_file)
+    note <- function(status, reason, key = "") if (!is.null(status_file) && !dry_run)
+      try(collection_product_write_status(status_file, id, status, reason, key), silent = TRUE)
+    why <- tryCatch(p$skip(ctx), error = function(e) e)
+    if (inherits(why, "error")) { note("failed", conditionMessage(why)); return(row("failed", conditionMessage(why))) }
+    if (nzchar(why)) { note("skipped", why); return(row("skipped", why, outputs = outputs)) }
     pctx <- ctx
     if (!is.null(p$cache_dir)) pctx$cache_dir <- collection_product_path(ctx, p$cache_dir)
     manifest <- collection_product_manifest_path(outputs, id)
     sig <- tryCatch(collection_product_signature(p, pctx), error = function(e) e)
-    if (inherits(sig, "error")) return(row("failed", conditionMessage(sig)))
+    if (inherits(sig, "error")) { note("failed", conditionMessage(sig)); return(row("failed", conditionMessage(sig))) }
+    earlier <- collection_product_read_status(status_file)
+    if (!force && identical(earlier$status, "skipped") && identical(earlier$key, collection_product_signature_key(sig)))
+      return(row("skipped", earlier$reason, outputs = outputs))
     old <- if (file.exists(manifest)) tryCatch(readRDS(manifest), error = function(e) NULL)
     reason <- if (force) "forced" else collection_product_stale_reason(old, sig, outputs)
     if (dry_run) {
@@ -338,7 +382,8 @@ collection_products_update <- function(collection, products = NULL, group = "app
         return(row("stale (upstream)", paste("after", paste(upstream, collapse = ",")), outputs = outputs))
       }
       if (nzchar(reason)) stale_ids <<- c(stale_ids, id)
-      return(row(if (nzchar(reason)) "stale" else "fresh", reason, outputs = outputs))
+      secs <- if (nzchar(reason) && !is.null(p$estimate)) tryCatch(as.numeric(p$estimate(pctx, old, sig)), error = function(e) NA_real_)
+      return(row(if (nzchar(reason)) "stale" else "fresh", reason, if (is.null(secs)) NA_real_ else secs, outputs))
     }
     if (!nzchar(reason) && isTRUE(attr(reason, "restamp")) && restamp) {
       # Inputs rewritten with the same used content: record their new size/mtime (unless they changed again)
@@ -376,14 +421,19 @@ collection_products_update <- function(collection, products = NULL, group = "app
       sig$content <- collection_product_content_record(sig$content)
       p$builder(pctx, tmp)
       # Inputs rewritten during the build: publish nothing, the next run rebuilds
-      after <- collection_product_input_sig(p$inputs(pctx))
-      if (!collection_product_same_sig(after, sig$inputs)) stop("inputs changed during the build")
+      if (p$strict_inputs && !collection_product_same_sig(collection_product_input_sig(p$inputs(pctx)), sig$inputs))
+        stop("inputs changed during the build")
       for (k in seq_along(outputs)) collection_product_publish(tmp[[k]], outputs[[k]])
       TRUE
     }, error = function(e) e)
     unlink(tmp[file.exists(tmp)], recursive = TRUE)
     secs <- round(as.numeric(difftime(Sys.time(), t0, units = "secs")), 2)
+    if (inherits(built, "collection_product_skip")) {
+      note("skipped", conditionMessage(built), collection_product_signature_key(sig))
+      return(row("skipped", conditionMessage(built), secs, outputs))
+    }
     if (inherits(built, "error")) {
+      note("failed", conditionMessage(built))
       warning("Collection product ", id, " failed for ", ctx$name, ": ", conditionMessage(built), call. = FALSE)
       return(row("failed", conditionMessage(built), secs, outputs))
     }
@@ -393,6 +443,7 @@ collection_products_update <- function(collection, products = NULL, group = "app
     mtmp <- paste0(manifest, ".tmp-", Sys.getpid())
     saveRDS(sig, mtmp)
     collection_product_publish(mtmp, manifest)
+    if (!is.null(status_file)) unlink(status_file)
     row("built", reason, secs, outputs)
   })
   res <- data.table::rbindlist(res)
@@ -405,6 +456,8 @@ collection_products_update <- function(collection, products = NULL, group = "app
 #'
 #' Same calling convention as \code{fst_megaformat_make()} / \code{meta_meta_motif_motif()}; run it
 #' after those steps and \code{metadata_qc_table()} (their outputs are inputs of the app products).
+#' Without \code{organisms}, the organism collections of at most 10 libraries are visited too, for the products registered
+#' with \code{small_collections = TRUE} (e.g. \code{depletion_oligos}).
 #' @param all_exp,lib_type,organisms as in \code{fst_megaformat_make()}
 #' @param qc_file per-sample QC table, default \code{<project>/metadata_done_samples_extended_qc.csv}
 #'   of \code{config} for Ribo-seq (NULL otherwise)
@@ -420,8 +473,15 @@ collection_products_make <- function(all_exp = list.experiments(validate = FALSE
                                      force = FALSE, dry_run = FALSE, adopt = FALSE, ...) {
   if (is.null(qc_file) && identical(lib_type, "RFP") && !is.null(config))
     qc_file <- file.path(config$project, "metadata_done_samples_extended_qc.csv")
-  out <- lapply(organisms, function(org) {
-    res <- tryCatch(collection_products_update(org, products = products, group = group, force = force,
+  small <- character()
+  if (missing(organisms)) small <- all_exp[!(organism %in% "all_species") & samples <= 10 &
+                                             name == organism_collection_exp_name(organism)][order(samples, decreasing = TRUE)]$name
+  reg <- collection_products_env$registry
+  small_ids <- names(reg)[vapply(reg, function(p) isTRUE(p$small_collections) &&
+                                   (if (is.null(products)) p$group %in% group else p$id %in% products), logical(1))]
+  if (!length(small_ids)) small <- character()
+  out <- lapply(c(organisms, small), function(org) {
+    res <- tryCatch(collection_products_update(org, products = if (org %in% small) small_ids else products, group = group, force = force,
                                                dry_run = dry_run, adopt = adopt, qc_file = qc_file, ...),
                     error = function(e) {
                       warning("Collection products failed for ", org, ": ", conditionMessage(e), call. = FALSE)

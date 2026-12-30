@@ -1,5 +1,23 @@
 # massiveNGSpipe NEWS
 
+## 2026-12-30 (0.0.4.7): depletion oligo tables for all species, with cache; swap check
+
+- New collection product `depletion_oligos`: the tables of `oligo_candidates_update()` (`<collection>/QC/oligo_*.csv`) for every
+  Ribo-seq collection, also those with 10 libraries or fewer. An unchanged collection is skipped without reading a library.
+  Otherwise only new or changed libraries are read (size and modification time of the collapsed file and the fastp report)
+  and only unknown sequences are aligned. The cache is in `<project>/qc_cache/depletion_oligos`, outside the collection
+  folder, so it survives a rebuild and swap (`?oligo_cache`). `oligo_candidates_update()` still works alone (`cache_dir = `).
+- rRNA reference: rRNA QC fasta, else `rRNA.fasta` from the GTF, else the rRNA features of the annotation cut out of the
+  genome (`rRNA.fasta` is empty for most RefSeq annotations). The manifest names the reference and the rRNAs in it.
+  Without 18S / 28S or 16S / 23S, without a usable library, and for viruses the product is skipped; the reason is in
+  `QC/oligo_status.json`. Host x construct collections use the rRNA of the host.
+- `collection_product_register()` has new arguments `skip`, `estimate`, `status_file`, `strict_inputs` and `small_collections`;
+  a dry run gives the reason and the expected seconds.
+- `collection_swap_lost()` and `collection_swap_inventory()` list the products that a swap of a rebuilt collection would lose;
+  `release_tools/swap.R` stops when there are any.
+- Bug fix: `oligo_top_sequences()` failed on collapsed files with wrapped sequences (reads over 80 nt), and the library
+  was reported as having no collapsed file.
+
 ## 2026-12-30 (0.0.4.6): trailing disome P sites on the first nucleotide of the codon
 
 - The trailing offset is no longer 13 nt for all reads. Per library and read length it is 11, 12 or 13 nt, the one that puts

@@ -17,7 +17,12 @@ collection_product_register(
   group = "app",
   description = "",
   overwrite = FALSE,
-  content = function(ctx) list()
+  content = function(ctx) list(),
+  skip = function(ctx) "",
+  estimate = NULL,
+  status_file = NULL,
+  strict_inputs = TRUE,
+  small_collections = FALSE
 )
 }
 \arguments{
@@ -54,6 +59,21 @@ passed to the builder as \code{ctx$cache_dir}}
 product uses only the rows \code{key_col \%in\% keys} and the columns \code{cols}. A rewrite of such a
 file that leaves those rows unchanged does not make the product stale (each path must also be in
 \code{inputs})}
+
+\item{skip}{function(ctx) -> character(1), reason why the product cannot be made for this collection ("" when it can),
+checked before the inputs. A builder that finds out later stops with a condition of class
+\code{"collection_product_skip"}. Both give status "skipped"; existing outputs are kept.}
+
+\item{estimate}{function(ctx, old, sig) -> numeric(1) or NULL, expected seconds of a build (shown by a dry run);
+\code{old} is the manifest of the last build (or NULL), \code{sig} the current signature}
+
+\item{status_file}{character or NULL, small JSON (relative to the collection directory) with status and reason, written
+when the product is skipped or fails and removed when it is built}
+
+\item{strict_inputs}{logical, TRUE: a build whose inputs changed meanwhile is not published. FALSE: it is published with
+the signature from before the build, so the next run rebuilds it.}
+
+\item{small_collections}{logical, TRUE: \code{collection_products_make()} also builds it for collections of at most 10 libraries}
 }
 \value{
 the id, invisibly

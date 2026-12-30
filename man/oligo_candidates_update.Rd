@@ -18,7 +18,8 @@ oligo_candidates_update(
   contaminant_index = NULL,
   threads = 4L,
   star = getOption("massiveNGSpipe.star_binary", ORFik::STAR.install()),
-  BPPARAM = BiocParallel::SerialParam()
+  BPPARAM = BiocParallel::SerialParam(),
+  cache_dir = NULL
 )
 }
 \arguments{
@@ -51,7 +52,10 @@ else \code{<ref>/<organism>/tRNA.fasta}; NA: skip)}
 
 \item{star}{path to STAR}
 
-\item{BPPARAM}{BiocParallel param over libraries (reading the JSON and collapsed reads)}
+\item{BPPARAM}{BiocParallel param over studies (reading the JSON and collapsed reads)}
+
+\item{cache_dir}{folder of the library and alignment cache (see \code{\link{oligo_cache}}); NULL (default): no cache,
+every library is read and every sequence is aligned. The tables are the same with and without a cache.}
 }
 \value{
 list of the written tables, invisibly
