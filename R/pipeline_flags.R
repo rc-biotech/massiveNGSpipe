@@ -1,3 +1,5 @@
+pipeline_presets <- function() c("Ribo-seq", "RNA-seq", "disome", "SSU", "PAS-seq", "empty")
+
 #' Define the library specific steps
 #'
 #' This is called flags
@@ -19,7 +21,7 @@
 #' @return a character vector with names being the grouping in functions
 libtype_flags <- function(preset, mode = "online", contam = FALSE, demultiplex = FALSE,
                           disome_pshift = identical(preset, "disome")) {
-  valid_presets <- c("Ribo-seq", "RNA-seq", "disome", "SSU", "PAS-seq", "empty")
+  valid_presets <- pipeline_presets()
 
   download_flags <- if (mode == "online") {
     c(fetch = "start", fetch = "fetch")

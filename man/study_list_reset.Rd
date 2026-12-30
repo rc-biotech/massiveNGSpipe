@@ -9,7 +9,7 @@ study_list_reset(config, experiments)
 \arguments{
 \item{config}{the mNGSp config}
 
-\item{experiments}{character, experiment names (\if{html}{\out{<study>}}-\if{html}{\out{<organism folder>}})}
+\item{experiments}{character, experiment IDs from study_list_plan(), including any preset suffix}
 }
 \value{
 invisible experiments

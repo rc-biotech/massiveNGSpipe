@@ -44,17 +44,19 @@ study_list_plan <- function(study_list, config, keep = character(), trim_table =
   if (!is.null(organisms))
     meta_rows <- meta_rows[paste(BioProject, ScientificName) %in% paste(organisms$BioProject, organisms$ScientificName)]
   missing <- setdiff(todo, c(final$BioProject, final$study_accession))
-  ref <- config$config["ref"]; bam <- config$config["bam"]
+  ref <- config$config["ref"]
   # experiments are named by study_accession (a GEO series for many studies), not by BioProject: name the plan the same way,
   # otherwise --reset clears a non-existing <BioProject>-<organism> and the real <GSE>-<organism> keeps its flags and folder
   plan <- meta_rows[, .(runs = .N), by = .(study = BioProject, accession = study_accession, organism = ScientificName)]
   steps <- names(config$flag)
   if (nrow(plan)) {
-    plan[, experiment := paste(accession, reference_folder_name(organism), sep = "-")]
+    paths <- Map(function(a, org) path_config(paste(a, org, sep = "-"), org, config, create_dirs = FALSE),
+                 plan$accession, reference_folder_name(plan$organism))
+    plan[, experiment := vapply(paths, `[[`, "", "exp", USE.NAMES = FALSE)]
     rf <- file.path(ref, reference_folder_name(plan$organism))
     plan[, reference_complete := file.exists(file.path(rf, "outputs.rds")) &
                                  file.exists(file.path(rf, "STAR_index", "genomeDir", "SA"))]
-    plan[, folder_exists := dir.exists(file.path(bam, experiment))]
+    plan[, folder_exists := dir.exists(vapply(paths, `[[`, "", "bam"))]
     done <- vapply(plan$experiment, function(e) vapply(steps, function(s) step_is_done(config, s, e), logical(1)),
                    logical(length(steps)))
     done <- matrix(done, nrow = length(steps))
@@ -80,15 +82,31 @@ study_list_plan <- function(study_list, config, keep = character(), trim_table =
 #' and the experiment CSV. Raw FASTQ is downloaded again for online studies. A production action: only
 #' \code{mngsp run --apply --reset} calls it.
 #' @param config the mNGSp config
-#' @param experiments character, experiment names (<study>-<organism folder>)
+#' @param experiments character, experiment IDs from study_list_plan(), including any preset suffix
 #' @return invisible experiments
 #' @export
 study_list_reset <- function(config, experiments) {
   if (!length(experiments)) return(invisible(experiments))
+  # Validate the entire batch before clearing even one flag. Round-trip IDs through
+  # the pipeline because the modality suffix is not part of the folder basename.
+  stopifnot(is.character(experiments), length(config$preset) == 1L, config$preset %in% pipeline_presets())
+  suffix <- paste0("_(", paste(setdiff(pipeline_presets(), "Ribo-seq"), collapse = "|"), ")$")
+  dirs <- vapply(experiments, function(e) {
+    base <- sub(suffix, "", e)
+    if (is.na(e) || !nzchar(base) || base %in% c(".", "..") || grepl("[/\\*?[]", e))
+      stop("Unsafe reset target: ", e)
+    conf <- path_config(base, "", config, create_dirs = FALSE)
+    d <- sub("/$", "", conf[["bam"]])
+    if (conf[["exp"]] != e || utils::file_test("-L", d) ||
+        (config$preset != "Ribo-seq" && utils::file_test("-L", dirname(d))))
+      stop("Refusing reset of ", e, ": target does not match modality ", config$preset)
+    d
+  }, "", USE.NAMES = FALSE)
   remove_flag_all_exp(config, steps = "all", exps = experiments, samples = TRUE)
-  for (e in experiments) {
+  for (i in seq_along(experiments)) {
+    e <- experiments[i]
     try(suppressMessages(clear_pipeline_error(config, e, note = "mngsp run --reset")), silent = TRUE)
-    d <- file.path(config$config["bam"], e)
+    d <- dirs[i]
     if (dir.exists(d)) unlink(d, recursive = TRUE)
     unlink(file.path(config$config["exp"], paste0(e, ".csv")))
   }

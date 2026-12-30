@@ -13,6 +13,9 @@
 - `trailing_smeared` marks libraries with less than 56% of trailing P sites on the first nucleotide
   (`disome_libraries.csv`, `disome_status_table()`, `merge_input_files.csv`). It is a mark only: nothing is dropped.
 - The leading track, whole-read files and count tables are unchanged.
+- Bug fix: `study_list_plan()` and `study_list_reset()` used the Ribo-seq experiment name and folder in disome, RNA-seq, SSU
+  and PAS-seq projects, so `mngsp run --apply --reset` there could delete the Ribo-seq results of a study. They now use the
+  project's own name and folder, and refuse names that do not belong to it before anything is removed.
 
 ## 2026-12-30 (0.0.4.5): disome P sites, leading and trailing branch
 

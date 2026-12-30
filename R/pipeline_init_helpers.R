@@ -397,7 +397,8 @@ get_kingdom_for_species <- function(species, db = "ensembl",
                 [is.na(organism_name), organism_name := species[which(is.na(organism_name))]])
 }
 
-path_config <- function(experiment, assembly_name, config, type = ifelse(config$preset == "Ribo-seq", "", config$preset)) {
+path_config <- function(experiment, assembly_name, config, type = ifelse(config$preset == "Ribo-seq", "", config$preset),
+                        create_dirs = TRUE) {
   # Create ORFik experiment config manually, without separate folders
   # for different library strategies.
   conf <- config.exper(experiment, assembly_name, type, config[["config"]])
@@ -405,6 +406,7 @@ path_config <- function(experiment, assembly_name, config, type = ifelse(config$
   conf <- gsub("//", "/", conf); conf <- gsub("_$", "", conf)
   names(conf) <- gsub(" .*", "", names(conf))
   names(conf) <- gsub(" $", "", names(conf))
+  if (!create_dirs) return(conf)
   conf_not_exist <- conf[1:3]
   conf_not_exist <- conf_not_exist[!file.exists(conf_not_exist)]
   sapply(conf_not_exist, fs::dir_create)
