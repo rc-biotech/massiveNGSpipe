@@ -86,6 +86,18 @@ test_that("last_session_errors errors clearly when the requested index exceeds a
   expect_error(last_session_errors(config, index = 5))
 })
 
+test_that("study_list_print_errors: silent after a clean run, also in a project without error_logs", {
+  project <- tempfile("mNGSp_test_")
+  config <- fake_config(project = project)
+  expect_silent(study_list_print_errors(config, TRUE))
+  expect_silent(study_list_print_errors(config, FALSE))
+  d <- file.path(project, "error_logs", "2025-01-01")
+  dir.create(d, recursive = TRUE)
+  saveRDS("error about align", file.path(d, "study1-organism.rds"))
+  expect_silent(study_list_print_errors(config, TRUE))     # records of an older session
+  expect_output(study_list_print_errors(config, FALSE), "error about align")
+})
+
 test_that("last_update / last_update_diff / is_progressing work off an injected info data.frame or real flag mtimes", {
   now <- Sys.time()
   info <- data.frame(modification_time = c(now - 3600, now - 60))

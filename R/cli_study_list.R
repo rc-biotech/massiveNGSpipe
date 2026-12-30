@@ -255,8 +255,21 @@ study_list_execute <- function(p, config, v, list_file, preflight, out_dir) {
     message("Manual trim ", s, ": adapter ", m$adapter, ", UMI 5' ", m$barcode5p_size, " / 3' ", m$barcode3p_size)
   }
   ok <- run_pipeline(pipelines[run], config, wait = v$wait)
-  print(last_session_errors(config))
+  study_list_print_errors(config, ok)
   invisible(if (isTRUE(ok)) 0L else 2L)
+}
+
+#' Print the error records of a study list run that had errors
+#'
+#' Nothing after a run without errors: that session has no error folder, so \code{last_session_errors()} would show an
+#' older session, or stop in a project that never had an error (2026-12-30: a finished run ended with exit status 1).
+#' @param config the mNGSp config object
+#' @param ok logical, the value of \code{run_pipeline()}
+#' @return invisible(NULL)
+#' @noRd
+study_list_print_errors <- function(config, ok) {
+  if (!isTRUE(ok) && length(session_error_dirs(config))) print(last_session_errors(config))
+  invisible(NULL)
 }
 
 #' barcodes_manual.csv gap: runs of an experiment missing from an existing table (they are auto-detected)
