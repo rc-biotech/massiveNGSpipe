@@ -11,6 +11,9 @@
   `aligned/disome_trailing_5end/`. The nuclease comes from `<project>/disome_nuclease.csv` (Run, nuclease).
 - Not supported by the data so far: the exact codon of the trailing P site. The 13-nt rule was not shown to be better than
   a fixed distance behind the leading ribosome in an independent test. Use trailing tracks as profiles.
+- Trailing positions lie mostly on the second nucleotide of the codon (61% in GSE308359, 24% on the first), which keeps
+  reads that end 1 nt earlier or later in the same codon. Read the trailing track per codon, never as reading frame.
+- In experiments that also hold trisome or Ribo-seq libraries only the disome libraries are shifted.
 - Count tables (`disome_leading/QC_STATS`) count the leading P site only: one count per disome, for the region that
   holds the leading P site, also when the trailing ribosome lies upstream in another region.
 - New functions: `disome_branch()`, `disome_variant()`, `pipeline_merge_disome_org()` (merged tracks per organism and

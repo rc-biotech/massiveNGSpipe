@@ -1,6 +1,7 @@
 # After "disome_pshifted" (R/disome_pshift.R) a disome study continues as two branches with separate files at every step:
 #   leading   aligned/disome_leading/   P site of the leading (stalled) ribosome, all libraries with disome-length reads
-#   trailing  aligned/disome_trailing/  5' end + 13 nt, only RNase I libraries with a clean stop peak
+#   trailing  aligned/disome_trailing/  5' end + 13 nt, only RNase I libraries with a clean stop peak. Mostly the 2nd nt
+#             of the codon (reads ending 1 nt off stay in the codon): use per codon, not as reading frame
 # Each branch is an ORFik experiment view (disome_variant()), so the Ribo-seq functions run on it unchanged:
 #   step "disome_merged_lib"  <branch>/pshifted_merged/disome.ofst (+ unique_mappers/)   study pool per branch
 #   step "disome_pcounts"     disome_leading/QC_STATS/countTable_<region>.qs             LEADING ONLY: one count per disome
