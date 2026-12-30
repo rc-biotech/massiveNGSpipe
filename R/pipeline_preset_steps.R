@@ -315,6 +315,8 @@ pipeline_collection_master <- function(config, pipelines = pipeline_init_all(con
 #'  build (megafst, frames, motifs) before the studies' count tables are final; rerun with TRUE later.
 #'  With \code{config$count_fst = TRUE} (or \code{options(massiveNGSpipe.count_fst = TRUE)}) every table is also
 #'  written as fst count tables (\code{QC_STATS/countTable_fst/<region>/}, see \code{collection_count_fst()}).
+#' @param disome_branch NULL (default) or "leading" / "trailing": collection of one branch of the P-shifted disome
+#'  studies, named with that suffix (e.g. \code{..._disome_leading}). Counts exist for the leading branch only.
 #' @return invisible(NULL)
 #' @export
 #' @examples
@@ -339,12 +341,16 @@ pipeline_collection_master <- function(config, pipelines = pipeline_init_all(con
 #' pipeline_collection_org(config, pipelines, done_organisms = "Homo sapiens", done_experiments, path_suffix = "_13_06_2025")
 #' #pipeline_collection_org(config, done_organisms = "Homo sapiens", path_suffix = "_10_02_2025")
 pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config, gene_symbols = FALSE, only_complete_genomes = TRUE),
-                                    done_experiments = step_is_done_pipelines(config, "pcounts", pipelines),
+                                    done_experiments = step_is_done_pipelines(config, if (is.null(disome_branch)) "pcounts" else "disome_pcounts", pipelines),
                                     done_organisms = unique(names(done_experiments)),
                                     path_suffix = "", BPPARAM = MulticoreParam(workers = resource_threads("collection", bpparam()$workers),
                                                                                exportglobals = FALSE,
                                                                                log = FALSE, force.GC = FALSE, fallback = T),
-                                    count_tables = TRUE) {
+                                    count_tables = TRUE, disome_branch = NULL) {
+  if (!is.null(disome_branch)) {
+    disome_branch <- match.arg(disome_branch, disome_branches())
+    if (disome_branch != "leading") count_tables <- FALSE   # only leading P sites are counted
+  }
   message("- Collection of all samples per organism")
   done_organisms <- unique(done_organisms)
   stopifnot(length(names(done_experiments)) > 0)
@@ -353,6 +359,12 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
     message("-- Organism: ", org, " (", length(exps_species), " studies)")
     df_list <- bplapply(exps_species, function(e)
       read.experiment(e, validate = FALSE), BPPARAM = BPPARAM)
+    if (!is.null(disome_branch)) {
+      df_list <- lapply(df_list, function(e) disome_branch(e, variant = disome_branch))
+      has_branch <- !vapply(df_list, is.null, NA)
+      if (!any(has_branch)) { message("--- no library has a ", disome_branch, " P site"); next }
+      df_list <- df_list[has_branch]; exps_species <- exps_species[has_branch]
+    }
     df <- do.call(rbind, df_list)
 
     libtype_df <- libraryTypes(df)
@@ -360,6 +372,7 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
     if (libtype_df == "") stop("Libtype of experiment must be defined!")
     exp_name <- organism_collection_exp_name(org)
     if (libtype_df != "RFP") exp_name <- paste0(exp_name, "_", libtype_df)
+    if (!is.null(disome_branch)) exp_name <- paste0(exp_name, "_", disome_branch)
     exp_name <- paste0(exp_name, path_suffix)
     if (config$mode == "local") exp_name <- paste0("local", "_", exp_name)
     out_dir <- file.path(config$config["bam"], exp_name)
@@ -382,7 +395,8 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
                       stage = df$stage, fraction = fraction,
                       files = df$filepath, result_folder = out_dir, runIDs = runs)
     message("--- Validating created collection")
-    df <- read.experiment(exp_name, output.env = new.env())
+    # the BAM paths of a disome branch only name its folder, they do not exist
+    df <- read.experiment(exp_name, output.env = new.env(), validate = is.null(disome_branch))
     if (!isTRUE(count_tables)) {
       message("--- Count tables skipped (count_tables = FALSE)")
       next
@@ -436,7 +450,7 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
     }
   }
   # RiboCrypt Ortholog view index: rebuild organisms whose inputs changed (never fails this step)
-  if (path_suffix == "") refresh_ortholog_species_index(done_organisms, config)
+  if (path_suffix == "" && is.null(disome_branch)) refresh_ortholog_species_index(done_organisms, config)
   invisible(NULL)
 }
 

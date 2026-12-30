@@ -1,5 +1,5 @@
-# P-site shifting of disome (collided ribosome) libraries: opt-in step "disome_pshifted" of the disome preset
-# (pipeline_config(preset = "disome", disome_pshift = TRUE)).
+# P-site shifting of disome (collided ribosome) libraries: step "disome_pshifted" of the disome preset (default; switch off with
+# pipeline_config(preset = "disome", disome_pshift = FALSE)). R/disome_branches.R continues with study pools and count tables.
 #
 # A disome footprint covers two ribosomes. The main product holds the LEADING P site (the downstream ribosome, the one
 # that stalls), one position per read, placed from the read 3' end with an offset per library and read length that is
@@ -9,8 +9,9 @@
 #   whole         aligned/                       aligned reads, unchanged
 #   leading       aligned/disome_leading/        leading P site (default product)
 #   trailing_5end aligned/disome_trailing_5end/  read 5' end + read length (size): marks the trailing ribosome, no codon claim
-#   trailing      aligned/disome_trailing/       5' end + 10..14 nt; right to about +-1 codon only: checked against the queued
-#                 ribosome seen from the 3' end and in 80S data it was no better than random offsets of that window
+#   trailing      aligned/disome_trailing/       5' end + 13 nt, all lengths; only RNase I libraries with a clean stop peak (others get
+#                 trailing_5end). NOT validated: against the queued ribosome seen from the 3' end of the next disome it was
+#                 not shown to be better than a fixed distance behind the leader (2026-12-30)
 # The same folder names are used inside merged tracks (all_merged-<Organism>_disome/disome_leading/all.ofst), and a
 # collection experiment is switched as a whole. Variants are never added into one track.
 #
@@ -22,25 +23,30 @@
 #'
 #' @param ... named values that replace defaults
 #' @return a list: \code{lengths} read lengths written to the shifted track; \code{calibration_lengths} read lengths
-#'  calibrated; \code{leading_range} nt from the 3' end searched for the stop peak; \code{trailing_range} nt from the 5'
-#'  end tried for the trailing P site; \code{min_reads} CDS-interior reads needed per library and length;
+#'  calibrated; \code{leading_range} nt from the 3' end searched for the stop peak; \code{trailing_offset} nt from the 5'
+#'  end to the trailing P site, the same for all lengths; \code{nuclease} enzyme of the disome digestion,
+#'  named by Run, or a csv file with the columns Run and nuclease; default NULL reads \code{<project>/disome_nuclease.csv}
+#'  if it exists. A library that is not listed counts as unknown and gets no trailing P site; \code{min_reads} CDS-interior reads needed per library and length;
 #'  \code{min_peak_ratio}, \code{min_peak_reads} stop peak of one length (over the mean 60-150 nt upstream; raw reads);
 #'  \code{interior} codons left out at both CDS ends; \code{flank} nt around the CDS; \code{min_disome_share} smallest
 #'  share of aligned reads within \code{lengths}, libraries below it are refused; \code{study_peak_ratio} height of the
 #'  study stop peak needed for the status "anchored"; \code{variants} format variants to write, "leading" (always
-#'  written) and optionally "trailing_5end" and "trailing", see \code{\link{disome_variant}};
+#'  written), "trailing" (default) and optionally "trailing_5end" for all libraries, see \code{\link{disome_variant}};
 #'  \code{chunk_rows} ofst rows read at a time.
 #' @export
 disome_pshift_params <- function(...) {
-  p <- list(lengths = 55:70, calibration_lengths = 50:75, leading_range = 12:21, trailing_range = 10:14,
+  p <- list(lengths = 55:70, calibration_lengths = 50:75, leading_range = 12:21, trailing_offset = 13L, nuclease = NULL,
             min_reads = 300, min_peak_ratio = 3, min_peak_reads = 10, interior = 15L, flank = 150L,
-            min_disome_share = 0.001, study_peak_ratio = 2, variants = "leading", chunk_rows = 1e7)
+            min_disome_share = 0.001, study_peak_ratio = 2, variants = c("leading", "trailing"), chunk_rows = 1e7)
   new <- list(...)
   if (length(new) == 1 && is.null(names(new)) && is.list(new[[1]])) new <- new[[1]]
   unknown <- setdiff(names(new), names(p))
   if (length(unknown) || (length(new) && is.null(names(new))))
     stop("Unknown disome P-shift parameter(s): ", paste(unknown, collapse = ", "))
   p[names(new)] <- new
+  if (length(p$trailing_offset) != 1L || is.na(p$trailing_offset)) stop("disome P-shift: 'trailing_offset' must be one number")
+  if (!is.null(p$nuclease) && is.null(names(p$nuclease)) && !(length(p$nuclease) == 1L && file.exists(p$nuclease)))
+    stop("disome P-shift: 'nuclease' must be named by Run or be an existing csv file")
   if (!all(p$variants %in% disome_variants())) stop("disome P-shift: variants must be among ", paste(disome_variants(), collapse = ", "))
   p$variants <- union("leading", p$variants)
   if (!all(p$lengths %in% p$calibration_lengths)) stop("disome P-shift: 'lengths' must be within 'calibration_lengths'")
@@ -58,7 +64,8 @@ disome_variants <- function() c("leading", "trailing_5end", "trailing")
 #' \describe{
 #'  \item{leading}{leading P site, one position per read (default)}
 #'  \item{trailing_5end}{read 5' end with the read length in \code{size}: marks the trailing ribosome without naming a codon}
-#'  \item{trailing}{trailing P site, 5' end + 10-14 nt chosen by frame: right to about one codon only}
+#'  \item{trailing}{trailing P site, 5' end + \code{trailing_offset} (13 nt) for all lengths; only RNase I libraries with a clean
+#'  stop-codon peak. Other libraries get trailing_5end instead. The codon rests on a model, not on a known position}
 #'  \item{whole}{the aligned whole reads}
 #' }
 #' The BAM paths of a shifted variant do not exist: read whole reads through variant "whole".
@@ -172,13 +179,13 @@ disome_reads_to_cds <- function(x, axis) {
 
 frame0_share <- function(nt, w) if (sum(w) > 0) sum(w[(nt - 1L) %% 3L == 0L]) / sum(w) else NA_real_
 
-#' Leading and trailing P-site offsets of disome reads, per read length
+#' Leading P-site offsets of disome reads, per read length
 #'
 #' Leading P site = 3' end - leading_offset. Candidate: position of the 3'-end peak at the stop codon, so that the
 #' leading P site lies on the last sense codon with the stop codon in the A site; reads are scaled per transcript, so a
 #' few genes cannot make the peak. Final: the candidate or its neighbour +-1 nt that puts most CDS-interior reads in
 #' frame 0. Without a stop peak the candidate is 17 nt and the offset rests on the frame only (\code{ok} FALSE).
-#' Trailing P site = 5' end + trailing_offset, chosen by frame only (ties towards 12).
+#' The trailing P site has no calibrated offset: it is one fixed distance from the 5' end, see \code{\link{disome_pshift_params}}.
 #' @param d data.table(tx, nt5, len, n), reads of one library or a pooled study in CDS coordinates
 #' @param codons integer, codons including the stop codon, indexed by \code{d$tx}
 #' @param params list, see \code{\link{disome_pshift_params}}
@@ -195,7 +202,7 @@ disome_calibrate_offsets <- function(d, codons, params = disome_pshift_params())
   rbindlist(lapply(p$calibration_lengths, function(L) {
     dl <- d[len == L]; di <- dl[(inside)]
     reads <- sum(di$n)
-    row <- data.table(length = as.integer(L), reads = reads, leading_offset = NA_integer_, trailing_offset = NA_integer_,
+    row <- data.table(length = as.integer(L), reads = reads, leading_offset = NA_integer_,
                       stop_peak_offset = NA_integer_, stop_peak_ratio = NA_real_, ok = FALSE, why = "no reads")
     if (reads == 0) return(row)
     ends <- dl[, .(w = sum(w), raw = sum(n)), by = .(o = nt3 - stop_nt + 3L)]
@@ -205,10 +212,7 @@ disome_calibrate_offsets <- function(d, codons, params = disome_pshift_params())
     anchored <- !is.null(peak) && peak$raw >= p$min_peak_reads && peak$w >= p$min_peak_ratio * background
     near <- (if (anchored) peak$o else 17L) + (-1L:1L)
     lead <- near[which.max(vapply(near, function(o) frame0_share(di$nt3 - o, di$n), 0))]
-    trail <- p$trailing_range[which.max(vapply(p$trailing_range, function(o) frame0_share(di$nt5 + o, di$n), 0))]
-    same <- p$trailing_range[(p$trailing_range - trail) %% 3L == 0L]
     data.table(length = as.integer(L), reads = reads, leading_offset = as.integer(lead),
-               trailing_offset = as.integer(same[which.min(abs(same - 12L))]),
                stop_peak_offset = if (is.null(peak)) NA_integer_ else as.integer(peak$o),
                stop_peak_ratio = if (is.null(peak)) NA_real_ else peak$w / background,
                ok = reads >= p$min_reads && anchored,
@@ -226,7 +230,6 @@ disome_final_offsets <- function(own, pooled) {
   own <- copy(own)
   m <- pooled[match(own$length, pooled$length)]
   own[, leading_offset := fifelse(ok, leading_offset, m$leading_offset)]
-  own[, trailing_offset := fifelse(ok, trailing_offset, m$trailing_offset)]
   own[, source := fifelse(ok, "own", fifelse(m$ok, "pooled", "pooled_weak"))]
   own[is.na(leading_offset), source := "none"]
   own[, offsets_start := -(length - 1L - leading_offset)]
@@ -261,6 +264,14 @@ disome_study_status <- function(profile, min_ratio = 2) {
   top <- profile[which.max(ratio)]
   list(status = if (top$codon != -1L) "no_stop_peak" else if (top$ratio >= min_ratio) "anchored" else "weak",
        peak_codon = as.integer(top$codon), peak_ratio = top$ratio)
+}
+
+# Where the trailing position of a library comes from. Only RNase I and a clean own stop peak allow a P site.
+disome_trailing_source <- function(stop_status, nuclease, offset) {
+  rnase1 <- !is.na(nuclease) & grepl("^rnase[ _-]*(i|1)$", trimws(nuclease), ignore.case = TRUE)
+  fifelse(is.na(nuclease), "read 5' end only: nuclease not given",
+          fifelse(!rnase1, "read 5' end only: not RNase I",
+                  fifelse(stop_status != "anchored", "read 5' end only: no clean stop peak", paste("5' end +", offset, "nt"))))
 }
 
 # ---- shifting ---------------------------------------------------------------------------------------------------------
@@ -356,12 +367,46 @@ disome_calibrate_study <- function(paths, axis, params, BPPARAM = BiocParallel::
     cds_reads = sum(x$n), frame0_share = frame0_share(x[(inside)]$nt, x[(inside)]$n),
     own_offset_share = sum(x[source == "own"]$n) / sum(x$n))), idcol = "Run")
   info <- qc[info, on = "Run"]
-  leading <- rbindlist(lapply(sites, function(x) if (is.null(x)) NULL else x[, .(tx, j = (nt - 1L) %/% 3L + 1L, n)]))
+  codons_of <- function(x) if (is.null(x)) data.table(tx = integer(), j = integer(), n = numeric()) else x[, .(tx, j = (nt - 1L) %/% 3L + 1L, n)]
+  # the trailing P site is named only in RNase I libraries whose own leading stop peak is clean; others keep the 5' end
+  lib <- rbindlist(lapply(setNames(used, used), function(r)
+    as.data.table(disome_study_status(disome_stop_profile(codons_of(sites[[r]]), axis$codons), params$study_peak_ratio))), idcol = "Run")
+  setnames(lib, c("status", "peak_codon", "peak_ratio"), c("stop_status", "stop_peak_codon", "stop_peak_ratio"))
+  lib[, nuclease := if (is.null(params$nuclease)) NA_character_ else as.character(params$nuclease[Run])]
+  lib[, trailing_source := disome_trailing_source(stop_status, nuclease, params$trailing_offset)]
+  lib[, trailing_psite := startsWith(trailing_source, "5' end +")]
+  info <- lib[info, on = "Run"]
+  info[is.na(trailing_psite), trailing_psite := FALSE]
+  offsets[, trailing_offset := fifelse(Run %in% info[(trailing_psite)]$Run & !is.na(leading_offset), as.integer(params$trailing_offset), NA_integer_)]
+  leading <- rbindlist(lapply(sites, codons_of))
   profile <- disome_stop_profile(leading, axis$codons)
   status <- as.data.table(disome_study_status(profile, params$study_peak_ratio))
   status[, runs_shifted := length(used)]
   status[, runs_refused := sum(info$refused)]
   list(offsets = offsets, pooled = pooled, libraries = info, profile = profile, status = status)
+}
+
+# Studies aligned before unique mappers were split have no unique-mapper ofst: make the missing ones from the BAM.
+disome_ensure_unique_ofst <- function(df, BPPARAM = BiocParallel::SerialParam()) {
+  one <- df; uniqueMappers(one) <- TRUE
+  want <- file.path(dirname(df$filepath), "unique_mappers", "ofst", paste0(ORFik:::remove.file_ext(df$filepath, basename = TRUE), ".ofst"))
+  missing <- which(!file.exists(want))
+  if (!length(missing)) return(invisible(NULL))
+  if (!all(file.exists(df$filepath[missing]))) stop("Unique-mapper ofst missing and no BAM to make it from: ",
+                                                    paste(runIDs(df)[missing], collapse = ", "))
+  message(name(df), ": writing ", length(missing), " unique-mapper ofst files from the BAM")
+  BiocParallel::bplapply(missing, function(i) disome_unique_ofst(df[i, ], dirname(want[i])), BPPARAM = BPPARAM)
+  invisible(NULL)
+}
+
+# Most reads of a disome library are multi-mapping rRNA: keep the NH = 1 records first (streamed), so only those are loaded.
+disome_unique_ofst <- function(one, out_dir) {
+  tmp <- tempfile("unique_"); dir.create(tmp); on.exit(unlink(tmp, recursive = TRUE))
+  small <- file.path(tmp, basename(one$filepath))
+  Rsamtools::filterBam(Rsamtools::BamFile(one$filepath, yieldSize = 2e6), small, indexDestination = FALSE,
+                       param = Rsamtools::ScanBamParam(what = "flag", tagFilter = list(NH = 1L)))
+  one@listData$filepath <- small
+  ORFik::convert_bam_to_ofst_modes(one, modes = "unique", out_dirs = c(unique = out_dir))
 }
 
 #' P-shift the disome libraries of each experiment (leading P site)
@@ -389,6 +434,8 @@ pipeline_disome_pshift <- function(df_list, config, params = disome_pshift_param
     if (!all(grepl("\\.ofst$", paths))) stop(experiment, ": ofst files are missing")
     BPPARAM <- disome_run_param(paths, config)
     axis <- disome_calibration_axis_df(df, params$flank)
+    params$nuclease <- disome_nuclease_lookup(params, config)
+    if (config$split_unique_mappers) disome_ensure_unique_ofst(df, BPPARAM)
     cal <- tryCatch(disome_calibrate_study(paths, axis, params, BPPARAM),
                     error = function(e) stop(experiment, ": disome P-shifting refused: ", conditionMessage(e), call. = FALSE))
     out_dir <- libFolder(disome_variant(df))
@@ -435,12 +482,18 @@ disome_shift_libraries <- function(df, config, offsets, params, unique_only, BPP
   res <- BiocParallel::bplapply(seq_along(runs), function(i) {
     run <- runs[i]; one <- df[i, ]
     off <- offsets[Run == run]
-    recipe <- list(length = off$length, leading = off$leading_offset, trailing = if ("trailing" %in% params$variants) off$trailing_offset,
-                   lengths = params$lengths, variants = params$variants)
+    # a library without a trailing P site gets the 5' end track instead
+    psite <- any(!is.na(off$trailing_offset))
+    variants <- if ("trailing" %in% params$variants && !psite) union(setdiff(params$variants, "trailing"), "trailing_5end") else params$variants
+    recipe <- list(length = off$length, leading = off$leading_offset, trailing = if ("trailing" %in% variants) off$trailing_offset,
+                   lengths = params$lengths, variants = variants)
     if (!is.null(old[[run]]) && identical(old[[run]]$recipe, recipe)) return(old[[run]]$counts)
     ofst <- filepath(one, "ofst")
     if (unique_only && !grepl("/unique_mappers/", ofst, fixed = TRUE)) stop("Unique-mapper ofst missing for ", run)
-    for (site in params$variants) {
+    if (!psite) unlink(unlist(lapply(c("pshifted", "cov_RLE", "cov_RLE_List", "bigwig"), function(d) # left from an earlier run
+      list.files(file.path(libFolder(disome_variant(one, "trailing")), if (unique_only) "unique_mappers" else ".", d),
+                 paste0("^", ORFik:::remove.file_ext(ofst, basename = TRUE), "[_.]"), full.names = TRUE))))
+    for (site in variants) {
       view <- disome_variant(one, site)
       out <- file.path(libFolder(view), "pshifted", paste0(ORFik:::remove.file_ext(ofst, basename = TRUE), "_pshifted.ofst"))
       n <- disome_shift_file(ofst, out, off, site, params)
@@ -478,8 +531,15 @@ disome_merge_inputs <- function(experiments, status = "anchored", unique_mappers
     f <- file.path(libFolder(view), "disome_status.csv")
     if (!file.exists(f)) stop(name(df), ": not P-shifted (no disome_status.csv), run the disome_pshifted step first")
     s <- fread(f)
-    refused <- fread(file.path(libFolder(view), "disome_libraries.csv"))[(refused)]$Run
-    view <- view[!(runIDs(view) %in% refused), ]
+    libraries <- fread(file.path(libFolder(view), "disome_libraries.csv"))
+    out <- libraries[(refused)]$Run
+    if (variant == "trailing") {
+      no_site <- libraries[!(refused) & !(trailing_psite)]$Run
+      if (length(no_site)) message(name(df), ": no trailing P site (read 5' end only) for ", paste(no_site, collapse = ", "))
+      out <- c(out, no_site)
+    }
+    view <- view[!(runIDs(view) %in% out), ]
+    if (nrow(view) == 0) return(NULL)
     view <- disome_variant(view, variant)
     uniqueMappers(view) <- unique_mappers
     path <- file.path(libFolder(view, mode = "all"), "pshifted",
@@ -487,6 +547,7 @@ disome_merge_inputs <- function(experiments, status = "anchored", unique_mappers
     data.table(experiment = name(df), Run = runIDs(view), status = s$status, peak_codon = s$peak_codon,
                peak_ratio = as.numeric(s$peak_ratio), path = path)
   }))
+  if (!nrow(res)) stop("no library has the variant '", variant, "'")
   accept <- status
   res[, included := status %in% accept]
   gone <- unique(res[!(included), .(experiment, status)])
@@ -499,7 +560,7 @@ disome_merge_inputs <- function(experiments, status = "anchored", unique_mappers
   res[]
 }
 
-# Pipeline: disome P-shifting (opt-in, last step of the disome preset)
+# Pipeline: disome P-shifting (after the steps shared with the other presets)
 pipe_disome_pshift <- function(pipelines, config) {
   exp <- get_experiment_names(pipelines)
   acc_of <- exp_accessions(pipelines)

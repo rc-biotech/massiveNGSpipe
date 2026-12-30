@@ -13,7 +13,8 @@ list_files_pipelines(pipelines, config, step, full_names = TRUE)
 
 \item{step}{character, one of "start", "fetch", "trim", "collapsed",
 "contam", "aligned", "cleanbam", "exp", "ofst", "cigar_collapse",
-"pshifted", "covrle", "bigwig", "valid_pshift", "merged_lib", "pcounts".}
+"pshifted", "covrle", "bigwig", "valid_pshift", "merged_lib", "pcounts",
+"disome_pshifted", "disome_merged_lib", "disome_pcounts" (files of the leading branch).}
 
 \item{full_names}{logical, default TRUE. If FALSE, returns basenames only.}
 }

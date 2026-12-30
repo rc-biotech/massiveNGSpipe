@@ -37,6 +37,10 @@ step_file_location <- function(step) {
         merged_lib = list(kind = "exp_dir", subdir = "pshifted_merged"),
         pcounts = list(kind = "exp_dir", subdir = "QC_STATS",
                       pattern = "^countTable_"),
+        # leading branch (the counted one); the trailing files have the same names in aligned/disome_trailing/
+        disome_pshifted = list(kind = "exp_dir", subdir = "disome_leading/pshifted", pattern = "_pshifted\\.ofst$"),
+        disome_merged_lib = list(kind = "exp_dir", subdir = "disome_leading/pshifted_merged"),
+        disome_pcounts = list(kind = "exp_dir", subdir = "disome_leading/QC_STATS", pattern = "^countTable_"),
         stop("Unknown step for list_files_pipelines(): '", step,
              "'. Valid steps: ", paste(names(step_file_location_all()), collapse = ", "))
   )
@@ -46,7 +50,8 @@ step_file_location <- function(step) {
 step_file_location_all <- function() {
   steps <- c("start", "fetch", "trim", "collapsed", "contam", "aligned", "cleanbam",
             "exp", "ofst", "cigar_collapse", "pshifted", "covrle", "bigwig",
-            "valid_pshift", "merged_lib", "pcounts")
+            "valid_pshift", "merged_lib", "pcounts",
+            "disome_pshifted", "disome_merged_lib", "disome_pcounts")
   setNames(lapply(steps, step_file_location), steps)
 }
 
@@ -61,7 +66,8 @@ step_file_location_all <- function() {
 #' @param config the mNGSp config object (see [pipeline_config])
 #' @param step character, one of "start", "fetch", "trim", "collapsed",
 #' "contam", "aligned", "cleanbam", "exp", "ofst", "cigar_collapse",
-#' "pshifted", "covrle", "bigwig", "valid_pshift", "merged_lib", "pcounts".
+#' "pshifted", "covrle", "bigwig", "valid_pshift", "merged_lib", "pcounts",
+#' "disome_pshifted", "disome_merged_lib", "disome_pcounts" (files of the leading branch).
 #' @param full_names logical, default TRUE. If FALSE, returns basenames only.
 #' @return a named list, one element per experiment (`"<accession>-<organism>"`),
 #' each a character vector of existing file paths for that step

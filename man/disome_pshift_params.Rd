@@ -11,13 +11,15 @@ disome_pshift_params(...)
 }
 \value{
 a list: \code{lengths} read lengths written to the shifted track; \code{calibration_lengths} read lengths
-calibrated; \code{leading_range} nt from the 3' end searched for the stop peak; \code{trailing_range} nt from the 5'
-end tried for the trailing P site; \code{min_reads} CDS-interior reads needed per library and length;
+calibrated; \code{leading_range} nt from the 3' end searched for the stop peak; \code{trailing_offset} nt from the 5'
+end to the trailing P site, the same for all lengths; \code{nuclease} enzyme of the disome digestion,
+named by Run, or a csv file with the columns Run and nuclease; default NULL reads \code{<project>/disome_nuclease.csv}
+if it exists. A library that is not listed counts as unknown and gets no trailing P site; \code{min_reads} CDS-interior reads needed per library and length;
 \code{min_peak_ratio}, \code{min_peak_reads} stop peak of one length (over the mean 60-150 nt upstream; raw reads);
 \code{interior} codons left out at both CDS ends; \code{flank} nt around the CDS; \code{min_disome_share} smallest
 share of aligned reads within \code{lengths}, libraries below it are refused; \code{study_peak_ratio} height of the
 study stop peak needed for the status "anchored"; \code{variants} format variants to write, "leading" (always
-written) and optionally "trailing_5end" and "trailing", see \code{\link{disome_variant}};
+written), "trailing" (default) and optionally "trailing_5end" for all libraries, see \code{\link{disome_variant}};
 \code{chunk_rows} ofst rows read at a time.
 }
 \description{

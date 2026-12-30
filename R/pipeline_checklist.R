@@ -18,6 +18,7 @@ stage_marker_step <- function(stage_name) {
         # per-sample progress, rather than showing stale/misleadingly-
         # complete covRLE counts once the bigwig phase has actually begun.
         pipe_convert = "bigwig",
+        pipe_disome_pshift = "disome_pshifted",
         NA_character_)
 }
 

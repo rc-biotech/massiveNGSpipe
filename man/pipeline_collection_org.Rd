@@ -8,12 +8,14 @@ pipeline_collection_org(
   config,
   pipelines = pipeline_init_all(config, gene_symbols = FALSE, only_complete_genomes =
     TRUE),
-  done_experiments = step_is_done_pipelines(config, "pcounts", pipelines),
+  done_experiments = step_is_done_pipelines(config, if (is.null(disome_branch)) "pcounts"
+    else "disome_pcounts", pipelines),
   done_organisms = unique(names(done_experiments)),
   path_suffix = "",
   BPPARAM = MulticoreParam(workers = resource_threads("collection", bpparam()$workers),
     exportglobals = FALSE, log = FALSE, force.GC = FALSE, fallback = T),
-  count_tables = TRUE
+  count_tables = TRUE,
+  disome_branch = NULL
 )
 }
 \arguments{
@@ -37,6 +39,9 @@ QC_STATS. FALSE writes only the collection experiment, e.g. to start the per-lib
 build (megafst, frames, motifs) before the studies' count tables are final; rerun with TRUE later.
 With \code{config$count_fst = TRUE} (or \code{options(massiveNGSpipe.count_fst = TRUE)}) every table is also
 written as fst count tables (\code{QC_STATS/countTable_fst/<region>/}, see \code{collection_count_fst()}).}
+
+\item{disome_branch}{NULL (default) or "leading" / "trailing": collection of one branch of the P-shifted disome
+studies, named with that suffix (e.g. \code{..._disome_leading}). Counts exist for the leading branch only.}
 }
 \value{
 invisible(NULL)

@@ -12,7 +12,7 @@ pipeline_flags(
   create_dirs = TRUE,
   demultiplex = FALSE,
   flag_names = libtype_flags(preset, mode, contam, demultiplex, disome_pshift),
-  disome_pshift = FALSE
+  disome_pshift = identical(preset, "disome")
 )
 }
 \arguments{
@@ -41,8 +41,10 @@ processed as usual, so this can stay on for mixed projects.}
 \item{flag_names}{named character vector of names of flag steps to include.
 Names are the grouping inside functions and values are individual steps.}
 
-\item{disome_pshift}{logical, default FALSE. TRUE adds the last step "disome_pshifted" to preset "disome": P-site
-tracks of the leading ribosome in \code{aligned/disome_leading/}, beside the unchanged whole-read files.}
+\item{disome_pshift}{logical, default TRUE for preset "disome", FALSE for all others. Adds the last steps of the disome
+preset: P-site tracks of the leading (\code{aligned/disome_leading/}) and trailing ribosome
+(\code{aligned/disome_trailing/}) in separate files, a study pool of each, and count tables of the leading P sites.
+The whole-read files are unchanged.}
 }
 \value{
 a named character vector of directories in 'project_dir'

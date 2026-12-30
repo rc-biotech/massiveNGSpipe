@@ -1,5 +1,21 @@
 # massiveNGSpipe NEWS
 
+## 2026-12-30 (0.0.4.4): disome P sites, leading and trailing branch
+
+- Preset "disome" has three new last steps (default on; `pipeline_config(disome_pshift = FALSE)` gives the old steps):
+  `disome_pshifted`, `disome_merged_lib`, `disome_pcounts`. All other presets are unchanged, and the whole-read files,
+  tracks and count tables of disome studies stay as they are.
+- Each study continues as two branches with separate files: `aligned/disome_leading/` (P site from the read 3' end,
+  offset per run and read length set at the stop codon) and `aligned/disome_trailing/` (read 5' end + 13 nt; only
+  libraries with a recorded RNase I digestion and a clean stop peak). Libraries that do not qualify get the bare 5' end in
+  `aligned/disome_trailing_5end/`. The nuclease comes from `<project>/disome_nuclease.csv` (Run, nuclease).
+- Not supported by the data so far: the exact codon of the trailing P site. The 13-nt rule was not shown to be better than
+  a fixed distance behind the leading ribosome in an independent test. Use trailing tracks as profiles.
+- Count tables (`disome_leading/QC_STATS`) count the leading P site only: one count per disome, for the region that
+  holds the leading P site, also when the trailing ribosome lies upstream in another region.
+- New functions: `disome_branch()`, `disome_variant()`, `pipeline_merge_disome_org()` (merged tracks per organism and
+  branch, studies with a clean stop peak only), `disome_status_table()`, `pipeline_collection_org(disome_branch = )`.
+
 ## 2026-12-28 (0.0.4.3): review fixes, NCBI identification, opt-in fst count tables
 
 - Review fixes (`fix/mngsp-review-20261226`, 23 commits; report

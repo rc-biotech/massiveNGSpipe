@@ -2,7 +2,7 @@
 % Please edit documentation in R/disome_pshift.R
 \name{disome_calibrate_offsets}
 \alias{disome_calibrate_offsets}
-\title{Leading and trailing P-site offsets of disome reads, per read length}
+\title{Leading P-site offsets of disome reads, per read length}
 \usage{
 disome_calibrate_offsets(d, codons, params = disome_pshift_params())
 }
@@ -21,5 +21,5 @@ Leading P site = 3' end - leading_offset. Candidate: position of the 3'-end peak
 leading P site lies on the last sense codon with the stop codon in the A site; reads are scaled per transcript, so a
 few genes cannot make the peak. Final: the candidate or its neighbour +-1 nt that puts most CDS-interior reads in
 frame 0. Without a stop peak the candidate is 17 nt and the offset rests on the frame only (\code{ok} FALSE).
-Trailing P site = 5' end + trailing_offset, chosen by frame only (ties towards 12).
+The trailing P site has no calibrated offset: it is one fixed distance from the 5' end, see \code{\link{disome_pshift_params}}.
 }

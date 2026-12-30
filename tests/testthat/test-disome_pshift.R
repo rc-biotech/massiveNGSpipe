@@ -154,8 +154,10 @@ test_that("study status and parameters", {
   expect_identical(disome_study_status(prof(-1L, 1.6))$status, "weak")
   expect_identical(disome_study_status(prof(-12L, 5))$status, "no_stop_peak")
   expect_identical(disome_study_status(data.table(codon = -40:10, ratio = NA_real_))$status, "no_stop_peak")
-  expect_identical(disome_pshift_params()$variants, "leading")
+  expect_identical(disome_pshift_params()$variants, c("leading", "trailing"))
   expect_identical(disome_pshift_params(list(variants = "trailing"))$variants, c("leading", "trailing"))
+  expect_identical(disome_pshift_params()$trailing_offset, 13L); expect_null(disome_pshift_params()$nuclease)
+  expect_error(disome_pshift_params(nuclease = "RNase I"), "named by Run"); expect_identical(disome_pshift_params(variants = "leading")$variants, "leading"); expect_error(disome_pshift_params(trailing_offset = 12:13), "one number")
   expect_error(disome_pshift_params(variants = "both"), "variants must be among")
   expect_error(disome_pshift_params(bad = 1), "Unknown"); expect_error(disome_pshift_params(lengths = 20:70), "within")
 })
@@ -170,13 +172,13 @@ sim_study <- function(libs, unique = FALSE, exp = "GSE1-homo_sapiens_disome") {
   df@listData$rep <- seq_along(libs); df@listData$Run <- names(libs); df@experiment <- exp
   df
 }
-sim_config <- function(unique = FALSE, params = list()) {
+sim_config <- function(unique = FALSE, params = list(variants = "leading")) {
   project <- tempfile("mNGSp_disome_")
   flags <- pipeline_flags(project, "online", "disome", disome_pshift = TRUE)
   cfg <- fake_config(project = project, preset = "disome", mode = "online")
   cfg$flag <- flags; cfg$all_mappers <- TRUE; cfg$split_unique_mappers <- unique; cfg$disome_pshift_params <- params
-  cfg$threads <- list(default = 1); cfg$dynamic_thread_count <- FALSE
-  for (s in setdiff(names(flags), "disome_pshifted")) set_flag(cfg, s, "GSE1-homo_sapiens_disome")
+  cfg$threads <- list(default = 1, pcounts = 1); cfg$dynamic_thread_count <- FALSE
+  for (s in setdiff(names(flags), c("disome_pshifted", "disome_merged_lib", "disome_pcounts"))) set_flag(cfg, s, "GSE1-homo_sapiens_disome")
   cfg
 }
 run_step <- function(df, cfg) {
@@ -216,7 +218,7 @@ test_that("a rerun redoes only libraries whose offsets changed; the trailing sit
   f <- ORFik::filepath(disome_variant(df), "pshifted"); Sys.setFileTime(f, as.POSIXct("2020-01-01"))
   remove_flag(cfg, "disome_pshifted", name(df)); run_step(df, cfg)
   expect_equal(as.Date(file.mtime(f)), as.Date("2020-01-01"))
-  cfg$disome_pshift_params <- list(variants = c("trailing", "trailing_5end")); remove_flag(cfg, "disome_pshifted", name(df)); run_step(df, cfg)
+  cfg$disome_pshift_params <- list(variants = c("trailing", "trailing_5end"), nuclease = c(SRR1 = "RNase I")); remove_flag(cfg, "disome_pshifted", name(df)); run_step(df, cfg)
   g <- ORFik::filepath(disome_variant(df, "trailing"), "pshifted")
   expect_true(file.exists(g)); expect_true(file.mtime(f) > as.POSIXct("2021-01-01"))
   expect_equal(sum(fst::read_fst(f)$score), sum(fst::read_fst(g)$score))        # each track holds every read once
@@ -225,6 +227,29 @@ test_that("a rerun redoes only libraries whose offsets changed; the trailing sit
   g <- g[, .(score = sum(score)), by = .(start = fifelse(strand == "+", start, end), strand = as.character(strand))]
   e <- e[, .(score = sum(score)), by = .(start, strand = as.character(strand))]
   expect_equal(e[order(strand, start)], g[order(strand, start)])               # exactly the read 5' ends
+})
+
+test_that("trailing P site: 5' end + 13 nt only for RNase I libraries with a clean stop peak, the 5' end for all others", {
+  set.seed(10); clean <- sim_library(ann, truth); flat <- sim_library(ann, truth, n_stop = 0)
+  df <- sim_study(list(A = clean, B = clean, C = clean, D = flat))
+  cfg <- sim_config(params = list(variants = "trailing", nuclease = c(A = "RNaseI", B = "MNase", D = "RNase I"))); run_step(df, cfg)
+  lib <- fread(file.path(dirname(df$filepath[1]), "disome_leading", "disome_libraries.csv"))[order(Run)]
+  expect_identical(lib$trailing_psite, c(TRUE, FALSE, FALSE, FALSE))
+  expect_identical(lib$trailing_source, c("5' end + 13 nt", "read 5' end only: not RNase I", "read 5' end only: nuclease not given",
+                                          "read 5' end only: no clean stop peak"))
+  made <- function(v) sub("_pshifted.ofst", "", list.files(file.path(libFolder(disome_variant(df, v)), "pshifted"), "ofst$"))
+  expect_identical(made("leading"), c("A", "B", "C", "D")); expect_identical(made("trailing"), "A"); expect_identical(made("trailing_5end"), c("B", "C", "D"))
+  off <- fread(file.path(libFolder(disome_variant(df)), "disome_offsets.csv"))
+  expect_true(all(off[Run == "A" & source != "none"]$trailing_offset == 13L)); expect_true(all(is.na(off[Run != "A"]$trailing_offset)))
+  # 13 nt downstream of the read 5' end on both strands, any length (reads away from the intron)
+  off13 <- data.table(length = c(56L, 60L, 69L), leading_offset = 17L, trailing_offset = 13L)
+  for (tx in 1:2) for (L in off13$length) expect_identical(disome_shift_reads(sim_reads(ann, tx, 901L, L)[, `:=`(cigar = as.character(cigar), size = L)], off13, "trailing")$start, genome_site(tx, 914L))
+  expect_message(m <- disome_merge_inputs(list(df), variant = "trailing"), "no trailing P site.*B, C, D"); expect_identical(m$Run, "A")
+  expect_error(suppressMessages(disome_merge_inputs(list(df[2:3, ]), variant = "trailing")), "no library has the variant")
+  # a library that loses its trailing P site also loses the old files
+  cfg$disome_pshift_params$nuclease <- c(A = "MNase"); remove_flag(cfg, "disome_pshifted", name(df)); run_step(df, cfg)
+  expect_identical(made("trailing"), character()); expect_identical(made("trailing_5end"), c("A", "B", "C", "D"))
+  expect_length(list.files(libFolder(disome_variant(df, "trailing")), recursive = TRUE), 0)
 })
 
 test_that("a refused study gets no flag and no files; other library types are rejected", {
@@ -267,24 +292,82 @@ test_that("variants are selected by name in studies, collections and merged trac
 
 test_that("default behaviour is unchanged: flags and gating of all presets, finished disome studies", {
   frozen <- list(disome = c("start", "fetch", "trim", "collapsed", "aligned", "cleanbam", "exp", "ofst", "merged_lib", "covrle", "bigwig", "pcounts"))
-  frozen$SSU <- frozen$disome
-  frozen[["Ribo-seq"]] <- append(frozen$disome, c("pshifted", "valid_pshift"), 8)
-  frozen[["RNA-seq"]] <- append(setdiff(frozen$disome, c("trim", "collapsed")), "cigar_collapse", 6)
-  frozen[["PAS-seq"]] <- append(frozen$disome, "pas_sites", 8)
+  frozen$SSU <- whole <- frozen$disome
+  frozen[["Ribo-seq"]] <- append(whole, c("pshifted", "valid_pshift"), 8)
+  frozen[["RNA-seq"]] <- append(setdiff(whole, c("trim", "collapsed")), "cigar_collapse", 6)
+  frozen[["PAS-seq"]] <- append(whole, "pas_sites", 8)
+  frozen$disome <- c(whole, "disome_pshifted", "disome_merged_lib", "disome_pcounts")
   for (p in names(frozen)) {
     expect_identical(unname(libtype_flags(p)), frozen[[p]], info = p)
     if (p != "disome") expect_error(libtype_flags(p, disome_pshift = TRUE), "only valid for preset 'disome'")
   }
-  expect_identical(formals(pipeline_config)$disome_pshift, FALSE)
-  on <- libtype_flags("disome", disome_pshift = TRUE)
-  expect_identical(on[-length(on)], libtype_flags("disome")); expect_identical(tail(on, 1), c(pipe_disome_pshift = "disome_pshifted"))
-  # finished study: only the new step is pending once switched on; the default config sees nothing to do
+  on <- libtype_flags("disome"); expect_identical(unname(libtype_flags("disome", disome_pshift = FALSE)), whole)
+  expect_identical(on[seq_along(whole)], libtype_flags("disome", disome_pshift = FALSE))
+  expect_identical(tail(on, 3), c(pipe_disome_pshift = "disome_pshifted", pipe_disome_branches = "disome_merged_lib", pipe_disome_branches = "disome_pcounts"))
+  expect_true(all(vapply(unique(names(on)), function(f) is.function(get0(f, asNamespace("massiveNGSpipe"))), NA)))
+  # finished study: only the new steps are pending, one after the other; switched off there is nothing to do
   cfg <- sim_config(); e <- "GSE1-homo_sapiens_disome"
   expect_identical(names(which(vapply(setdiff(names(cfg$flag), "fetch"), function(s) step_is_next_not_done(cfg, s, e), NA))), "disome_pshifted")
-  off <- cfg; off$flag <- pipeline_flags(cfg$project, "online", "disome")
+  off <- cfg; off$flag <- pipeline_flags(cfg$project, "online", "disome", disome_pshift = FALSE)
   expect_false(any(vapply(setdiff(names(off$flag), "fetch"), function(s) step_is_next_not_done(off, s, e), NA)))
   # unfinished study: the new step waits for every existing one and blocks none
   remove_flag(cfg, "covrle", e); expect_true(step_is_next_not_done(cfg, "covrle", e)); expect_false(step_is_next_not_done(cfg, "disome_pshifted", e))
+})
+
+test_that("after the shift the study continues as two branches: separate pools, counts on the leading P sites only", {
+  set.seed(11)
+  df <- sim_study(list(A = sim_library(ann, truth), B = sim_library(ann, truth), C = sim_library(ann, truth)), unique = TRUE)
+  cfg <- sim_config(unique = TRUE, params = list(nuclease = c(A = "RNase I", B = "RNase I", C = "MNase"))); run_step(df, cfg)
+  al <- dirname(df$filepath[1]); e <- name(df)
+  expect_true(step_is_next_not_done(cfg, "disome_merged_lib", e)); expect_false(step_is_next_not_done(cfg, "disome_pcounts", e))
+  expect_identical(as.character(ORFik::runIDs(disome_branch(df))), c("A", "B", "C")); expect_identical(as.character(ORFik::runIDs(disome_branch(df, "trailing"))), c("A", "B"))
+  expect_identical(as.character(ORFik::runIDs(disome_branch(df, "trailing_5end"))), "C")
+  suppressMessages(pipeline_disome_merge_study(list(df), cfg)); expect_true(step_is_done(cfg, "disome_merged_lib", e))
+  score <- function(...) sum(fst::read_fst(file.path(al, ...))$score)
+  for (um in c(".", "unique_mappers")) for (b in list(list("disome_leading", c("A", "B", "C")), list("disome_trailing", c("A", "B"))))
+    expect_equal(score(b[[1]], um, "pshifted_merged", "disome.ofst"), sum(vapply(b[[2]], function(r) score(b[[1]], um, "pshifted", paste0(r, "_pshifted.ofst")), 0)))
+  # one position per read in both pools, at different places
+  a <- fst::read_fst(file.path(al, "disome_leading", "pshifted_merged", "disome.ofst")); b <- fst::read_fst(file.path(al, "disome_trailing", "pshifted_merged", "disome.ofst"))
+  expect_true(all(a$width == 1L) && all(b$width == 1L)); expect_false(identical(a$start, b$start))
+  counted <- list()
+  testthat::with_mocked_bindings(suppressMessages(pipeline_disome_counts(list(df), cfg)), count_regions_by_library = function(df, ..., lib.type) {
+    counted[[length(counted) + 1L]] <<- list(cov = ORFik::filepath(df, "cov"), type = lib.type, out = ORFik::libFolder(df)) })
+  expect_length(counted, 2); expect_true(all(vapply(counted, function(x) x$type == "cov" && all(grepl("/disome_leading(/|$)", c(x$cov, x$out))), NA)))
+  expect_true(step_is_done(cfg, "disome_pcounts", e)); expect_false(dir.exists(file.path(al, "QC_STATS")))
+  st <- disome_status_table(list(df, sim_study(list(Z = sim_library(ann, truth)), exp = "GSE2-homo_sapiens_disome")))
+  expect_identical(st$status, c("anchored", "not shifted")); expect_equal(st$with_trailing_psite[1], 2)
+  # no library with a trailing P site any more: its pool goes, the leading pool stays
+  cfg$disome_pshift_params <- list(nuclease = c(A = "MNase")); for (s in c("disome_pshifted", "disome_merged_lib")) remove_flag(cfg, s, e)
+  run_step(df, cfg); expect_message(pipeline_disome_merge_study(list(df), cfg), "no trailing pool")
+  expect_false(file.exists(file.path(al, "disome_trailing", "pshifted_merged"))); expect_true(file.exists(file.path(al, "disome_leading", "pshifted_merged", "disome.ofst")))
+  expect_null(disome_branch(df, "trailing"))
+})
+
+test_that("organism merge: one track per branch, anchored studies only, nothing is overwritten", {
+  set.seed(12); nuc <- list(nuclease = c(A = "RNase I", B = "RNase I"))
+  a <- sim_study(list(A = sim_library(ann, truth)), exp = "GSE1-homo_sapiens_disome"); b <- sim_study(list(B = sim_library(ann, truth, n_stop = 0)), exp = "GSE2-homo_sapiens_disome")
+  cfg <- sim_config(params = nuc); for (s in setdiff(names(cfg$flag), grep("^disome_", names(cfg$flag), value = TRUE))) set_flag(cfg, s, name(b))
+  run_step(a, cfg); expect_warning(run_step(b, cfg), "not anchored")
+  studies <- list("GSE1-homo_sapiens_disome" = a, "GSE2-homo_sapiens_disome" = b); out <- tempfile("merged_"); si <- GenomeInfoDb::Seqinfo("chr1", ann$size)
+  impl <- convert_disome_formats; inputs <- disome_merge_inputs
+  merge <- function(...) testthat::with_mocked_bindings(suppressMessages(pipeline_merge_disome_org(cfg, NULL, c("Homo sapiens" = names(studies)[1], "Homo sapiens" = names(studies)[2]), out_dir_base = out, ...)),
+    disome_merge_inputs = function(experiments, ...) inputs(studies[experiments], ...), convert_disome_formats = function(view, ofst) impl(view, ofst, si), organism_merged_exp_name = function(o) "all_merged-Homo_sapiens")
+  testthat::local_mocked_bindings(read.experiment = function(e, ...) studies[[e]], .package = "ORFik")
+  r <- merge(suffix = "_x")
+  expect_identical(r$branch, c("leading", "trailing")); expect_equal(r$libraries, c(1, 1)); expect_true(all(grepl("all_merged-Homo_sapiens_disome_x/disome_(leading|trailing)$", r$folder)))
+  for (d in r$folder) { expect_true(file.exists(file.path(d, "all.ofst"))); expect_length(list.files(file.path(d, "bigwig")), 2); expect_identical(fread(file.path(d, "merge_input_files.csv"))$Run, "A") }
+  expect_error(merge(suffix = "_x"), "use a new suffix")
+  expect_equal(merge(suffix = "_all", status = c("anchored", "no_stop_peak"))[branch == "leading"]$libraries, 2)
+})
+
+test_that("the nuclease comes from the parameter, a csv or the project table", {
+  cfg <- list(project = tempfile("proj_")); dir.create(cfg$project)
+  expect_null(disome_nuclease_lookup(disome_pshift_params(), cfg))
+  f <- file.path(cfg$project, "disome_nuclease.csv"); fwrite(data.table(Run = c("A", "B", "C"), nuclease = c("RNase I", "", "P1")), f)
+  expect_identical(disome_nuclease_lookup(disome_pshift_params(), cfg), c(A = "RNase I", C = "P1"))
+  expect_identical(disome_nuclease_lookup(disome_pshift_params(nuclease = f), list(project = "x")), c(A = "RNase I", C = "P1"))
+  expect_identical(disome_nuclease_lookup(disome_pshift_params(nuclease = c(Q = "MNase")), cfg), c(Q = "MNase"))
+  fwrite(data.table(Run = c("A", "A"), nuclease = c("RNase I", "P1")), f); expect_error(disome_nuclease_lookup(disome_pshift_params(), cfg), "two enzymes")
 })
 
 test_that("pipe_disome_pshift records a refusal as an error and goes on", {
@@ -295,4 +378,34 @@ test_that("pipe_disome_pshift records a refusal as an error and goes on", {
     pipeline_disome_pshift = function(...) stop("refused"),
     report_failed_pipe = function(try, config, step, exp) { seen <<- c(step, exp, inherits(try, "try-error")); FALSE })
   expect_identical(seen, c("disome_pshift", "GSE1-homo_sapiens_disome", "TRUE"))
+})
+
+test_that("a collection can take one disome branch: own name, refused libraries out, counts for leading only", {
+  set.seed(13); root <- tempfile("coll_"); dir.create(root)
+  studies <- list("GSE1-homo_sapiens_disome" = sim_study(list(SRR1 = sim_library(ann, truth), SRR2 = sim_library(ann, truth))),
+                  "GSE2-homo_sapiens_disome" = sim_study(list(SRR3 = sim_library(ann, truth), SRR4 = sim_reads(ann, sample(1:6, 2000, TRUE), sample(100:900, 2000, TRUE), 30L)), exp = "GSE2-homo_sapiens_disome"))
+  cfg <- sim_config(params = list(nuclease = c(SRR1 = "RNase I"))); for (s in setdiff(names(cfg$flag), grep("^disome_", names(cfg$flag), value = TRUE))) set_flag(cfg, s, names(studies)[2])
+  for (s in studies) run_step(s, cfg)
+  cfg$config <- c(bam = root); cfg$mode <- "online"; real <- ORFik::read.experiment
+  testthat::local_mocked_bindings(config = function(...) c(exp = root, bam = root, ref = root, fastq = root), .package = "ORFik")
+  testthat::local_mocked_bindings(read.experiment = function(file, ...) if (is.character(file) && file %in% names(studies)) studies[[file]] else real(file, in.dir = root, ...))
+  go <- function(...) suppressMessages(pipeline_collection_org(cfg, list(), c("Homo sapiens" = names(studies)[1], "Homo sapiens" = names(studies)[2]), path_suffix = "_x", BPPARAM = BiocParallel::SerialParam(), ...))
+  go(disome_branch = "leading", count_tables = FALSE); go(disome_branch = "trailing")
+  get <- function(b) real(paste0("all_samples-Homo_sapiens_disome_", b, "_x"), in.dir = root, validate = FALSE, output.env = new.env())
+  expect_identical(as.character(ORFik::runIDs(get("leading"))), c("SRR1", "SRR2", "SRR3")); expect_identical(as.character(ORFik::runIDs(get("trailing"))), "SRR1")
+  expect_true(all(file.exists(ORFik::filepath(get("leading"), "pshifted", base_folders = libFolder(get("leading"), mode = "all")))))
+  expect_true(all(grepl("/disome_leading$", dirname(get("leading")$filepath)))); expect_length(list.files(root, "countTable", recursive = TRUE), 0)
+  expect_error(go(disome_branch = "whole"), "should be one of")
+})
+
+test_that("missing unique-mapper ofst files are made from the BAM: only NH = 1 reads, same as ORFik's converter", {
+  dir <- file.path(tempfile("bam_"), "aligned"); dir.create(dir, recursive = TRUE); sam <- tempfile(fileext = ".sam")
+  writeLines(c("@SQ\tSN:chr1\tLN:5000", sprintf("read%d_x%d\t%d\tchr1\t%d\t255\t60M\t*\t0\t0\t%s\t*\tNH:i:%d", 1:6, 6:1, c(0, 16, 0, 0, 16, 0), seq(100, 600, 100), strrep("A", 60), c(1, 1, 3, 1, 2, 1))), sam)
+  Rsamtools::asBam(sam, file.path(dir, "A"))
+  df <- ORFik::ORFik.template.experiment()[1, ]; df@listData$filepath <- file.path(dir, "A.bam"); df@listData$Run <- "A"
+  suppressMessages(disome_ensure_unique_ofst(df)); f <- file.path(dir, "unique_mappers", "ofst", "A.ofst")
+  ref <- ORFik::convert_bam_to_ofst_modes(df, modes = "unique", out_dirs = c(unique = tempfile("ref_")))
+  expect_identical(fst::read_fst(f), fst::read_fst(ref)); expect_equal(fst::read_fst(f)$start, c(100, 200, 400, 600))
+  m <- file.mtime(f); expect_silent(disome_ensure_unique_ofst(df)); expect_identical(file.mtime(f), m)
+  unlink(c(f, df$filepath)); expect_error(disome_ensure_unique_ofst(df), "no BAM to make it from: A")
 })

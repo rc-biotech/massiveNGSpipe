@@ -81,7 +81,7 @@ pipeline_config(
   rrna_qc = FALSE,
   pas_protocol = NULL,
   pas_site_reads = c("polyA", "all")[1],
-  disome_pshift = FALSE,
+  disome_pshift = identical(preset, "disome"),
   disome_pshift_params = list()
 )
 }
@@ -435,8 +435,10 @@ front) of a study wins.}
 \item{pas_site_reads}{"polyA" (default) or "all": which reads give the 3'-end (poly(A) site) tracks of the
 PAS-seq preset. "polyA" uses only reads whose poly(A) tail was seen; "all" also uses reads that end before it.}
 
-\item{disome_pshift}{logical, default FALSE. TRUE adds the last step "disome_pshifted" to preset "disome": P-site
-tracks of the leading ribosome in \code{aligned/disome_leading/}, beside the unchanged whole-read files.}
+\item{disome_pshift}{logical, default TRUE for preset "disome", FALSE for all others. Adds the last steps of the disome
+preset: P-site tracks of the leading (\code{aligned/disome_leading/}) and trailing ribosome
+(\code{aligned/disome_trailing/}) in separate files, a study pool of each, and count tables of the leading P sites.
+The whole-read files are unchanged.}
 
 \item{disome_pshift_params}{list, values that replace the defaults of \code{\link{disome_pshift_params}}.}
 

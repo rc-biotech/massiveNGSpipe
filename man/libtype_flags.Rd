@@ -9,7 +9,7 @@ libtype_flags(
   mode = "online",
   contam = FALSE,
   demultiplex = FALSE,
-  disome_pshift = FALSE
+  disome_pshift = identical(preset, "disome")
 )
 }
 \arguments{
@@ -28,8 +28,10 @@ STAR index during genome preparation step.}
 \item{demultiplex}{logical, FALSE. Add the first stage "demultiplexed" for pooled lanes
 (see \code{?demultiplex}, R/pipeline_demultiplex.R).}
 
-\item{disome_pshift}{logical, FALSE. Preset "disome" only: append the step "disome_pshifted" (leading P sites,
-R/disome_pshift.R). It is the last step, so no flag or gate of another step changes, also for finished studies.}
+\item{disome_pshift}{logical, default TRUE for preset "disome" (the only preset that allows it), else FALSE. Appends
+"disome_pshifted" (leading and trailing P sites in separate files, R/disome_pshift.R), "disome_merged_lib" and
+"disome_pcounts" (study pool per branch, count tables of the leading P sites, R/disome_branches.R). They come last, so
+no flag or gate of another step changes, also for finished studies.}
 }
 \value{
 a character vector with names being the grouping in functions
