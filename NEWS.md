@@ -1,5 +1,18 @@
 # massiveNGSpipe NEWS
 
+## 2026-12-31 (0.0.4.9): checks and options for a data freeze
+
+- `study_pool_freshness()` tells whether the study pools (`pshifted_merged`) hold exactly the libraries of the study experiment.
+  A pool that was not rebuilt after a P-shift correction or after a Run was removed passed all earlier checks, because the
+  master is compared with the pools.
+- `input_overlay_build()`: leave single Runs out of a master and collection without changing the study. The filtered experiment,
+  pools and count tables are in a folder of their own, used only when `options(massiveNGSpipe.input_overlay = )` or
+  `MNGSP_INPUT_OVERLAY` names it. Off by default. The list of Runs is copied into the build as `excluded_runs.tsv`.
+- Bug fix: `collection_precheck()` refused studies whose annotation has no trailers or leaders (many bacteria), because the count
+  table has no rows. It loads one region per study, so only some studies of an organism failed.
+- `options(massiveNGSpipe.catalog_dir = )` or `MNGSP_CATALOG_DIR`: a freeze can use its own copy of the FINAL list, the done-sample
+  tables and `shifts_per_sample.csv`; the live tables stay as they are. A table missing there is an error. Off by default.
+
 ## 2026-12-30 (0.0.4.8): marked read orientation cannot be missed
 
 - `pipeline_align()` stops when a run marked in `trim/reads_reverse_manual.csv` has a collapsed file that was not turned

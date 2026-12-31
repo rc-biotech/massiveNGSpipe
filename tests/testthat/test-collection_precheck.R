@@ -132,3 +132,13 @@ test_that("the sampled count table detects stale sample labels", {
   expect_equal(failed$check, "count_load:all:mrna")
   expect_match(failed$reason, "columns do not match the experiment labels")
 })
+
+test_that("trailer tables without rows are valid, CDS tables are not", {
+  f <- precheck_fixture(withr::local_tempdir())
+  empty <- function(region) for (branch in c(f$branch, file.path(f$branch, "unique_mappers"))) {
+    p <- file.path(branch, "QC_STATS", paste0("countTable_", region, ".qs")); qs2::qs_save(qs2::qs_read(p)[0, ], p)
+  }
+  at <- function(region) { local_mocked_bindings(collection_count_regions = function() region); f$check() }
+  empty("trailers"); expect_true(all(at("trailers")$status == "PASS"))
+  empty("cds"); expect_true(any(at("cds")[grepl("^count_load", check)]$status == "FAIL"))
+})

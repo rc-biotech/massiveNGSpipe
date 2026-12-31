@@ -6,7 +6,7 @@ collection_precheck_config <- function(lib_type, data_root) {
   project_name <- c(RFP = "NGS_pipeline", RNA = "NGS_pipeline_RNA",
                     disome = "NGS_pipeline_disome", SSU = "NGS_pipeline_SSU")[[lib_type]]
   project <- file.path(data_root, project_name)
-  list(project = project, complete_metadata = file.path(project, "FINAL_LIST.csv"),
+  list(project = project, complete_metadata = catalog_file("FINAL_LIST.csv", project),
        mode = "online", preset = preset,
        config = c(bam = file.path(data_root, "processed_data"),
                   exp = file.path(data_root, "ORFik_experiments_local"),
@@ -86,15 +86,20 @@ collection_precheck <- function(inputs = NULL, organism = NULL, lib_type = "RFP"
   if (!nrow(selection) || anyNA(selection$experiment) || anyDuplicated(selection$experiment) ||
       any(!grepl("^[[:alnum:]_][[:alnum:]_. -]*$", selection$experiment)))
     stop("Inputs must contain a nonempty selection with one row per valid experiment name")
+  # Runs left out by an input overlay (off by default, ?input_overlay_build): exactly these are not expected
+  selection <- selection[experiment %in% overlay_keep_studies(experiment)]
+  if (!nrow(selection)) stop("The input overlay excludes every selected study")
+  keep <- keep[!overlay_excluded(), on = c("experiment", "Run")]
   setkey(keep, experiment)
   expected <- lapply(selection$experiment, function(study) keep[.(study), nomatch = NULL])
 
   # Reuse the freshness gate's sources and CONDITION comparison. The all-species
   # experiment CSV can legitimately lag until after swap, so it is not an input here.
   catalogs <- c(done_metadata = done_samples_metadata_path(config),
-                done_metadata_extended = file.path(config$project, "metadata_done_samples_extended.csv"))
+                done_metadata_extended = catalog_file("metadata_done_samples_extended.csv", config$project))
   if (lib_type == "RFP")
-    catalogs <- c(catalogs, shifts_per_sample = file.path(config$config[["bam"]], "all_samples-all_species", "shifts_per_sample.csv"))
+    catalogs <- c(catalogs, shifts_per_sample = catalog_file("shifts_per_sample.csv", config$project,
+      file.path(config$config[["bam"]], "all_samples-all_species", "shifts_per_sample.csv")))
   catalog <- lapply(catalogs, function(path) tryCatch(
     {
       is_shifts <- endsWith(path, "/shifts_per_sample.csv")
@@ -226,7 +231,9 @@ precheck_study <- function(input, keep, lib_type, mappers, config, catalogs, cat
   studies_root <- path.expand(config$config[["bam"]])
   study_root <- gsub("/+", "/", dirExp(study, "processed", config = config$config))
   exp_root <- path.expand(config$config[["exp"]])
-  csv <- file.path(exp_root, paste0(study, ".csv"))
+  csv <- overlay_csv(study, file.path(exp_root, paste0(study, ".csv")))
+  filtered <- !is.null(input_overlay_dir()) && startsWith(csv, paste0(input_overlay_dir(), "/"))
+  overlay_root <- if (filtered) file.path(input_overlay_dir(), "studies", study)
   checks <- list()
   add <- function(check, pass, path, hint, ids = runs) {
     checks[[length(checks) + 1L]] <<- precheck_rows(study, ids, check, pass, path, hint)
@@ -259,10 +266,10 @@ precheck_study <- function(input, keep, lib_type, mappers, config, catalogs, cat
     add(check, covered, catalogs[[check]], hint)
   }
 
-  csv_local <- precheck_local_path(csv, exp_root) && precheck_local_path(study_root, studies_root)
+  csv_local <- (filtered || precheck_local_path(csv, exp_root)) && precheck_local_path(study_root, studies_root)
   add("path:experiment", csv_local, csv, "Restore local experiment and study paths under the configured roots.")
   df <- if (csv_local && precheck_nonempty(csv)) tryCatch(
-    ORFik::read.experiment(csv, in.dir = exp_root, validate = FALSE, output.env = new.env()), error = identity) else NULL
+    ORFik::read.experiment(csv, in.dir = dirname(csv), validate = FALSE, output.env = new.env()), error = identity) else NULL
   csv_ok <- methods::is(df, "experiment") && nrow(df) > 0L
   add("experiment_csv", csv_ok, csv, paste("Recreate the readable study experiment CSV.",
       if (inherits(df, "error")) conditionMessage(df) else ""))
@@ -296,6 +303,7 @@ precheck_study <- function(input, keep, lib_type, mappers, config, catalogs, cat
 
   product <- function(paths, check, type, ids, hint) {
     local <- precheck_local_path(paths, study_root)
+    if (filtered) local <- local | precheck_local_path(paths, overlay_root)
     present <- local & precheck_nonempty(paths)
     problems <- ifelse(local, "Missing, unreadable or empty file.", "Foreign path or symlink target.")
     problems[present] <- vapply(paths[present], function(path) precheck_probe(
@@ -371,6 +379,7 @@ precheck_study <- function(input, keep, lib_type, mappers, config, catalogs, cat
             paste("Restore the local shift-table rows for this mapper and Run.", problem), ids[j])
       }
     }
+    if (filtered) d@resultFolder <- overlay_branch(input_overlay_dir(), study, mapper)
     qc <- sub("/+$", "", ORFik::QCfolder(d))
     regions <- collection_count_regions()
     sampled_region <- regions[(index - 1L) %% length(regions) + 1L]
@@ -388,7 +397,9 @@ precheck_study <- function(input, keep, lib_type, mappers, config, catalogs, cat
       if (ok && sample_payloads && region == sampled_region) {
         problem <- precheck_probe({
           se <- ORFik::read_RDSQS(path, nthread = 1L)
-          if (!methods::is(se, "SummarizedExperiment") || nrow(se) < 1L) stop("Expected a nonempty SummarizedExperiment.")
+          # an annotation without UTRs (many bacteria) has valid leader and trailer tables without rows
+          if (!methods::is(se, "SummarizedExperiment") || (nrow(se) < 1L && !region %in% c("leaders", "trailers")))
+            stop("Expected a nonempty SummarizedExperiment.")
           if (ncol(se) != nrow(d)) se <- getFromNamespace("subset_count_table", "ORFik")(se, d)
           check_counts_match_labels(se, ORFik::bamVarName(d), study)
           drop_counts_run_key(se, ids, study)

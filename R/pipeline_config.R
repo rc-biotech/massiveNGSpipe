@@ -291,7 +291,7 @@
 #' @export
 pipeline_config <- function(project_dir = file.path(dirname(config)[1], "NGS_pipeline"),
                             config = ORFik::config(),
-                            complete_metadata = file.path(project_dir, "FINAL_LIST.csv"),
+                            complete_metadata = catalog_file("FINAL_LIST.csv", project_dir),
                             backup_metadata = file.path(project_dir, "BACKUP_LIST.csv"),
                             temp_metadata = file.path(project_dir, "next_round_manual.csv"),
                             blacklist = file.path(project_dir, "BLACKLIST.csv"),

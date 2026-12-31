@@ -152,8 +152,8 @@ meta_meta_motif_motif <- function(all_exp = list.experiments(validate = FALSE, p
 # QC flags v2 with the online project files as defaults (FINAL_LIST.csv for labels, extended QC table if present).
 collection_qc_flags_update_default <- function(df, metadata = NULL, BPPARAM = BiocParallel::SerialParam()) {
   proj <- file.path(dirname(ORFik::config()["bam"]), "NGS_pipeline")
-  if (is.null(metadata)) metadata <- data.table::fread(file.path(proj, "FINAL_LIST.csv"),
+  if (is.null(metadata)) metadata <- data.table::fread(catalog_file("FINAL_LIST.csv", proj),
     select = c("Run", "INHIBITOR", "FRACTION", "TISSUE", "CELL_LINE", "Experiment", "BioSample"))
-  xq <- file.path(proj, "metadata_done_samples_extended_qc.csv")
+  xq <- catalog_file("metadata_done_samples_extended_qc.csv", proj)
   collection_qc_flags_update(df, metadata = metadata, extended_qc = if (file.exists(xq)) xq else NULL, BPPARAM = BPPARAM)
 }

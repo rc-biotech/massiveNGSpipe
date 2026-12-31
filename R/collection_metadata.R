@@ -180,7 +180,7 @@ extend_done_samples_metadata <- function(config,
 }
 
 #' @noRd
-done_samples_metadata_path <- function(config) file.path(config$project, "metadata_done_samples.csv")
+done_samples_metadata_path <- function(config) catalog_file("metadata_done_samples.csv", config$project)
 
 #' Write a csv atomically, optionally keeping a dated backup of the previous version
 #' @noRd

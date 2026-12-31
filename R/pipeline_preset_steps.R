@@ -354,11 +354,12 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
   message("- Collection of all samples per organism")
   done_organisms <- unique(done_organisms)
   stopifnot(length(names(done_experiments)) > 0)
+  done_experiments <- overlay_keep_studies(done_experiments)
   for (org in done_organisms) {
     exps_species <- done_experiments[names(done_experiments) == org]
     message("-- Organism: ", org, " (", length(exps_species), " studies)")
     df_list <- bplapply(exps_species, function(e)
-      read.experiment(e, validate = FALSE), BPPARAM = BPPARAM)
+      overlay_read_experiment(e), BPPARAM = BPPARAM)
     if (!is.null(disome_branch)) {
       df_list <- lapply(df_list, function(e) disome_branch(e, variant = disome_branch))
       has_branch <- !vapply(df_list, is.null, NA)
@@ -377,6 +378,7 @@ pipeline_collection_org <- function(config, pipelines = pipeline_init_all(config
     if (config$mode == "local") exp_name <- paste0("local", "_", exp_name)
     out_dir <- file.path(config$config["bam"], exp_name)
     dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+    if (!is.null(input_overlay_dir())) file.copy(file.path(input_overlay_dir(), "excluded_runs.tsv"), out_dir, overwrite = TRUE)
     fraction <- df$fraction
     #fraction <- gsub("auto_.*", "", df$fraction)
     study_size <- unlist(lapply(df_list, function(e) nrow(e)))
@@ -716,6 +718,8 @@ pipeline_merge_org <- function(config, pipelines = pipeline_init_all(config, onl
   message("- Merge all samples per organism")
   done_organisms <- unique(done_organisms)
   stopifnot(length(names(done_experiments)) > 0)
+  if (!is.null(input_overlay_dir()) && length(exclude_inhibitors)) stop("exclude_inhibitors cannot be combined with an input overlay")
+  done_experiments <- overlay_keep_studies(done_experiments)
   for (org in done_organisms) {
     exps_species <- done_experiments[names(done_experiments) == org]
     message("-- Organism: ", org, " (", length(exps_species), " studies)")
@@ -763,6 +767,11 @@ pipeline_merge_org <- function(config, pipelines = pipeline_init_all(config, onl
         filepath(df_unique, "default", base_folders = libFolder(df_unique, mode = "all"))
       } else sel$paths_unique
       if (!config$all_mappers) stop("split_unique_mappers needs all_mappers (the merged experiment is created from the all-mapper track)")
+    }
+    if (!is.null(input_overlay_dir())) {
+      merged_exps <- unname(unlist(exps_species))[vapply(df_list, function(d) d$libtype[1] == libtype_to_merge, NA)]
+      for (mp in names(paths)) paths[[mp]] <- overlay_pools(paths[[mp]], merged_exps, mp)
+      file.copy(file.path(input_overlay_dir(), "excluded_runs.tsv"), out_dir, overwrite = TRUE)
     }
     for (mp in names(paths)) input_inventory[[mp]] <- merge_input_file_inventory(paths[[mp]], mp)
     out_dirs <- c(all = out_dir, unique = file.path(out_dir, "unique_mappers"))
