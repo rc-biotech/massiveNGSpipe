@@ -10,7 +10,23 @@
 #'   \item \code{alignments/<organism>/<reference digest>.fst}: the rRNA hit (or no hit) of every sequence seen so far;
 #'     only unknown sequences are aligned. A changed reference has another digest.
 #'   \item \code{reference/<organism>/}: rRNA / tRNA copies and their small STAR index when the references folder has none.
+#'   \item \code{collapsed_check/<study>.csv}: number of sequences of the collapsed files that had to be counted (see below).
 #' }
+#' Runs left out on purpose: \code{options(massiveNGSpipe.oligo_exclude_runs = <Run accessions>)} (argument
+#' \code{exclude_runs} of \code{oligo_candidates_update()}). Such a Run is not a library of the tables: nothing is read
+#' for it and nothing is taken from the cache, also when its collapsed file is gone. The manifest names it
+#' (\code{runs_excluded}). Its cache entry stays, so it comes back at no cost when it is no longer excluded. An entry that
+#' is neither a Run accession nor a Run of the collection is an error: a study or a comment would exclude nothing.
+#'
+#' Collapsed files of another trim: a Run that was trimmed and aligned again on another server can still have the old
+#' collapsed file here. A file written after the trim report and before the newest STAR log is taken as the aligned one.
+#' For the others the number of sequences is compared with "Number of input reads" of that log; more than 1\%
+#' difference means another trim. \code{options(massiveNGSpipe.oligo_old_collapsed = )}: \code{"report"} (default, named in
+#' the manifest as \code{runs_old_collapsed}, still used), \code{"exclude"} (left out of all tables) or \code{"off"} (no check).
+#' \code{"report"} counts only files older than their trim report; files that are only newer than the STAR log are given as
+#' \code{not_counted} in \code{collapsed_check}. \code{"exclude"} counts them all (about 2 s per file, once).
+#' A trim that gives nearly the same number of different sequences is not seen.
+#'
 #' Folder: \code{options(massiveNGSpipe.oligo_cache_dir = )}, else \code{<project>/qc_cache/depletion_oligos} (project =
 #' folder of the per-sample QC table, else \code{NGS_pipeline} next to the processed data), else a hidden folder in the
 #' collection's \code{QC} (local data).
@@ -70,9 +86,10 @@ oligo_library_files <- function(study_dir, runs) {
 
 #' Fastp statistics and top sequences of the libraries of one study, from the cache where the files are unchanged
 #' @param lib data.table(Run, study_dir, study) of one study
-#' @return list(libs = list per Run of list(tech, top), read, kept)
+#' @param check_collapsed "report", "exclude" or "off", see oligo_collapsed_check()
+#' @return list(libs = list per Run of list(tech, top), read, kept, check = data.table or NULL)
 #' @noRd
-oligo_study_libraries <- function(lib, top_n = 5000L, cache_dir = NULL) {
+oligo_study_libraries <- function(lib, top_n = 5000L, cache_dir = NULL, check_collapsed = "off") {
   files <- oligo_library_files(lib$study_dir[1L], lib$Run)
   path <- if (!is.null(cache_dir)) file.path(cache_dir, "libraries", paste0(lib$study[1L], ".qs2"))
   store <- if (!is.null(path) && file.exists(path)) tryCatch(qs2::qs_read(path), error = function(e) NULL)
@@ -88,6 +105,8 @@ oligo_study_libraries <- function(lib, top_n = 5000L, cache_dir = NULL) {
     fixed <- c("version", "top_n", "report_size", "report_mtime")
     if (!is.null(old$top) && is.na(x$collapsed) && !is.na(x$report_size) && identical(old$sig[fixed], sig[fixed])) {
       kept <<- kept + 1
+      # the check below is about the file these sequences came from
+      data.table::set(files, i, c("collapsed_size", "collapsed_mtime"), old$sig[c("collapsed_size", "collapsed_mtime")])
       return(old[c("tech", "top")])
     }
     read <<- read + 1
@@ -109,7 +128,102 @@ oligo_study_libraries <- function(lib, top_n = 5000L, cache_dir = NULL) {
     if (!file.rename(tmp, path)) stop("Could not write ", path)
   }
   libs <- lapply(libs, function(x) list(tech = as.data.table(x$tech), top = if (!is.null(x$top)) as.data.table(x$top)))
-  list(libs = libs, read = read, kept = kept)
+  check <- if (check_collapsed != "off") oligo_collapsed_check(lib$study_dir[1L], files,
+    if (!is.null(cache_dir)) file.path(cache_dir, "collapsed_check", paste0(lib$study[1L], ".csv")), count_all = check_collapsed == "exclude")
+  list(libs = libs, read = read, kept = kept, check = check)
+}
+
+# ---------------------------------------------------------------------------------------------------
+# Runs left out on purpose, and collapsed files that are not the aligned ones
+
+#' Runs of a collection that are left out of the tables
+#' @param exclude Run accessions (other Runs than those of the collection are allowed: one list for all collections)
+#' @param runs Runs of the collection
+#' @noRd
+oligo_excluded_runs <- function(exclude, runs) {
+  exclude <- unique(trimws(as.character(exclude)))
+  bad <- exclude[is.na(exclude) | !(exclude %in% runs | grepl("^[SED]RR[0-9]+$", exclude))]
+  if (length(bad)) stop("oligo_exclude_runs: not a Run accession: ", paste(utils::head(bad, 5), collapse = "; "))
+  sort(intersect(exclude, runs))
+}
+
+oligo_old_collapsed_mode <- function(mode = getOption("massiveNGSpipe.oligo_old_collapsed", "report")) {
+  match.arg(mode, c("report", "exclude", "off"))
+}
+
+#' Newest STAR log (Log.final.out) of each Run of a study (missing: NA)
+#' @noRd
+oligo_star_logs <- function(study_dir, runs) {
+  dirs <- list.dirs(file.path(study_dir, "aligned"), recursive = FALSE)
+  dirs <- dirs[grepl("^LOGS", basename(dirs))]
+  f <- if (length(dirs)) list.files(dirs, pattern = "_Log\\.final\\.out$", full.names = TRUE) else character()
+  id <- sub("^(collapsed_)?(trimmed2?_)?", "", sub("_Log\\.final\\.out$", "", basename(f)))
+  hit <- match(id, runs)
+  hit[is.na(hit)] <- match(sub("_(1|2|R1|R2|R1_001|R2_001)$", "", id[is.na(hit)]), runs)
+  mt <- as.numeric(file.info(f, extra_cols = FALSE)$mtime)
+  o <- order(-mt); f <- f[o]; mt <- mt[o]; use <- match(seq_along(runs), hit[o])
+  data.table(Run = runs, star_log = f[use], star_mtime = mt[use])
+}
+
+oligo_star_input_reads <- function(log) {
+  l <- grep("Number of input reads", readLines(log, warn = FALSE), value = TRUE, fixed = TRUE)
+  if (length(l)) suppressWarnings(as.numeric(trimws(sub(".*\\|", "", l[1L])))) else NA_real_
+}
+
+#' Number of sequences of a fasta file; NA when it cannot be read to its end
+#' @noRd
+oligo_count_sequences <- function(collapsed_fasta) {
+  # gzip -cdf also passes plain text on; its exit code is added as last line, so a damaged file gives no count
+  x <- suppressWarnings(system(paste0("{ gzip -cdf ", shQuote(collapsed_fasta), " 2>/dev/null; echo \"#$?\"; } | ",
+    "LC_ALL=C grep '^[>#]' | LC_ALL=C awk '/^#/ {s = $0; next} {n++} END {print n + 0, s}'"), intern = TRUE))
+  x <- strsplit(x[1L], " ", fixed = TRUE)[[1L]]
+  if (identical(x[2L], "#0")) as.numeric(x[1L]) else NA_real_
+}
+
+#' Does the collapsed file belong to the present alignment?
+#' @param files oligo_library_files() of one study; for a Run whose file was removed, size and time of the file that was read
+#' @param count_all also count the files that are only newer than the STAR log. Three of four are (backups that were copied
+#'   back, for example), few of them differ, and counting takes about 2 s per file
+#' @param count_file csv with the counts of earlier calls, or NULL
+#' @return data.table(Run, state, sequences, star_input). state: by_date (written between trim report and STAR log, not
+#'   counted), same, other_trim, not_counted (count_all = FALSE), unknown (no STAR log, or a file that cannot be counted), no_file
+#' @noRd
+oligo_collapsed_check <- function(study_dir, files, count_file = NULL, tolerance = 0.01, count_all = TRUE) {
+  star <- oligo_star_logs(study_dir, files$Run)
+  has <- !is.na(files$collapsed_mtime)
+  dated <- has & !is.na(files$report_mtime) & !is.na(star$star_mtime) & files$report_mtime <= files$collapsed_mtime + 60 &
+    files$collapsed_mtime <= star$star_mtime
+  out <- data.table(Run = files$Run, state = fifelse(dated, "by_date", fifelse(has, "unknown", "no_file")),
+                    sequences = NA_real_, star_input = NA_real_)
+  todo <- which(has & !dated & !is.na(star$star_log))
+  if (!count_all) {
+    later <- todo[files$report_mtime[todo] <= files$collapsed_mtime[todo] + 60]
+    later <- later[!is.na(later)]
+    data.table::set(out, later, "state", "not_counted")
+    todo <- setdiff(todo, later)
+  }
+  if (!length(todo)) return(out)
+  known <- if (!is.null(count_file) && file.exists(count_file))
+    tryCatch(fread(count_file, colClasses = list(character = "Run", numeric = c("size", "mtime", "sequences"))), error = function(e) NULL)
+  if (is.null(known)) known <- data.table(Run = character(), size = numeric(), mtime = numeric(), sequences = numeric())
+  new <- list()
+  for (i in todo) {
+    old <- which(known$Run == files$Run[i] & known$size == files$collapsed_size[i] & abs(known$mtime - files$collapsed_mtime[i]) < 0.01)
+    n <- if (length(old)) known$sequences[old[1L]] else
+      if (!is.na(files$collapsed[i])) oligo_count_sequences(files$collapsed[i]) else NA_real_
+    if (!length(old) && !is.na(n))
+      new <- c(new, list(data.table(Run = files$Run[i], size = files$collapsed_size[i], mtime = files$collapsed_mtime[i], sequences = n)))
+    input <- oligo_star_input_reads(star$star_log[i])
+    data.table::set(out, i, c("sequences", "star_input"), list(n, input))
+    if (!is.na(n) && !is.na(input))
+      data.table::set(out, i, "state", if (abs(n - input) <= tolerance * input) "same" else "other_trim")
+  }
+  if (length(new) && !is.null(count_file)) {
+    new <- rbindlist(new)
+    dir.create(dirname(count_file), showWarnings = FALSE, recursive = TRUE)
+    oligo_fwrite_atomic(rbind(known[!(Run %in% new$Run)], new), count_file)
+  }
+  out
 }
 
 # ---------------------------------------------------------------------------------------------------

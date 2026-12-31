@@ -1,5 +1,15 @@
 # massiveNGSpipe NEWS
 
+## 2026-12-31 (0.0.4.10): depletion oligo tables without chosen Runs
+
+- `options(massiveNGSpipe.oligo_exclude_runs = )` (argument `exclude_runs` of `oligo_candidates_update()`): these Runs are neither
+  read nor taken from the cache, and are named in the manifest. Hiding or removing the collapsed file was not enough: the
+  tables then used the stored sequences. That rule stays for files that were removed after processing.
+  Text that is not a Run accession is an error.
+- Collapsed files that are not from the aligned trim (trimmed and aligned again on another server) are found by the number of
+  sequences against the newest STAR log and named in the manifest. `options(massiveNGSpipe.oligo_old_collapsed = "exclude")`
+  leaves them out; the default `"report"` changes no table.
+
 ## 2026-12-31 (0.0.4.9): checks and options for a data freeze
 
 - `study_pool_freshness()` tells whether the study pools (`pshifted_merged`) hold exactly the libraries of the study experiment.

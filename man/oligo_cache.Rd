@@ -14,7 +14,24 @@ the stored sequences are still valid and are kept (\code{libraries_kept_after_fi
 \item \code{alignments/<organism>/<reference digest>.fst}: the rRNA hit (or no hit) of every sequence seen so far;
 only unknown sequences are aligned. A changed reference has another digest.
 \item \code{reference/<organism>/}: rRNA / tRNA copies and their small STAR index when the references folder has none.
+\item \code{collapsed_check/<study>.csv}: number of sequences of the collapsed files that had to be counted (see below).
 }
+Runs left out on purpose: \code{options(massiveNGSpipe.oligo_exclude_runs = <Run accessions>)} (argument
+\code{exclude_runs} of \code{oligo_candidates_update()}). Such a Run is not a library of the tables: nothing is read
+for it and nothing is taken from the cache, also when its collapsed file is gone. The manifest names it
+(\code{runs_excluded}). Its cache entry stays, so it comes back at no cost when it is no longer excluded. An entry that
+is neither a Run accession nor a Run of the collection is an error: a study or a comment would exclude nothing.
+}
+\details{
+Collapsed files of another trim: a Run that was trimmed and aligned again on another server can still have the old
+collapsed file here. A file written after the trim report and before the newest STAR log is taken as the aligned one.
+For the others the number of sequences is compared with "Number of input reads" of that log; more than 1\\%
+difference means another trim. \code{options(massiveNGSpipe.oligo_old_collapsed = )}: \code{"report"} (default, named in
+the manifest as \code{runs_old_collapsed}, still used), \code{"exclude"} (left out of all tables) or \code{"off"} (no check).
+\code{"report"} counts only files older than their trim report; files that are only newer than the STAR log are given as
+\code{not_counted} in \code{collapsed_check}. \code{"exclude"} counts them all (about 2 s per file, once).
+A trim that gives nearly the same number of different sequences is not seen.
+
 Folder: \code{options(massiveNGSpipe.oligo_cache_dir = )}, else \code{<project>/qc_cache/depletion_oligos} (project =
 folder of the per-sample QC table, else \code{NGS_pipeline} next to the processed data), else a hidden folder in the
 collection's \code{QC} (local data).

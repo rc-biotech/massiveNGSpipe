@@ -107,6 +107,80 @@ test_that("a collapsed file that appears later makes that library stale; a delet
   expect_equal(oligo_read(x$dir), full)
 })
 
+test_that("an excluded Run is neither read nor taken from the cache, and is named in the manifest", {
+  x <- oligo_fixture(); oligo_run(x$ctx); full <- oligo_read(x$dir)
+  f <- file.path(x$root, x$study[4], "trim", paste0("collapsed_trimmed_", x$runs[4], ".fasta.gz"))
+  without <- collection_product_context(dir = x$dir, runs = x$runs[-4], study = x$study[-4], organism = "Testus fungus")
+  expected <- oligo_direct(x, file.path(x$root, "d1"), without)
+  withr::local_options(massiveNGSpipe.oligo_exclude_runs = c(x$runs[4], "SRR99999"))   # a Run of another collection is allowed
+  expect_equal(oligo_run(x$ctx, dry_run = TRUE)$reason, "parameters changed")
+  expect_equal(oligo_run(x$ctx)$status, "built")
+  expect_equal(oligo_read(x$dir), expected)
+  expect_false(any(vapply(oligo_read(x$dir), function(d) x$runs[4] %in% d$Run, NA)))
+  m <- oligo_man(x$dir); expect_equal(m$runs_excluded, list(x$runs[4])); expect_equal(m$libraries, 3L)
+  expect_equal(oligo_run(x$ctx)$status, "fresh")
+  # its file is gone too: the stored sequences are still there, but are not used
+  file.rename(f, file.path(x$root, "away.gz"))
+  oligo_run(x$ctx, force = TRUE)
+  expect_equal(oligo_read(x$dir), expected); expect_equal(oligo_man(x$dir)$libraries_kept_after_file_removal, 0L)
+  # no longer excluded: back from the cache, nothing is read
+  withr::local_options(massiveNGSpipe.oligo_exclude_runs = NULL)
+  expect_equal(oligo_run(x$ctx)$status, "built")
+  expect_equal(oligo_read(x$dir), full); m <- oligo_man(x$dir)
+  expect_equal(m$libraries_kept_after_file_removal, 1L); expect_equal(m$libraries_read, 0L); expect_length(m$runs_excluded, 0L)
+  # a comment or a study name would exclude nothing: an error, not silence
+  for (bad in c("ALL (12 runs, first and last measured)", "PRJNA369543", NA)) {
+    withr::local_options(massiveNGSpipe.oligo_exclude_runs = c(x$runs[1], bad))
+    r <- tryCatch(oligo_run(x$ctx), error = function(e) data.frame(status = "failed", reason = conditionMessage(e)))
+    expect_equal(r$status, "failed"); expect_match(r$reason, "not a Run accession")
+  }
+  withr::local_options(massiveNGSpipe.oligo_exclude_runs = x$runs)
+  r <- oligo_run(x$ctx); expect_equal(r$status, "skipped"); expect_match(r$reason, "every library is excluded")
+})
+
+test_that("a collapsed file of another trim is found with the STAR log, counted once, and left out only when asked", {
+  x <- oligo_fixture(); s <- file.path(x$root, x$study)
+  at <- function(h) as.POSIXct("2026-01-01", tz = "UTC") + 3600 * h
+  col <- file.path(s, "trim", paste0("collapsed_trimmed_", x$runs, ".fasta.gz")); rep <- file.path(s, "trim", paste0("report_", x$runs, ".json"))
+  log <- function(k, n, h, dir = "LOGS", mate = "") { d <- file.path(s[k], "aligned", dir); dir.create(d, recursive = TRUE, showWarnings = FALSE)
+    f <- file.path(d, paste0("collapsed_trimmed_", x$runs[k], mate, "_Log.final.out")); writeLines(c("  Started job |", paste0("   Number of input reads |\t", n)), f); Sys.setFileTime(f, at(h)) }
+  Sys.setFileTime(rep, at(1)); Sys.setFileTime(col, at(2))
+  log(1, 999, 3)                                     # in order: not counted
+  log(2, 6, 1.5)                                     # file newer than the alignment, but the same reads
+  Sys.setFileTime(rep[3], at(4)); log(3, 6, 3); log(3, 500, 5, "LOGS_new", "_1")   # trimmed again and aligned again; the newest log counts
+  log(4, 700, 1.5)                                   # newer than the alignment and not the same
+  chk <- function(...) massiveNGSpipe:::oligo_collapsed_check(...)
+  files <- function(k) massiveNGSpipe:::oligo_library_files(s[k], x$runs[c(k, k + 1)])
+  expect_equal(chk(s[1], files(1))$state, c("by_date", "same"))
+  r <- chk(s[3], files(3)); expect_equal(r$state, c("other_trim", "other_trim")); expect_equal(r$star_input, c(500, 700)); expect_equal(r$sequences, c(6, 6))
+  expect_equal(chk(s[3], files(3), count_all = FALSE)$state, c("other_trim", "not_counted"))
+  # report: named, still used
+  expected <- oligo_direct(x, file.path(x$root, "d1"))
+  expect_equal(oligo_run(x$ctx)$status, "built"); expect_equal(oligo_read(x$dir), expected)
+  m <- oligo_man(x$dir); expect_equal(vapply(m$runs_old_collapsed, `[[`, "", "run"), x$runs[3]); expect_equal(m$collapsed_check$not_counted, 2L)
+  # exclude: left out, as if they were not in the collection
+  withr::local_options(massiveNGSpipe.oligo_old_collapsed = "exclude")
+  expect_equal(oligo_run(x$ctx)$status, "built")
+  expect_equal(oligo_read(x$dir), oligo_direct(x, file.path(x$root, "d2"), collection_product_context(dir = x$dir, runs = x$runs[1:2], study = x$study[1:2], organism = "Testus fungus")))
+  m <- oligo_man(x$dir); expect_equal(vapply(m$runs_old_collapsed, `[[`, "", "run"), x$runs[3:4]); expect_equal(m$libraries, 2L)
+  expect_equal(oligo_run(x$ctx)$status, "fresh")
+  # counted once: the second call does not open a file
+  count <- file.path(x$root, "cache", "collapsed_check", paste0(x$study[3], ".csv")); expect_true(file.exists(count))
+  testthat::local_mocked_bindings(oligo_count_sequences = function(...) stop("counted again"), .package = "massiveNGSpipe")
+  expect_equal(chk(s[3], files(3), count)$state, c("other_trim", "other_trim"))
+  # aligned again with the present file: the new log makes the tables stale
+  log(3, 6, 6, "LOGS_new", "_1"); expect_equal(oligo_run(x$ctx, dry_run = TRUE)$status, "stale"); oligo_run(x$ctx); expect_equal(oligo_man(x$dir)$libraries, 3L)
+  withr::local_options(massiveNGSpipe.oligo_old_collapsed = "off")
+  oligo_run(x$ctx); expect_length(oligo_man(x$dir)$runs_old_collapsed, 0L); expect_equal(oligo_read(x$dir), expected)
+})
+
+test_that("sequences of a file are counted, a damaged file gives no count", {
+  d <- withr::local_tempdir(); g <- file.path(d, "a.gz"); con <- gzfile(g, "w"); writeLines(rep(c(">a", "ACGT"), 5000), con); close(con)
+  n <- massiveNGSpipe:::oligo_count_sequences
+  expect_equal(n(g), 5000); b <- readBin(g, "raw", 1e6); writeBin(b[seq_len(length(b) - 20)], file.path(d, "b.gz")); expect_true(is.na(n(file.path(d, "b.gz"))))
+  writeLines(c(">a", "AC"), file.path(d, "c.fa")); expect_equal(n(file.path(d, "c.fa")), 1); expect_true(is.na(n(file.path(d, "none"))))
+})
+
 test_that("changed reference realigns without reading libraries; version and parameters rebuild", {
   x <- oligo_fixture()
   oligo_run(x$ctx)

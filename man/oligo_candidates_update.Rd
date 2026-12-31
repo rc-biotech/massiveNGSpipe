@@ -19,7 +19,9 @@ oligo_candidates_update(
   threads = 4L,
   star = getOption("massiveNGSpipe.star_binary", ORFik::STAR.install()),
   BPPARAM = BiocParallel::SerialParam(),
-  cache_dir = NULL
+  cache_dir = NULL,
+  exclude_runs = getOption("massiveNGSpipe.oligo_exclude_runs"),
+  old_collapsed = getOption("massiveNGSpipe.oligo_old_collapsed", "report")
 )
 }
 \arguments{
@@ -56,6 +58,10 @@ else \code{<ref>/<organism>/tRNA.fasta}; NA: skip)}
 
 \item{cache_dir}{folder of the library and alignment cache (see \code{\link{oligo_cache}}); NULL (default): no cache,
 every library is read and every sequence is aligned. The tables are the same with and without a cache.}
+
+\item{exclude_runs}{Run accessions to leave out: they are not read, not taken from the cache, and named in the manifest}
+
+\item{old_collapsed}{collapsed files of an earlier trim: "report", "exclude" or "off", see \code{\link{oligo_cache}}}
 }
 \value{
 list of the written tables, invisibly

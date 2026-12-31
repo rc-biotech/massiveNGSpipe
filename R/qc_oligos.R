@@ -52,24 +52,30 @@ NULL
 #' @param BPPARAM BiocParallel param over studies (reading the JSON and collapsed reads)
 #' @param cache_dir folder of the library and alignment cache (see \code{\link{oligo_cache}}); NULL (default): no cache,
 #'   every library is read and every sequence is aligned. The tables are the same with and without a cache.
+#' @param exclude_runs Run accessions to leave out: they are not read, not taken from the cache, and named in the manifest
+#' @param old_collapsed collapsed files of an earlier trim: "report", "exclude" or "off", see \code{\link{oligo_cache}}
 #' @return list of the written tables, invisibly
 #' @export
 oligo_candidates_update <- function(collection, organism = NULL, out_dir = NULL, top_n = 5000L, rpf_lengths = 25:35,
                                     min_share = 1e-3, n_overrepresented = 10L, n_peaks_by_study = 100L,
                                     rrna_fasta = NULL, trna_fasta = NULL, contaminant_index = NULL, threads = 4L,
                                     star = getOption("massiveNGSpipe.star_binary", ORFik::STAR.install()),
-                                    BPPARAM = BiocParallel::SerialParam(), cache_dir = NULL) {
+                                    BPPARAM = BiocParallel::SerialParam(), cache_dir = NULL,
+                                    exclude_runs = getOption("massiveNGSpipe.oligo_exclude_runs"),
+                                    old_collapsed = getOption("massiveNGSpipe.oligo_old_collapsed", "report")) {
   df <- if (is.character(collection)) ORFik::read.experiment(collection, validate = FALSE, output.env = new.env()) else collection
   stopifnot(all(df$libtype == "RFP"))
   if (is.null(organism)) organism <- ORFik::organism(df)
   if (is.null(out_dir)) out_dir <- file.path(ORFik::resFolder(df), "QC")
   dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
-  out <- oligo_candidates_build(oligo_libraries(df), collection = if (is.character(collection)) collection else ORFik::name(df),
+  lib <- oligo_libraries(df)
+  excluded <- oligo_excluded_runs(exclude_runs, lib$Run)
+  out <- oligo_candidates_build(lib[!(Run %in% excluded)], collection = if (is.character(collection)) collection else ORFik::name(df),
     organism = organism, txdb = df@txdb, genome = df@fafile, work_dir = file.path(out_dir, "oligo_reference"),
     tmp_dir = file.path(out_dir, "tmp_oligo"), top_n = top_n, rpf_lengths = rpf_lengths, min_share = min_share,
     n_overrepresented = n_overrepresented, n_peaks_by_study = n_peaks_by_study, rrna_fasta = rrna_fasta,
     trna_fasta = trna_fasta, contaminant_index = contaminant_index, threads = threads, star = star, BPPARAM = BPPARAM,
-    cache_dir = cache_dir)
+    cache_dir = cache_dir, excluded = excluded, old_collapsed = old_collapsed)
   oligo_write_tables(out, stats::setNames(file.path(out_dir, OLIGO_FILES), names(OLIGO_FILES)))
   message("- Depletion oligos: ", nrow(out$tables$oligo_rrna_peaks), " rRNA peaks, ",
           nrow(out$tables$oligo_technical_organism), " technical rows -> ", out_dir)
@@ -91,14 +97,19 @@ oligo_write_tables <- function(out, paths) {
 }
 
 #' Compute the depletion oligo tables of a set of libraries (nothing is written outside tmp_dir, work_dir, cache_dir)
-#' @param lib data.table(Run, study_dir, study), one row per Run
+#' @param lib data.table(Run, study_dir, study), one row per Run, without the excluded Runs
+#' @param excluded Runs of the collection that were left out, for the manifest
 #' @return list(tables, manifest)
 #' @noRd
 oligo_candidates_build <- function(lib, collection, organism, txdb = NULL, genome = NULL, work_dir, tmp_dir, top_n = 5000L,
                                    rpf_lengths = 25:35, min_share = 1e-3, n_overrepresented = 10L, n_peaks_by_study = 100L,
                                    rrna_fasta = NULL, trna_fasta = NULL, contaminant_index = NULL, threads = 4L,
                                    star = getOption("massiveNGSpipe.star_binary", ORFik::STAR.install()),
-                                   BPPARAM = BiocParallel::SerialParam(), cache_dir = NULL) {
+                                   BPPARAM = BiocParallel::SerialParam(), cache_dir = NULL, excluded = character(),
+                                   old_collapsed = "report") {
+  old_collapsed <- oligo_old_collapsed_mode(old_collapsed)
+  stopifnot(!any(excluded %in% lib$Run))
+  if (!nrow(lib)) oligo_skip("every library is excluded")
   dir.create(tmp_dir, showWarnings = FALSE, recursive = TRUE)
   on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
   dt_threads <- data.table::setDTthreads(threads)   # the default is half of all cores
@@ -111,12 +122,21 @@ oligo_candidates_build <- function(lib, collection, organism, txdb = NULL, genom
   if (is.null(contaminant_index)) contaminant_index <- oligo_contaminant_index(organism)
   message("- Depletion oligos: reading fastp JSON and top ", top_n, " sequences of ", nrow(lib), " libraries")
   per_study <- BiocParallel::bplapply(split(lib, factor(lib$study_dir, unique(lib$study_dir))), oligo_study_libraries,
-                                      top_n = top_n, cache_dir = cache_dir, BPPARAM = BPPARAM)
+                                      top_n = top_n, cache_dir = cache_dir, check_collapsed = old_collapsed, BPPARAM = BPPARAM)
   libs_read <- sum(vapply(per_study, `[[`, 0, "read")); libs_kept <- sum(vapply(per_study, `[[`, 0, "kept"))
   if (!is.null(cache_dir)) message("- Depletion oligos: ", libs_read, " libraries read, ", nrow(lib) - libs_read, " from the cache")
   per_lib <- unlist(lapply(per_study, `[[`, "libs"), recursive = FALSE, use.names = FALSE)
   per_lib <- per_lib[match(lib$Run, vapply(per_lib, function(x) x$tech$Run, ""))]
+  check <- rbindlist(lapply(per_study, `[[`, "check"))
   rm(per_study)
+  other_trim <- if (nrow(check)) check[state == "other_trim"] else data.table(Run = character(), sequences = numeric(), star_input = numeric())
+  if (nrow(other_trim)) message("- Depletion oligos: ", nrow(other_trim), " collapsed files are not from the aligned trim",
+                                if (old_collapsed == "exclude") ", left out" else " (reported in the manifest)")
+  if (old_collapsed == "exclude" && nrow(other_trim)) {
+    keep <- !(lib$Run %in% other_trim$Run)
+    lib <- lib[keep]; per_lib <- per_lib[keep]
+    if (!nrow(lib)) oligo_skip("every library is excluded")
+  }
   tech <- rbindlist(lapply(per_lib, `[[`, "tech"), fill = TRUE)
   tech <- merge(lib[, .(Run, study)], tech, by = "Run", all.x = TRUE, sort = FALSE)
   ab <- oligo_adapter_tables(unique(lib$study_dir))
@@ -208,6 +228,9 @@ oligo_candidates_build <- function(lib, collection, organism, txdb = NULL, genom
               rrna_peaks = nrow(out$oligo_rrna_peaks),
               cache_dir = if (is.null(cache_dir)) NA_character_ else cache_dir, libraries_read = libs_read,
               libraries_kept_after_file_removal = libs_kept, sequences_aligned = seqs_aligned,
+              runs_excluded = I(as.character(excluded)), old_collapsed = old_collapsed,
+              collapsed_check = if (nrow(check)) as.list(table(check$state)),
+              runs_old_collapsed = other_trim[, .(run = Run, sequences_in_file = sequences, star_input_reads = star_input)],
               note = "QC only: shares are lower bounds from the top_n unique sequences per library; no read is removed from any pipeline output.")
   list(tables = out, manifest = man)
 }
