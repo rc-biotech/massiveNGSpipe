@@ -134,13 +134,7 @@ pshift_offset_binding_valid <- function(df_one_row) {
   raw <- ofst_filepath(df_one_row); shifted <- pshifted_filepath(df_one_row)
   paths <- pshift_offset_record_paths(raw, shifted)
   if (file.exists(paths$pending)) return(FALSE)
-  if (!file.exists(paths$applied)) {
-    # Legacy output without a provenance record: valid only when the study's saved shifting table has an entry for
-    # this library. ORFik writes the table after ALL libraries of a pass succeed, so the outputs of a crashed first
-    # pass (no table yet; PRJNA783479, 2026-10-29: 34 files) are reshifted instead of being trusted.
-    table_path <- file.path(dirname(shifted), "shifting_table.rds")
-    return(file.exists(table_path) && !is.null(pshift_table_entry(raw, table_path)))
-  }
+  if (!file.exists(paths$applied)) return(FALSE) # which offsets the file was made with is not known: see pshift_offset_unknown()
   tryCatch({
     record <- readRDS(paths$applied)
     current <- pshift_table_entry(raw, file.path(dirname(shifted), "shifting_table.rds"))
@@ -149,6 +143,19 @@ pshift_offset_binding_valid <- function(df_one_row) {
       pshift_same_file(record$shifted, pshift_file_identity(shifted)) &&
       identical(record$offsets, current)
   }, error = function(e) FALSE)
+}
+
+# A P-site file without a provenance record: the table has an entry for the library, but nothing shows that the file was made
+# with it. On 2026-12-31 files older than their edited table were found (PRJNA558435, PRJNA747247), and the unique branch had
+# been re-shifted from those tables. Unknown is not valid; the file is reported and kept, never re-shifted on its own.
+# Without a table entry it is the output of a crashed first pass (PRJNA783479) and is shifted again.
+pshift_offset_unknown <- function(df_one_row) {
+  raw <- ofst_filepath(df_one_row); shifted <- pshifted_filepath(df_one_row)
+  if (!file.exists(raw) || !file.exists(shifted) || !isTRUE(file.info(shifted)$mtime >= file.info(raw)$mtime)) return(FALSE)
+  paths <- pshift_offset_record_paths(raw, shifted)
+  if (file.exists(paths$pending) || file.exists(paths$applied)) return(FALSE)
+  table_path <- file.path(dirname(shifted), "shifting_table.rds")
+  file.exists(table_path) && !is.null(pshift_table_entry(raw, table_path))
 }
 
 # Called only after the native shifting writer succeeds. Pending requests are

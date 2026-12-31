@@ -25,11 +25,11 @@ test_that('canonical offset identity ignores row order and data.table attributes
 
 test_that('explicit edit invalidates even when raw and P-site mtimes would pass', {
   f<-provenance_fixture();mock_provenance_paths(f)
-  expect_true(pshift_sample_valid(f$df[1,]))
+  expect_true(pshift_offset_unknown(f$df[1,]))
   changed<-f$shifts[1];changed[[1]]$offsets_start<-c(-13L,-12L)
   pshift_mark_offsets_pending(f$table,changed,'approved length-specific fix')
   expect_false(pshift_sample_valid(f$df[1,]))
-  expect_true(pshift_sample_valid(f$df[2,]))
+  expect_true(pshift_offset_unknown(f$df[2,]))
 })
 
 test_that('applied identity detects offset edits but preserves unchanged siblings', {
@@ -86,7 +86,7 @@ test_that('standard pipeline re-applies an explicit edit instead of trusting mti
     shiftFootprintsByExperimentSafe=function(df,shifting_table,...){called<<-runIDs(df);saveRDS(wanted,f$table);writeLines('new native output',f$post[runIDs(df)]);invisible(NULL)},
     save_pshifted_length_distributions=function(df)invisible(NULL))
   pipeline_pshift(list(f$df),config)
-  expect_identical(called,'SRR001');expect_true(pshift_sample_valid(f$df[1,]));expect_true(pshift_sample_valid(f$df[2,]))
+  expect_identical(called,'SRR001');expect_true(pshift_sample_valid(f$df[1,]));expect_true(pshift_offset_unknown(f$df[2,]))
 })
 
 test_that('unchanged old product cannot be certified as a newly applied request', {
@@ -223,11 +223,20 @@ test_that('mixed explicit and fresh detection use separate native calls without 
 
 test_that('outputs of a crashed first pass (no saved shifting table) are not trusted', {
   f<-provenance_fixture();mock_provenance_paths(f)
-  expect_true(pshift_sample_valid(f$df[1,]))                       # legacy output with a saved table entry
+  expect_false(pshift_sample_valid(f$df[1,])); expect_true(pshift_offset_unknown(f$df[1,]))   # no record: unknown, not valid
   file.remove(f$table)                                             # crash before ORFik saved the table
   expect_false(pshift_sample_valid(f$df[1,])); expect_false(pshift_sample_valid(f$df[2,]))
   saveRDS(f$shifts[2],f$table)                                     # table without this library's entry
-  expect_false(pshift_sample_valid(f$df[1,])); expect_true(pshift_sample_valid(f$df[2,]))
+  expect_false(pshift_offset_unknown(f$df[1,])); expect_true(pshift_offset_unknown(f$df[2,]))
+})
+
+test_that('a P-site file without a record is reported as unknown and is not re-shifted', {
+  f<-provenance_fixture();mock_provenance_paths(f)
+  testthat::local_mocked_bindings(shiftFootprintsByExperimentSafe=function(...)stop('must not shift'))
+  expect_message(res<-pshift_needed_subset(f$df,c(27,28),character(),BiocParallel::SerialParam(),80,TRUE),'without a record.*SRR001, SRR002')
+  expect_identical(res,1)
+  pshift_record_applied_offsets(f$df)
+  expect_false(pshift_offset_unknown(f$df[1,]));expect_true(pshift_sample_valid(f$df[1,]))
 })
 
 test_that('a metadata-only change (ctime) keeps an applied sample valid; size or mtime changes do not', {
