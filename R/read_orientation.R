@@ -72,13 +72,69 @@ orient_collapsed_fasta <- function(collapsed_file, run, trimmed_dir, paired = FA
   gz <- grepl("\\.gz$", collapsed_file)
   tmp <- file.path(dirname(collapsed_file), paste0(".", basename(collapsed_file), ".orient_tmp", Sys.getpid(), if (gz) ".gz" else ""))
   on.exit(if (file.exists(tmp)) unlink(tmp), add = TRUE)
-  Biostrings::writeXStringSet(rc, tmp, compress = gz)
+  # width: the default of 80 wraps longer reads over several lines, but collapsed files are read as two lines per read
+  Biostrings::writeXStringSet(rc, tmp, compress = gz, width = 20000L)
   st <- list(Run = run, file = basename(collapsed_file), input_md5 = cur, output_md5 = file_md5(tmp), n_seqs = length(rc),
              state = "prepared", time = format(Sys.time(), tz = "UTC", usetz = TRUE))
   write_json_atomic(st, sp)                                         # planned output recorded BEFORE the replacement
   if (!file.rename(tmp, collapsed_file)) stop("orientation: cannot replace ", collapsed_file, " (original left unchanged)")
   st$state <- "done"; write_json_atomic(st, sp)
   invisible("flipped")
+}
+
+#' Stop before aligning collapsed files that were not turned although their run is marked
+#'
+#' The turn happens where the file is collapsed. A file collapsed elsewhere (backfill on another server) without
+#' \code{reads_reverse_manual.csv}, or copied over a turned file, is still in the direction of the sequencer. This
+#' happened for 24 runs of PRJNA453992 and PRJNA819566 (found 2026-12-30). The sidecar holds the md5 of the turned file,
+#' so a missing sidecar or another md5 means that the file on disk is not the turned one. Only marked runs are read.
+#' Runs taken from read 2, or listed in \code{mate_override_manual.csv}, are turned by the mate step and are not checked.
+#' @param trimmed_dir the study's trim directory
+#' @param runs Run ids about to be aligned
+#' @return character, the marked runs that were checked, invisibly
+#' @noRd
+assert_marked_runs_oriented <- function(trimmed_dir, runs) {
+  runs <- setdiff(intersect(runs, reads_reverse_runs(trimmed_dir)), mate_overrides(trimmed_dir)$Run)
+  auto <- mate_override_auto_path(trimmed_dir)
+  if (length(runs) && file.exists(auto)) {
+    a <- fread(auto, colClasses = "character")
+    runs <- setdiff(runs, a$Run[a$mate == "2"])
+  }
+  files <- file.path(trimmed_dir, "SINGLE", paste0("collapsed_trimmed_", runs, ".fasta.gz"))
+  runs <- runs[file.exists(files)]; files <- files[file.exists(files)]
+  turned <- vapply(seq_along(runs), function(i) {
+    sp <- orientation_state_path(trimmed_dir, runs[i])
+    file.exists(sp) && identical(jsonlite::read_json(sp)$output_md5, file_md5(files[i]))
+  }, logical(1))
+  if (any(!turned)) stop("reads_reverse_manual: the collapsed file of ", paste(runs[!turned], collapse = ", "),
+                         " has no matching record in ", file.path(trimmed_dir, ".orientation"),
+                         ": it was probably collapsed elsewhere and not turned. Check its strand, then turn it with ",
+                         "orient_collapsed_fasta() or collapse the run again")
+  invisible(runs)
+}
+
+#' Tables that decide how a study is trimmed and collapsed
+#'
+#' Everything a trim + collapse outside the study folder (backfill, other server) needs to give the same file. Use
+#' \code{copy_trim_tables()} instead of a list of names in the script: the batch 8 and 9 backfill scripts had their own
+#' list without \code{reads_reverse_manual.csv}, and wrote 24 collapsed files in the wrong direction.
+#' @param from,to trim directories (source and target)
+#' @return \code{trim_table_names()}: file names; \code{copy_trim_tables()}: names of the copied files, invisibly.
+#' Tables that the source does not have are removed from \code{to}, so an earlier copy cannot stay in use.
+#' @export
+trim_table_names <- function() c("barcodes_manual.csv", "adapters_manual.csv", "anchored_front_manual.csv",
+                                 "mate_override_manual.csv", "mate_override_auto.csv", "reads_reverse_manual.csv",
+                                 "pas_protocol_manual.csv")
+
+#' @rdname trim_table_names
+#' @export
+copy_trim_tables <- function(from, to) {
+  stopifnot(dir.exists(from), normalizePath(from) != normalizePath(to, mustWork = FALSE))
+  dir.create(to, showWarnings = FALSE, recursive = TRUE)
+  f <- trim_table_names(); has <- file.exists(file.path(from, f))
+  unlink(file.path(to, f[!has]))
+  if (!all(file.copy(file.path(from, f[has]), file.path(to, f[has]), overwrite = TRUE))) stop("cannot copy the trim tables of ", from)
+  invisible(f[has])
 }
 
 #' Study summary of orientation transactions (read outside parallel workers)
@@ -129,6 +185,36 @@ set_read_orientation <- function(exp, runs, reverse, config, source, note = "") 
   invisible(NULL)
 }
 
+#' Record the read strand of footprint libraries after the ofst step, and warn when a run is antisense
+#'
+#' Only a record and a warning: nothing is stopped or turned. The pipeline assumed that read 1 is sense, so
+#' PRJNA1416871 (6 of 6 runs antisense) was only noticed because its P-shifting failed. Writes
+#' \code{aligned/QC_STATS/strand_qc.csv} (the table of \code{strand_qc()}) and \code{antisense_runs} in the QC diagnostics.
+#' RNA-seq is not checked: stranded kits are antisense on purpose and have their own strand step. An error here is only
+#' a message, because a missing check must not fail the study.
+#' @param exp experiment name (for the messages)
+#' @param libtype library type of each run of the experiment
+#' @param bam_dir the study folder (holds \code{aligned})
+#' @param qc function(i): \code{strand_qc()} table of the runs with row numbers i
+#' @return the table, or NULL if nothing was checked; invisibly
+#' @noRd
+record_strand_qc <- function(exp, libtype, bam_dir, qc) {
+  i <- which(toupper(as.character(libtype)) %in% toupper(footprint_library_types()))
+  if (!length(i)) return(invisible(NULL))
+  res <- tryCatch({
+    x <- qc(i)
+    path <- qc_diagnostics_path(bam_dir)
+    update_qc_diagnostics(path, antisense_runs = x$Run[x$verdict == "antisense"])
+    fwrite(x, file.path(dirname(path), "strand_qc.csv"))
+    x
+  }, error = function(e) { message("-- strand check skipped for ", exp, ": ", conditionMessage(e)); NULL })
+  bad <- res$Run[res$verdict == "antisense"]
+  if (length(bad)) warning(exp, ": reads are antisense to the CDS in ", paste(bad, collapse = ", "),
+                           ". P-shifts and counts of these runs are wrong; if the library was read from the RNA 3' side, ",
+                           "mark the runs with set_read_orientation()", call. = FALSE)
+  invisible(res)
+}
+
 #' Drop the P-shift offsets of runs from every shifting_table.rds below a library folder (backup first)
 #'
 #' Entries are matched per Run with \code{shift_table_run_hits()} (whole Run id, token boundaries): a substring match dropped the
@@ -169,7 +255,7 @@ drop_run_shift_offsets <- function(lib_folder, runs) {
 #' The verdict uses the gene-level fraction (share of CDS transcripts with >= \code{min_gene_reads} reads whose reads
 #' are mostly sense, each transcript weighted equally), so a few huge pileups on unannotated rRNA cannot decide it
 #' (C. remanei: two predicted genes held 99\% of the antisense reads; read-level 0.11-0.61, all other species ~1).
-#' @param exp experiment name
+#' @param exp experiment name, or an ORFik experiment
 #' @param max_rows maximum alignment rows read per sample
 #' @param min_cds_reads minimum weighted CDS-overlapping reads for a verdict
 #' @param n_samples check at most this many samples (first ones), e.g. 2 for a server-wide sweep
@@ -178,7 +264,7 @@ drop_run_shift_offsets <- function(lib_folder, runs) {
 #' mixed / unknown, from gene_sense_frac)
 #' @export
 strand_qc <- function(exp, max_rows = 2e6, min_cds_reads = 1000, n_samples = Inf, min_gene_reads = 10) {
-  df <- read.experiment(exp, validate = FALSE, output.env = new.env())
+  df <- if (is.character(exp)) read.experiment(exp, validate = FALSE, output.env = new.env()) else exp
   if (nrow(df) > n_samples) df <- df[seq_len(n_samples), ]
   cds_grl <- loadRegion(df, "cds")
   cds <- unlist(cds_grl, use.names = FALSE); cds_tx <- rep(seq_along(cds_grl), lengths(cds_grl))

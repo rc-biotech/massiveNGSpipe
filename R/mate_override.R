@@ -79,7 +79,7 @@ trim_with_mate_override <- function(run, filenames, target_dir, trimmed_dir) {
     seqs <- Biostrings::readDNAStringSet(final)
     rc <- Biostrings::reverseComplement(seqs)
     tmp <- file.path(dirname(final), paste0(".", basename(final), ".mate_tmp", Sys.getpid(), ".gz"))
-    Biostrings::writeXStringSet(rc, tmp, compress = TRUE)
+    Biostrings::writeXStringSet(rc, tmp, compress = TRUE, width = 20000L)   # one line per read
     if (!file.rename(tmp, final)) { unlink(tmp); stop("mate_override: cannot replace ", final) }
     n <- length(rc)
   }
@@ -154,7 +154,7 @@ trim_from_footprint_mate <- function(study_sample, file, target_dir, trimmed_dir
   if (fast_path && reverse) {
     seqs <- Biostrings::readDNAStringSet(final); n <- length(seqs)
     tmpf <- file.path(dirname(final), paste0(".", basename(final), ".mate_tmp", Sys.getpid(), ".gz"))
-    Biostrings::writeXStringSet(Biostrings::reverseComplement(seqs), tmpf, compress = TRUE)
+    Biostrings::writeXStringSet(Biostrings::reverseComplement(seqs), tmpf, compress = TRUE, width = 20000L)   # one line per read
     if (!file.rename(tmpf, final)) { unlink(tmpf); stop("footprint mate: cannot replace ", final) }
   }
   row <- data.table(Run = run, mate = mate, reverse = reverse, adapter = barcode_dt$adapter,

@@ -103,3 +103,73 @@ test_that("drop_run_shift_offsets(): a Run with several keys (.ofst and .bam) lo
   expect_length(changed, 1)
   expect_identical(basename(names(readRDS(changed))), "SRR2.ofst")
 })
+
+test_that("turned files keep one line per read, also for reads longer than 80 nt", {
+  d <- tempfile("trim"); f <- mk(d, "R1", c(seq1_x2 = strrep("ACGTTTGACC", 13))); marks(d, "R1")
+  writeLines(c(">seq1_x2", strrep("ACGTTTGACC", 13)), gzfile(f)); closeAllConnections()
+  expect_identical(orient_collapsed_fasta(f, "R1", d), "flipped")
+  expect_identical(readLines(f), c(">seq1_x2", strrep("GGTCAAACGT", 13)))
+})
+
+test_that("assert_marked_runs_oriented(): stops for a marked run collapsed elsewhere, accepts turned and unmarked runs", {
+  d <- tempfile("trim"); f <- mk(d, "R1"); mk(d, "R2"); marks(d, "R1")
+  expect_error(assert_marked_runs_oriented(d, c("R1", "R2")), "R1 has no matching record")
+  expect_identical(assert_marked_runs_oriented(d, "R2"), character())                 # not marked
+  orient_collapsed_fasta(f, "R1", d)
+  expect_identical(assert_marked_runs_oriented(d, c("R1", "R2")), "R1")
+  mk(d, "R1", c(seq1_x4 = "ACGTTA"))                                                  # an import replaced the turned file
+  expect_error(assert_marked_runs_oriented(d, "R1"), "no matching record")
+  fwrite(data.table(Run = "R1", mate = "2", reverse = "TRUE"), mate_override_auto_path(d))   # read 2: turned by the mate step
+  expect_identical(assert_marked_runs_oriented(d, "R1"), character())
+  expect_identical(assert_marked_runs_oriented(tempfile("no_table"), "R1"), character())
+})
+
+test_that("a backfill with copy_trim_tables() turns marked runs (batch 8: table was not copied)", {
+  src <- tempfile("study"); dir.create(src); marks(src, "R1")
+  fwrite(data.table(Run = "R1", barcode5p_size = 0, barcode3p_size = 8), file.path(src, "barcodes_manual.csv"))
+  d <- tempfile("backfill"); f <- mk(d, "R1")
+  writeLines("old", file.path(d, "adapters_manual.csv"))
+  expect_setequal(copy_trim_tables(src, d), c("barcodes_manual.csv", "reads_reverse_manual.csv"))
+  expect_false(file.exists(file.path(d, "adapters_manual.csv")))                      # not in the source: not kept
+  expect_identical(orient_collapsed_fasta(f, "R1", d), "flipped")
+  expect_identical(assert_marked_runs_oriented(d, "R1"), "R1")
+  expect_error(copy_trim_tables(d, d))
+})
+
+test_that("every trim table the package reads is in trim_table_names()", {
+  skip_if_not(dir.exists(test_path("../../R")))
+  src <- unlist(lapply(list.files(test_path("../../R"), "\\.R$", full.names = TRUE), readLines, warn = FALSE))
+  used <- unique(unlist(regmatches(src, gregexpr("(?<=\")[a-z_]+_(manual|auto)\\.csv(?=\")", src, perl = TRUE))))
+  expect_true(all(c("barcodes_manual.csv", "reads_reverse_manual.csv") %in% used))
+  expect_setequal(setdiff(used, trim_table_names()), "next_round_manual.csv")         # metadata, not a trim table
+})
+
+# A small stranded toy experiment is not available, so strand_qc() is replaced by its known output
+strand_study <- function(verdicts, libtype = "RFP") {
+  lib <- tempfile("study"); dir.create(file.path(lib, "aligned"), recursive = TRUE)
+  runs <- paste0("R", seq_along(verdicts))
+  list(lib = lib, runs = runs, libtype = rep_len(libtype, length(runs)),
+       qc = data.table(Run = runs, cds_reads = 5000, sense_frac = 0.01, genes = 200L, gene_sense_frac = 0.01, verdict = verdicts))
+}
+
+test_that("record_strand_qc(): antisense footprint runs are written and warned about, never an error", {
+  s <- strand_study(c("antisense", "sense", "antisense"))
+  expect_warning(out <- record_strand_qc("exp1", s$libtype, s$lib, qc = function(i) s$qc[i]), "R1, R3")
+  expect_identical(out$verdict, c("antisense", "sense", "antisense"))
+  expect_identical(fread(file.path(s$lib, "aligned", "QC_STATS", "strand_qc.csv"))$verdict, out$verdict)
+  expect_identical(readRDS(qc_diagnostics_path(s$lib))$antisense_runs, c("R1", "R3"))
+  s2 <- strand_study(c("sense", "mixed", "unknown"))
+  expect_silent(record_strand_qc("exp2", s2$libtype, s2$lib, qc = function(i) s2$qc[i]))
+  expect_identical(readRDS(qc_diagnostics_path(s2$lib))$antisense_runs, character())
+  expect_message(bad <- record_strand_qc("exp3", "RFP", s2$lib, qc = function(i) stop("no gtf")), "no gtf")
+  expect_null(bad)
+})
+
+test_that("record_strand_qc(): only footprint libraries are checked (stranded RNA-seq is often antisense)", {
+  s <- strand_study(c("antisense", "sense"), c("RNA", "RFP"))
+  expect_silent(out <- record_strand_qc("exp1", s$libtype, s$lib, qc = function(i) s$qc[i]))
+  expect_identical(out$Run, "R2")
+  s <- strand_study("antisense", "RNA")
+  expect_null(record_strand_qc("exp1", s$libtype, s$lib, qc = function(i) stop("must not run")))
+  expect_false(file.exists(file.path(s$lib, "aligned", "QC_STATS", "strand_qc.csv")))
+})

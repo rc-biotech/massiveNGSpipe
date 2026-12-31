@@ -1,5 +1,16 @@
 # massiveNGSpipe NEWS
 
+## 2026-12-30 (0.0.4.8): marked read orientation cannot be missed
+
+- `pipeline_align()` stops when a run marked in `trim/reads_reverse_manual.csv` has a collapsed file that was not turned
+  (no record in `trim/.orientation`, or another md5). 24 files collapsed by the batch 8 backfill had this error.
+- After the ofst step the strand of footprint libraries (RFP, disome, SSU) is written to `QC_STATS/strand_qc.csv`, with a
+  warning for antisense runs. Nothing is stopped or changed.
+- New `copy_trim_tables(from, to)` and `trim_table_names()`: all tables that decide trimming and collapsing, for scripts that
+  collapse outside the study folder. The backfill scripts had their own list, without the orientation table.
+- Turned collapsed files (orientation table, mate override, read 2) have one line per read again. Reads longer than 80 nt
+  were written over several lines.
+
 ## 2026-12-30 (0.0.4.7): depletion oligo tables for all species, with cache; swap check
 
 - New collection product `depletion_oligos`: the tables of `oligo_candidates_update()` (`<collection>/QC/oligo_*.csv`) for every

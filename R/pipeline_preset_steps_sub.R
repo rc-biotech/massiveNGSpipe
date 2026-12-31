@@ -363,6 +363,7 @@ pipeline_align_one_organism <- function(pipeline, organism, config, pipelines = 
   # Runs trimmed from one chosen mate are single-end from here on (mate_override_manual.csv)
   if (did_trim || did_collapse) runs <- apply_mate_override_layout(runs, trimmed_dir)
   pairs <- if (nrow(runs) > 0) run_files_organizer(runs, input_dir) else list()
+  if (did_collapse && nrow(runs) > 0) assert_marked_runs_oriented(trimmed_dir, runs$Run)
 
   raw_input <- !did_trim && !did_collapse
   # Guard before adapter probing, strand detection or STAR: metadata may
@@ -1105,6 +1106,7 @@ pipeline_create_ofst <- function(df_list, config) {
         try(aggregate_read_length_distribution(file.path(dirname(filepath(one, "ofst")[1]),
           "read_length_distribution")), silent = TRUE)
       }
+      record_strand_qc(name(df), df$libtype, dirname(libFolder(df)), function(i) strand_qc(df[i, ]))
       set_flag(config, "ofst", name(df))
       next
     }
@@ -1121,6 +1123,7 @@ pipeline_create_ofst <- function(df_list, config) {
       try(aggregate_read_length_distribution(file.path(dirname(filepath(df_unique, "ofst")[1]),
                                                         "read_length_distribution")), silent = TRUE)
     }
+    record_strand_qc(name(df), df$libtype, dirname(libFolder(df)), function(i) strand_qc(df[i, ]))
     set_flag(config, "ofst", name(df))
   }
 }
