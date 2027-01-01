@@ -78,19 +78,22 @@ app_metrics_motif <- function(ctx) {
                          motif_depth = unname(colSums(mats$PP[, runs, drop = FALSE])))
 }
 
-# Region totals are stored in collection order (names are library labels), so they are matched by position.
+# Region totals are looked up by Run id, never by position.
 app_metrics_regions <- function(ctx) {
   f <- app_total_files(ctx)
   if (!all(file.exists(f))) return(NULL)
   tot <- lapply(f, readRDS)
-  if (!all(lengths(tot) == length(ctx$runs))) {
-    warning(ctx$name, ": region totals do not match the collection libraries; region metrics left out", call. = FALSE)
+  bad <- vapply(tot, function(x) is.null(names(x)) || anyDuplicated(names(x)) > 0 || !all(ctx$runs %in% names(x)), logical(1))
+  if (any(bad) || anyDuplicated(ctx$runs)) {
+    warning(ctx$name, ": region totals without a unique entry for every Run (", paste(names(tot)[bad], collapse = ", "),
+            "); region metrics left out", call. = FALSE)
     return(NULL)
   }
+  tot <- lapply(tot, function(x) as.numeric(x[ctx$runs]))
   ratio <- function(a, b) log2((a + 1) / (b + 1))
-  data.table::data.table(Run = ctx$runs, cds_reads = unname(as.numeric(tot$cds)),
-                         log2_leader_cds = unname(ratio(tot$leaders, tot$cds)),
-                         log2_trailer_cds = unname(ratio(tot$trailers, tot$cds)))
+  data.table::data.table(Run = ctx$runs, cds_reads = tot$cds,
+                         log2_leader_cds = ratio(tot$leaders, tot$cds),
+                         log2_trailer_cds = ratio(tot$trailers, tot$cds))
 }
 
 app_library_metrics_build <- function(ctx, outputs) {

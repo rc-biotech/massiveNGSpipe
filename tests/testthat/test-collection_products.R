@@ -18,9 +18,9 @@ products_test_collection <- function(env = parent.frame()) {
   fst::write_fst(manifest, file.path(dir, "meta_collection_tables", "motif_manifest.fst"))
   fst::write_fst(manifest[1:3, ], file.path(dir, "collection_tables_indexed", "megafst_manifest.fst"))
   labels <- paste0("RFP_r", 1:4)
-  saveRDS(setNames(c(1000, 2000, 3000, 4000), labels), file.path(dir, "QC_STATS", "totalCounts_cds.rds"))
-  saveRDS(setNames(c(100, 200, 300, 400), labels), file.path(dir, "QC_STATS", "totalCounts_leaders.rds"))
-  saveRDS(setNames(c(50, 50, 50, 50), labels), file.path(dir, "QC_STATS", "totalCounts_trailers.rds"))
+  saveRDS(setNames(c(1000, 2000, 3000, 4000), runs), file.path(dir, "QC_STATS", "totalCounts_cds.rds"))
+  saveRDS(setNames(c(100, 200, 300, 400), runs), file.path(dir, "QC_STATS", "totalCounts_leaders.rds"))
+  saveRDS(setNames(c(50, 50, 50, 50), runs), file.path(dir, "QC_STATS", "totalCounts_trailers.rds"))
   tx <- c("T1", "T2", "T3", "T4", "T5")
   counts <- matrix(c(10, 20, 30, 40, 5, 6, 7, 8, 1, 1, 1, 1, 100, 100, 100, 100, 0, 3, 0, 3), 5, 4, byrow = TRUE,
                    dimnames = list(tx, runs))
