@@ -1,5 +1,14 @@
 # massiveNGSpipe NEWS
 
+## 2027-01-01 (0.0.4.11): P-site files without a record of their offsets
+
+- A P-site file whose offsets were never recorded no longer counts as valid only because `shifting_table.rds` has an entry for it:
+  files older than their edited table were found. It is reported as unknown, kept, and not shifted again on its own.
+  Files without a table entry (a first pass that crashed) are still shifted again.
+- Offsets of an unknown all-mapper file do not replace offsets that the unique branch already has (warning).
+- Bug fix: the region totals of the app library metrics (`log2_leader_cds`, `log2_trailer_cds`, `cds_reads`) are looked up by Run.
+  They were matched by position. All 173 current live collections have the right order, so no value changes there.
+
 ## 2026-12-31 (0.0.4.10): depletion oligo tables without chosen Runs
 
 - `options(massiveNGSpipe.oligo_exclude_runs = )` (argument `exclude_runs` of `oligo_candidates_update()`): these Runs are neither
