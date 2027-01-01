@@ -82,3 +82,30 @@ test_that("a sample with an identical unique entry but a stale recipe is still s
   expect_setequal(basename(staged), c("SRR001.ofst", "SRR002.ofst"))
   expect_identical(pshift_reusable_offsets(x$stub_u[1, ], recipe_new, reuse = FALSE), pshift_canonical_offsets(x$off(c(-12L, -12L))))
 })
+
+test_that("offsets are copied by Run when the all-mappers table order differs from the experiment order", {
+  # before 2026-10-07 the copy was names(shifting_table) <- filepath(df_unique, "ofst"), i.e. by position: every unique
+  # library of PRJNA381596 (table order 157, 158, 155, 156) got the offsets of another library
+  x <- local_unique_layout()
+  reordered <- rev(x$all_tab)
+  saveRDS(reordered, file.path(x$root, "aligned", "pshifted", "shifting_table.rds"))
+  by_position <- setNames(reordered, ofst_filepath(x$stub_u))   # the old table must be recognised as wrong and replaced
+  saveRDS(by_position, x$unique_table)
+  for (f in pshifted_filepath(x$stub_u)) { Sys.sleep(0.01); writeLines("shifted", f) }
+  expect_setequal(basename(pshift_copy_all_shifts_to_unique(x$stub, x$stub_u)), c("SRR001.ofst", "SRR002.ofst"))
+  tab <- readRDS(x$unique_table)
+  for (i in 1:2) expect_identical(pshift_canonical_offsets(tab[[ofst_filepath(x$stub_u)[i]]]),
+                                  pshift_canonical_offsets(x$all_tab[[ofst_filepath(x$stub)[i]]]))
+  expect_false(identical(pshift_canonical_offsets(by_position[[1]]), pshift_canonical_offsets(x$all_tab[[1]])))
+})
+
+test_that("offsets of an all-mappers file without a record do not replace existing unique offsets", {
+  x <- local_unique_layout()
+  own <- setNames(list(x$off(c(-12L, -11L)), x$off(c(-12L, -11L))), ofst_filepath(x$stub_u)); saveRDS(own, x$unique_table)
+  for (f in pshifted_filepath(x$stub)) { Sys.sleep(0.01); writeLines("shifted", f) }   # all branch: file and table entry, no record
+  expect_warning(expect_warning(staged <- pshift_copy_all_shifts_to_unique(x$stub, x$stub_u), "SRR001"), "SRR002")
+  expect_length(staged, 0L)
+  expect_identical(readRDS(x$unique_table), own)
+  pshift_record_applied_offsets(x$stub)
+  expect_setequal(basename(pshift_copy_all_shifts_to_unique(x$stub, x$stub_u)), c("SRR001.ofst", "SRR002.ofst"))
+})

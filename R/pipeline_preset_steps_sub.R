@@ -1259,7 +1259,10 @@ pshift_needed_subset <- function(df, accepted_lengths, allowed_hard12_species, B
                                  max_no_adapter_removed_pct, reuse_shifts_if_existing,
                                  config = NULL) {
   recipe <- pshift_detection_recipe(accepted_lengths, allowed_hard12_species, max_no_adapter_removed_pct)
-  needs <- !vapply(seq_len(nrow(df)), function(i)
+  unknown <- vapply(seq_len(nrow(df)), function(i) pshift_offset_unknown(df[i, ]), logical(1))
+  if (any(unknown)) message("- ", name(df), if (isTRUE(uniqueMappers(df))) " (unique mappers)", ": ", sum(unknown),
+    " P-site files without a record of their offsets (state unknown, not re-shifted): ", paste(runIDs(df)[unknown], collapse = ", "))
+  needs <- !unknown & !vapply(seq_len(nrow(df)), function(i)
     pshift_sample_valid(df[i, ]) && pshift_recipe_valid(df[i, ], recipe), logical(1))
   if (!any(needs)) return(1)
   df_subset <- df[needs, ]
@@ -1360,8 +1363,13 @@ pshift_copy_all_shifts_to_unique <- function(df_all, df_unique, recipe = NULL) {
     current <- pshift_table_entry(raw_unique[i], unique_table)
     # skip only when pshift_needed_subset() will skip it too (same validity AND recipe test); otherwise a sample with an
     # identical entry but a stale recipe was reshifted without offsets and detected on unique reads (PRJNA928370, 2026-11-17)
-    if (identical(entry, current) && pshift_sample_valid(df_unique[i, ]) &&
-        (is.null(recipe) || pshift_recipe_valid(df_unique[i, ], recipe))) next
+    if (identical(entry, current) && (pshift_offset_unknown(df_unique[i, ]) || (pshift_sample_valid(df_unique[i, ]) &&
+        (is.null(recipe) || pshift_recipe_valid(df_unique[i, ], recipe))))) next
+    # the all-mappers file may have been made with other offsets than its table: do not spread them to the unique branch
+    if (!is.null(current) && pshift_offset_unknown(df_all[i, ])) {
+      warning(name(df_all), " ", runIDs(df_all)[i], ": all-mappers P-sites have no record of their offsets; unique offsets not replaced")
+      next
+    }
     staged[[raw_unique[i]]] <- entry
   }
   if (!length(staged)) return(invisible(character()))
